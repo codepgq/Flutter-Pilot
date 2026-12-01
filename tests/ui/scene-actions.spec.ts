@@ -721,3 +721,105 @@ test('empty UI workflow explains configuration and provides explicit reload', as
   await update(page, { sceneActions: { running: true, locked: true } });
   await expect(panel.getByRole('button', { name: '重新加载场景配置', exact: true })).toBeDisabled();
 });
+
+const webScene = {
+  ...commonScene,
+  targets: { email: { source: 'web', testId: 'access-email' } },
+  actions: [
+    {
+      id: 'fill',
+      name: '填写登录凭据',
+      inputs: { email: { secret: true, default: '[REDACTED]' } },
+      steps: [{ id: 'fill', type: 'enter_text', target: 'email', text: '${inputs.email}' }],
+    },
+  ],
+};
+const webProject = {
+  id: 'web-project',
+  name: 'Web project',
+  configPath: '/project/.flutter-pilot/project.json',
+  rulesPath: '/project/.flutter-pilot/scenes/index.json',
+  web: { url: 'http://127.0.0.1:3001/', root: '.', framework: 'react' },
+};
+const browserContext = {
+  runtimeId: 'web-context',
+  generation: 2,
+  backend: 'direct',
+  serviceWorkers: 'block',
+  cache: 'routing_disables_http_cache',
+  pages: [{ pageId: 'login-page', url: 'http://127.0.0.1:3001/login' }],
+};
+const webPatch = { project: webProject, scenes: { ...base.scenes, scenes: [webScene, mockScene] } };
+
+test('Web Scene runs on its explicit managed Page and never sends device backend or secret default', async ({
+  page,
+}) => {
+  const panel = await openActions(page, {
+    ...webPatch,
+    browser: { running: true, contexts: [browserContext] },
+  });
+  await expect(panel.getByLabel('选择场景操作')).toHaveValue('fill');
+  await expect(panel.getByLabel('场景操作通道')).toHaveCount(0);
+  await expect(panel.getByLabel('场景操作页面')).toHaveValue(
+    JSON.stringify(['web-context', 2, 'login-page']),
+  );
+  await expect(panel.getByLabel('操作参数 email')).toHaveValue('');
+  await panel.getByRole('button', { name: '运行操作', exact: true }).click();
+  expect(await messages(page)).toContainEqual({
+    action: 'browser.call',
+    payload: {
+      tool: 'run_scene_action',
+      args: {
+        sceneId: 'common',
+        actionId: 'fill',
+        backend: 'auto',
+        inputs: {},
+        target: { runtimeId: 'web-context', generation: 2, pageId: 'login-page' },
+      },
+    },
+  });
+  expect((await messages(page)).some((message: any) => message.action === 'scenes.actions.run')).toBe(false);
+});
+
+test('Web Scene requires explicit choice among multiple pages and does not silently change a stale selection', async ({
+  page,
+}) => {
+  const browser = {
+    running: true,
+    contexts: [
+      {
+        ...browserContext,
+        pages: [...browserContext.pages, { pageId: 'other-page', url: 'http://127.0.0.1:3001/other' }],
+      },
+    ],
+  };
+  const panel = await openActions(page, { ...webPatch, browser });
+  const run = panel.getByRole('button', { name: '运行操作', exact: true });
+  await expect(run).toBeDisabled();
+  await panel.getByLabel('场景操作页面').selectOption(JSON.stringify(['web-context', 2, 'login-page']));
+  await expect(run).toBeEnabled();
+  await update(page, {
+    ...webPatch,
+    browser: { ...browser, contexts: [{ ...browserContext, pages: [browser.contexts[0].pages[1]] }] },
+  });
+  await expect(run).toBeDisabled();
+  await panel.getByLabel('场景操作页面').selectOption(JSON.stringify(['web-context', 2, 'other-page']));
+  await expect(run).toBeEnabled();
+});
+
+test('Web Scene with no managed Page offers explicit one-click open and run using the project URL', async ({
+  page,
+}) => {
+  const panel = await openActions(page, { ...webPatch, browser: { running: false, contexts: [] } });
+  await expect(panel.getByLabel('场景操作页面 URL')).toHaveValue(webProject.web.url);
+  await expect(panel.getByLabel('场景操作通道')).toHaveCount(0);
+  const run = panel.getByRole('button', { name: '打开托管页面并运行' });
+  await panel.getByLabel('场景操作页面 URL').clear();
+  await expect(run).toBeDisabled();
+  await panel.getByLabel('场景操作页面 URL').fill('http://127.0.0.1:3001/login');
+  await run.click();
+  expect(await messages(page)).toContainEqual({
+    action: 'browser.runSceneOnNewPage',
+    payload: { sceneId: 'common', actionId: 'fill', inputs: {}, url: 'http://127.0.0.1:3001/login' },
+  });
+});

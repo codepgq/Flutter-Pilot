@@ -3512,3 +3512,50 @@ describe('Web proxy project entry', () => {
     expect(fake.engines[0].starts).toHaveLength(0);
   });
 });
+
+it('workbench opens an owned browser Page and dispatches the Web Scene with the returned identity', async () => {
+  const { BrowserController } = await import('../src/browser/controller');
+  const execute = vi.spyOn(BrowserController.prototype, 'execute');
+  const target = { runtimeId: 'new-browser', generation: 3 };
+  const pageTarget = { ...target, pageId: 'new-page' };
+  execute.mockImplementation(async (tool) => {
+    if (tool === 'create_browser_context') return target;
+    if (tool === 'open_browser_page') return pageTarget;
+    if (tool === 'run_scene_action')
+      return { ok: true, runId: 'new-run', status: 'running', target: pageTarget };
+    throw new Error(`Unexpected browser tool: ${tool}`);
+  });
+  try {
+    const panel = await open();
+    await message('browser.runSceneOnNewPage', {
+      sceneId: 'fill',
+      actionId: 'login',
+      inputs: {},
+      url: 'http://127.0.0.1:3001/login',
+    });
+    await vi.waitFor(() =>
+      expect(panel.webview.messages).toContainEqual({
+        type: 'browser.result',
+        tool: 'run_scene_action',
+        target: pageTarget,
+        result: { ok: true, runId: 'new-run', status: 'running', target: pageTarget },
+      }),
+    );
+    expect(execute.mock.calls).toEqual([
+      ['create_browser_context', { headless: false }],
+      ['open_browser_page', { target, url: 'http://127.0.0.1:3001/login' }],
+      [
+        'run_scene_action',
+        expect.objectContaining({
+          target: pageTarget,
+          sceneId: 'fill',
+          actionId: 'login',
+          inputs: {},
+          backend: 'auto',
+        }),
+      ],
+    ]);
+  } finally {
+    execute.mockRestore();
+  }
+});

@@ -12,6 +12,8 @@
 6. 一个项目多个目标时显式选择，不能靠当前窗口、焦点或最近页面推断。纯操作 Scene 的 `call` 不切换 Mock；激活、reload、重连均不操作页面。
 7. 按新请求的 mocked、requestRuleId/responseRuleId、响应内容及最终 UI 验证。动作 completed 仅代表步骤结束；业务测试以 passed 和本轮关联证据为准。
 
+工作台 Mock 场景的 UI 操作区识别 Web 选择器，显示托管 Page 而非 Flutter/设备通道。只有一个 Page 时显示该明确目标；多个 Page 必须选择，失效的显式选择不会回退到另一页。没有 Page 时可核对开发 URL，点击「打开托管页面并运行」显式创建隔离 Context、打开 Page 并执行所选操作。依赖尚未准备时先点击准备按钮；不会自动安装依赖或附着普通 Chrome。新页面不复制其他运行目标的 Mock，已有 Page 的操作保留所属 Context 的激活 Mock。
+
 MCP 只读指南与 Prompts 无在线会话前提，入口为 `capabilities`、`overview.browserRuntime`、`http`、`ws`、`ui`、`workflow`。全部工具均有同名 Prompt。可执行 Scene 示例见 `resources/example.web-scenes.json`。
 
 ## 项目启动配置

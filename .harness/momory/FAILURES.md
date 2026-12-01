@@ -1,5 +1,11 @@
 # 问题与验证记录
 
+## Web Scene 工作台误用 Flutter/设备通道（2026-12-01）
+
+- Admin 的本地填表 Scene 使用 `source:web` / `testId`，目录校验通过。工作台仅有 Flutter/设备后端且未传浏览器 Page；device 因 Web schema 仅允许 auto 而在编译时报「步骤参数无效」，auto 因走 VM 而报 `VM_DISCONNECTED`。相同配置显式传托管 Page 可正常完成。
+- 工作台按 Web 目标显示 Page 选择并经浏览器控制器执行，原生入口预检拒绝 Web 步骤。多个 Page 不猜测选择；无 Page 时提供显式打开托管页并运行的按钮。普通 Chrome 的 HTTP Mock 不代表有可操作 Page。
+- Admin 两个本地 Scene 加入入口切换与唯一就绪标识等待，使用真实本机默认值分别从对侧登录页完成 6 步；无 POST、不提交登录。秘密默认值不写入本仓。
+
 ## Web 启动受项目 Node.js 版本约束（2026-11-26）
 
 - Admin 的 Cursor 启动日志记录 `ERR_PNPM_UNSUPPORTED_ENGINE`。项目启用 pnpm `engine-strict`，要求 `>=22.22.2 <23`，IDE 环境实际使用 `v26.8.1`。侧栏只显示退出码 1。

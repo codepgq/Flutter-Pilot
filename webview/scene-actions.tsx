@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import type { WorkbenchState } from '../src/model';
 import type { Scene } from '../src/scene-model';
 import type { WorkflowStep } from '../src/workflows/model';
-import type { WorkflowStepResult } from '../src/workflows/controller';
+import type { WorkflowRun, WorkflowStepResult } from '../src/workflows/controller';
 import type { WaitDiagnostics } from '../src/automation/model';
 import { CollapsibleSection } from './collapsible-section';
 
@@ -118,7 +118,13 @@ function stepSummary(step: WorkflowStep, scene: Scene, state: WorkbenchState) {
 function TargetLocator({ target, scene }: { target: string; scene: Scene }) {
   const selector = scene.targets?.[target];
   const source =
-    selector?.source === 'flutter' ? 'Flutter VM' : selector?.source === 'device' ? '设备' : '跟随操作通道';
+    selector?.source === 'web'
+      ? 'Web 托管浏览器'
+      : selector?.source === 'flutter'
+        ? 'Flutter VM'
+        : selector?.source === 'device'
+          ? '设备'
+          : '跟随操作通道';
   return (
     <small className="muted">
       {target} →{' '}
@@ -145,10 +151,64 @@ export function SceneActionsPanel({
 }) {
   const data = state.sceneActions;
   const actions = scene.actions ?? [];
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState(() =>
+    actions.length === 1 &&
+    (state.project?.web || Object.values(scene.targets ?? {}).some((target) => target.source === 'web'))
+      ? actions[0].id
+      : '',
+  );
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [backend, setBackend] = useState('auto');
+  const [webPageKey, setWebPageKey] = useState('');
+  const [webUrl, setWebUrl] = useState<string>();
+  const [webRunDetail, setWebRunDetail] = useState<WorkflowRun>();
   const action = actions.find((item) => item.id === selected);
+  const sources =
+    action?.steps.flatMap((step) => ('target' in step ? [scene.targets?.[step.target]?.source] : [])) ?? [];
+  const webAction =
+    sources.includes('web') ||
+    (!sources.some((source) => source === 'flutter' || source === 'device') && !!state.project?.web);
+  const webPages = (state.browser?.running ? state.browser.contexts : []).flatMap((context) =>
+    context.pages.map((page) => ({
+      key: JSON.stringify([context.runtimeId, context.generation, page.pageId]),
+      target: { runtimeId: context.runtimeId, generation: context.generation, pageId: page.pageId },
+      url: page.url,
+      busy: context.busy,
+      context,
+    })),
+  );
+  const webPage = webPageKey
+    ? webPages.find((page) => page.key === webPageKey)
+    : webPages.length === 1
+      ? webPages[0]
+      : undefined;
+  const defaultWebUrl =
+    (state.launch?.status === 'running' && state.launch.activeType === 'web'
+      ? state.launch.url
+      : undefined) ??
+    state.project?.web?.url ??
+    '';
+  const initialUrl = webUrl ?? defaultWebUrl;
+  const recentWebRun = webPage?.context.actions?.recentRuns.find(
+    (run) => run.sceneId === scene.id && run.actionId === selected,
+  );
+
+  useEffect(() => {
+    setWebRunDetail(undefined);
+    const receive = (event: MessageEvent) => {
+      const { type, tool, target, result } = event.data ?? {};
+      if (
+        type === 'browser.result' &&
+        tool === 'get_scene_action_run' &&
+        target?.runtimeId === webPage?.target.runtimeId &&
+        target?.generation === webPage?.target.generation &&
+        result?.run?.runId === recentWebRun?.runId
+      )
+        setWebRunDetail(result.run);
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [webPage?.key, recentWebRun?.runId]);
   const actionInputsKey = JSON.stringify([scene.id, selected, action?.inputs]);
   const blocked = state.sceneDetail?.actions.find((item) => item.id === selected)?.blocked;
   useEffect(() => {
@@ -189,7 +249,10 @@ export function SceneActionsPanel({
       }
       summary={
         <p className="muted">
-          操作来源：{scene.name} · 当前 Mock：{sceneName(state, state.scenes?.activeSceneId)}
+          操作来源：{scene.name} · 当前 Mock：
+          {webAction
+            ? (webPage?.context.scene?.activeScene?.name ?? '未激活 Mock')
+            : sceneName(state, state.scenes?.activeSceneId)}
         </p>
       }
     >
@@ -202,7 +265,7 @@ export function SceneActionsPanel({
           重新加载场景配置
         </button>
       </div>
-      {data?.error && <p role="alert">{data.error}</p>}
+      {!webAction && data?.error && <p role="alert">{data.error}</p>}
       {!actions.length && (
         <div className="scene-operation-empty">
           <strong>尚未配置 UI 操作</strong>
@@ -238,19 +301,66 @@ export function SceneActionsPanel({
                 ))}
               </select>
             </label>
-            <label>
-              操作通道
-              <select
-                aria-label="场景操作通道"
-                value={backend}
-                disabled={locked}
-                onChange={(event) => setBackend(event.target.value)}
-              >
-                <option value="auto">自动选择</option>
-                <option value="flutter">Flutter VM</option>
-                <option value="device">设备输入</option>
-              </select>
-            </label>
+            {webAction ? (
+              <>
+                {webPages.length ? (
+                  <label>
+                    托管浏览器页面
+                    <select
+                      aria-label="场景操作页面"
+                      value={webPage?.key ?? ''}
+                      disabled={locked}
+                      onChange={(event) => setWebPageKey(event.target.value)}
+                    >
+                      <option value="">请选择托管页面</option>
+                      {webPages.map((page) => (
+                        <option key={page.key} value={page.key}>
+                          {page.url} · {page.target.pageId.slice(0, 8)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <label>
+                    打开托管页面 URL
+                    <input
+                      aria-label="场景操作页面 URL"
+                      value={initialUrl}
+                      disabled={locked}
+                      onChange={(event) => setWebUrl(event.target.value)}
+                    />
+                  </label>
+                )}
+                <p className="muted">
+                  Web 操作使用托管浏览器，不控制普通 Chrome 或 Flutter 设备。
+                  {webPages.length
+                    ? '运行前确认所选页面。'
+                    : '运行时将新建独立浏览器并打开上述页面；若依赖未准备，先准备浏览器依赖。'}
+                </p>
+                {!webPages.length && (
+                  <button
+                    disabled={locked}
+                    onClick={() => send('browser.call', { tool: 'prepare_browser', args: {} })}
+                  >
+                    准备浏览器依赖
+                  </button>
+                )}
+              </>
+            ) : (
+              <label>
+                操作通道
+                <select
+                  aria-label="场景操作通道"
+                  value={backend}
+                  disabled={locked}
+                  onChange={(event) => setBackend(event.target.value)}
+                >
+                  <option value="auto">自动选择</option>
+                  <option value="flutter">Flutter VM</option>
+                  <option value="device">设备输入</option>
+                </select>
+              </label>
+            )}
             {action &&
               Object.entries(action.inputs ?? {}).map(([key, spec]) => (
                 <label key={`${action.id}:${key}`}>
@@ -300,6 +410,7 @@ export function SceneActionsPanel({
               !action ||
               missing ||
               locked ||
+              (webAction && (webPages.length ? !webPage || !!webPage.busy : !initialUrl)) ||
               (!!state.scenePage && (state.loadedSceneAction?.id !== selected || !!blocked))
             }
             onClick={() => {
@@ -312,14 +423,62 @@ export function SceneActionsPanel({
                       action.inputs[key].default === undefined),
                 ),
               );
-              send('scenes.actions.run', { sceneId: scene.id, actionId: selected, inputs: values, backend });
+              const args = { sceneId: scene.id, actionId: selected, inputs: values };
+              if (webAction) {
+                if (webPage)
+                  send('browser.call', {
+                    tool: 'run_scene_action',
+                    args: { ...args, backend: 'auto', target: webPage.target },
+                  });
+                else if (!webPages.length) send('browser.runSceneOnNewPage', { ...args, url: initialUrl });
+              } else send('scenes.actions.run', { ...args, backend });
               setInputs((old) =>
                 Object.fromEntries(Object.entries(old).filter(([key]) => !action?.inputs?.[key]?.secret)),
               );
             }}
           >
-            运行操作
+            {webAction && !webPages.length ? '打开托管页面并运行' : '运行操作'}
           </button>
+          {webAction && recentWebRun && webPage && (
+            <div aria-live="polite" className="muted">
+              最近 Web 运行（所选 Context）：{statuses[recentWebRun.status] ?? recentWebRun.status} ·{' '}
+              {recentWebRun.currentStep}
+              <button
+                onClick={() =>
+                  send('browser.call', {
+                    tool: 'get_scene_action_run',
+                    args: {
+                      target: { runtimeId: webPage.target.runtimeId, generation: webPage.target.generation },
+                      runId: recentWebRun.runId,
+                    },
+                  })
+                }
+              >
+                查看 Web 运行
+              </button>
+              {recentWebRun.status === 'running' && (
+                <button
+                  onClick={() =>
+                    send('browser.call', {
+                      tool: 'cancel_scene_action_run',
+                      args: {
+                        target: {
+                          runtimeId: webPage.target.runtimeId,
+                          generation: webPage.target.generation,
+                        },
+                        runId: recentWebRun.runId,
+                      },
+                    })
+                  }
+                >
+                  取消 Web 运行
+                </button>
+              )}
+            </div>
+          )}
+          {webAction && webRunDetail && (
+            <pre aria-label="场景 Web 运行详情">{JSON.stringify(webRunDetail, null, 2)}</pre>
+          )}
         </>
       )}
     </CollapsibleSection>

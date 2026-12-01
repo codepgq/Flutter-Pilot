@@ -21,7 +21,7 @@ import { RuntimeTargetRegistry, runtimeGenerationKey, type RuntimeTarget } from 
 import type { RuntimeHttpAdapter } from './runtime/network';
 import { BrowserController } from './browser/controller';
 import { startLocalMock } from './browser/local-mock';
-import { browserMcpTools } from './browser/protocol';
+import { browserMcpTools, browserUrl } from './browser/protocol';
 import { webUiTools } from './browser/ui-schema';
 import { SceneStore } from './scenes';
 import type { SceneDocument } from './scene-model';
@@ -555,6 +555,17 @@ class Workbench {
       },
       {
         mockSceneId: () => this.sceneControllers.vm.activeSceneId,
+        preflight: (compiled) => {
+          if (
+            compiled.steps.some(
+              (step) => (step.args.selector as { source?: string } | undefined)?.source === 'web',
+            )
+          )
+            throw new McpToolError(
+              'TARGET_REQUIRED',
+              'Web 场景操作需要明确托管浏览器 Page，不能使用 Flutter VM 或设备输入。',
+            );
+        },
         acquire: async (owner) => {
           const launch = this.workflowLaunch;
           if (
@@ -2900,6 +2911,35 @@ class Workbench {
       )
         throw new Error('目标场景已切换，请重新打开规则编辑器');
       switch (action) {
+        case 'browser.runSceneOnNewPage': {
+          // A single explicit UI click creates only an owned browser page, never attaches to daily Chrome.
+          const url = browserUrl(String(payload.url ?? ''));
+          const args = parseTool('run_scene_action', {
+            sessionId: this.mcpSessionId,
+            sceneId: payload.sceneId,
+            actionId: payload.actionId,
+            inputs: payload.inputs,
+            backend: 'auto',
+          });
+          const context = await this.browser.execute('create_browser_context', { headless: false });
+          const target = { runtimeId: context.runtimeId, generation: context.generation };
+          let page;
+          try {
+            page = await this.browser.execute('open_browser_page', { target, url });
+          } catch (error) {
+            await this.browser.execute('close_browser_context', { target }).catch(() => undefined);
+            throw error;
+          }
+          const pageTarget = { ...target, pageId: page.pageId };
+          const result = await this.browser.execute('run_scene_action', { ...args, target: pageTarget });
+          void this.panel?.webview.postMessage({
+            type: 'browser.result',
+            tool: 'run_scene_action',
+            target: pageTarget,
+            result,
+          });
+          break;
+        }
         case 'browser.call': {
           const tool = String(payload.tool);
           if (
