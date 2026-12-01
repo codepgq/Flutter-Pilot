@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.32 — Web Scene 工作台执行修复（2026-12-01）
+
+- Web 操作使用明确的托管 Chromium Page 与 auto 通道，不再误路由到 Flutter VM 或设备输入。
+- 工作台支持选择已有 Page，或显式打开新隔离浏览器并运行；存在多个 Page 时不猜测目标。
+- Web Scene 运行进度、详情和取消入口与原生操作统一展示，保留秘密参数的默认值及脱敏。
+
 ## 0.0.31 — Web 启动 Node.js 兼容性修复（2026-11-26）
 
 - Web 启动器按项目 `engines.node` 选择兼容的 Node.js，也可在 IDE 用户设置中配置 `flutterPilot.webNodePath`。版本不匹配时，启动前显示项目要求和检测到的版本。

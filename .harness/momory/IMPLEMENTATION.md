@@ -1,5 +1,11 @@
 # 实现与验证结论
 
+## 0.0.32 发布 Web Scene 工作台修复（2026-12-01）
+
+- 发布前远端 main 和最新标签为 0.0.31，本地 Cursor 安装 0.0.30；合并远端启动器修复后补丁递增至 0.0.32，同步清单、lockfile、README、CHANGELOG 和 VSIX 路径。
+- 本轮 59 个文件 / 908 项 Vitest、114 项工作台 Playwright，类型、格式、构建和 diff 检查通过。分发包 `artifacts/flutter-pilot-0.0.32.vsix`；安装与离线 MCP 核验、远端 main 与附注标签核验分别记录在 `artifacts/v0.0.32-install-report.json` 和 `artifacts/v0.0.32-release-report.txt`，验收边界见 `docs/validation.md`。
+- Cursor CLI 已强制安装并确认 `flutter-pilot.flutter-pilot@0.0.32`；96 个扩展文件与源码或构建及安装目录一致（清单忽略 Cursor `__metadata`），两份 MCP bridge 离线均发现 62 工具、70 Prompts、6 资源且版本为 0.0.32。远端引用由本轮发布报告核验；不重载活动 Cursor 窗口。
+
 ## 0.0.30 本地 Web Scene 工作台修复（2026-12-01）
 
 - Web 场景选择唯一明确托管 Page 或在多 Page 时手动选择；未创建页面时由显式按钮打开新隔离 Context 和指定 URL，再使用返回的 Page 身份运行。保留默认秘密参数的脱敏逻辑，Web 运行进度与详情在场景操作区显示；普通 Chrome 不附着、不自动操作。

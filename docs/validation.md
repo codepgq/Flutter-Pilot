@@ -1,5 +1,11 @@
 # 验收记录
 
+## 0.0.32 Web Scene 工作台执行修复（2026-12-01）
+
+- 基于远端 0.0.31 并保留 Node.js 启动兼容性修复。Web Scene 工作台覆盖已有 Page、多个或失效 Page、无 Page 时一键打开并运行；扩展 IPC 核对创建顺序与固定 Page 身份。
+- 本轮发布回归：59 个文件 / 908 项 Vitest、114 项 Playwright，类型、格式和构建检查通过。实现阶段另在 Admin 托管浏览器验证两份本地填表操作各 6 步完成且不提交登录；未验证发布版在活动 Cursor 中的真实点击或真实网关。
+- 分发包为 `artifacts/flutter-pilot-0.0.32.vsix`。Cursor 安装、包文件一致性与离线 MCP 核验记录使用 `artifacts/v0.0.32-install-report.json`，远端 main 和附注标签核验使用 `artifacts/v0.0.32-release-report.txt`。活动窗口由用户方便时重载，不自动重载。
+
 ## 0.0.31 Web 启动 Node.js 兼容性修复（2026-11-26）
 
 - Cursor 启动日志记录 Admin 使用 Node 26.8.1 时被 pnpm 拒绝。用新版启动器和 Node 22.22.2 在临时端口复验，`dev:mock` 就绪，首页和 `/__mock/inbox` 均返回 HTTP 200，停止后临时端口释放。

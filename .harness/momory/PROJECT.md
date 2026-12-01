@@ -40,9 +40,9 @@
 - 沿用本地 VSIX 发布方式；扩展商店发布不属于此默认约定。活动 Cursor 窗口由用户在调试方便时 Reload Window，不自动重载。将当次版本、验证、安装和推送结果记录到 `IMPLEMENTATION.md` 与验收文档；失败时明确未完成步骤，不将历史验收作为本轮结果。
 - 本约定覆盖下方历史章节对未来发布授权的限制；历史“仅本地安装”“未提交 / 未推送”仍只描述当时状态。
 
-## 当前发布版本（2026-11-25）
+## 当前发布版本（2026-12-01）
 
-- 当前发布版本为 0.0.30。Web 启动项的可选 `mockSceneId` 自动创建普通 Chrome HTTP Mock 专用入口，侧栏和工作台直接提供可打开/复制的地址，生命周期跟随 Web 启动。已有开发服务器可继续使用命令面板独立入口。原开发端口不受影响。Web 和 Flutter 启动项支持端口冲突恢复，工作台顶部与侧栏底部显示当前加载的插件版本。托管 Chromium 支持本机 HTTP 的声明式响应和 Context 内 JSON 状态。`bodyJson` 精确匹配和 `bodyRegex` 整值正则匹配覆盖托管 Chromium、Flutter Dio 和 HTTP 代理。MCP 提供 62 个工具和 70 个 Prompts。验收记录见 `IMPLEMENTATION.md` 和 `docs/validation.md`。
+- 当前发布版本为 0.0.32。0.0.31 为 Web 启动器补充项目 Node.js 版本兼容性，0.0.32 修复 Web Scene 工作台错误分流，支持显式选择或创建托管 Page 执行。此前 0.0.30 中，Web 启动项的可选 `mockSceneId` 自动创建普通 Chrome HTTP Mock 专用入口，侧栏和工作台直接提供可打开/复制的地址，生命周期跟随 Web 启动。已有开发服务器可继续使用命令面板独立入口。原开发端口不受影响。Web 和 Flutter 启动项支持端口冲突恢复，工作台顶部与侧栏底部显示当前加载的插件版本。托管 Chromium 支持本机 HTTP 的声明式响应和 Context 内 JSON 状态。`bodyJson` 精确匹配和 `bodyRegex` 整值正则匹配覆盖托管 Chromium、Flutter Dio 和 HTTP 代理。MCP 提供 62 个工具和 70 个 Prompts。验收记录见 `IMPLEMENTATION.md` 和 `docs/validation.md`。
 - 当前仓库自动生成的 `.flutter-pilot/` 是本地项目状态，保留但不提交、不进入 VSIX；可复用分发示例仍位于 `resources/`。
 
 ## Cursor MCP 适配（2026-11-14，0.0.21 已发布）
