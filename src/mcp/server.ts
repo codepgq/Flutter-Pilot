@@ -158,10 +158,11 @@ export class McpSessionServer {
     }
     this.sockets.add(socket);
     const controller = new AbortController();
+    let launchAcknowledged = false;
     socket.setTimeout(45000, () => socket.destroy());
     socket.on('error', () => undefined);
     socket.on('close', () => {
-      controller.abort();
+      if (!launchAcknowledged) controller.abort();
       this.sockets.delete(socket);
     });
     let buffer = Buffer.alloc(0);
@@ -183,12 +184,19 @@ export class McpSessionServer {
             // Keep the host alive until the bridge deadline, including installation and WDA startup.
             socket.setTimeout(callTimeoutMs(tool) + 5000);
           });
-          if (!socket.destroyed)
-            this.respond(
+          if (!socket.destroyed) {
+            const sent = this.respond(
               socket,
               { ok: true, data },
               request.kind === 'call' && request.tool === 'take_screenshot',
             );
+            // The run can still be acquiring its device lock when the reply closes the socket.
+            launchAcknowledged =
+              sent &&
+              request.kind === 'call' &&
+              (request.tool === 'run_test' || request.tool === 'run_scene_action') &&
+              !!(data as { runId?: string } | undefined)?.runId;
+          }
         } catch (error) {
           if (!socket.destroyed) this.respond(socket, { ok: false, error: toolError(error) });
         }
@@ -196,14 +204,16 @@ export class McpSessionServer {
     });
   }
 
-  private respond(socket: Socket, response: unknown, screenshot = false): void {
+  private respond(socket: Socket, response: unknown, screenshot = false): boolean {
     let text = JSON.stringify(response);
-    if (Buffer.byteLength(text) > (screenshot ? MAX_SCREENSHOT_BYTES : MAX_BYTES))
+    const fits = Buffer.byteLength(text) <= (screenshot ? MAX_SCREENSHOT_BYTES : MAX_BYTES);
+    if (!fits)
       text = JSON.stringify({
         ok: false,
         error: { code: 'RESULT_TOO_LARGE', message: '结果过大，请缩小查询范围。' },
       });
     socket.end(text + '\n');
+    return fits;
   }
 
   private async handle(

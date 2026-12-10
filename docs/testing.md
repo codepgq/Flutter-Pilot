@@ -2,11 +2,11 @@
 
 Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输入、点击、等待和滚动；同一个 `submit_order` 可以用于成功或余额不足测试。`run_scene_action` 的 `completed` 表示操作完成，`run_test` 的 `passed` 才表示用例全部通过。
 
-| 定义      | 保存位置                     | 职责                                      |
-| --------- | ---------------------------- | ----------------------------------------- |
-| Scene     | `.flutter-pilot/scenes/` | HTTP/WS Mock、共享 targets 和命名 actions |
-| Test Case | `.flutter-pilot/tests.json`  | 环境、前置流程、本轮 HTTP/WS/UI 关联断言  |
-| Run       | 当前插件会话                 | 步骤、断言、耗时、失败证据及清理结果      |
+| 定义      | 保存位置                    | 职责                                      |
+| --------- | --------------------------- | ----------------------------------------- |
+| Scene     | `.flutter-pilot/scenes/`    | HTTP/WS Mock、共享 targets 和命名 actions |
+| Test Case | `.flutter-pilot/tests.json` | 环境、前置流程、本轮 HTTP/WS/UI 关联断言  |
+| Run       | 当前插件会话                | 步骤、断言、耗时、失败证据及清理结果      |
 
 Scene 激活、VM 重连及 IDE 重开不会执行 UI 或重跑测试。运行器使用当前已运行的 Debug App，单设备串行；不启动 App、清数据或替用户创建测试账号。
 
@@ -132,3 +132,11 @@ HTTP 断言 ID 唯一，`extract` 变量名不能重复；提取指针从包含 
 结束后恢复自身临时 Scene、Mock 和采集状态；页面默认保留供继续调试。已经发生的登录、真实订单和注入事件不能当作自动回滚。清理失败会保留诊断，不能仅凭主流程完成报告通过。
 
 运行记录有界保留在当前插件会话中，IDE 重开不恢复执行。当前没有手动录制器、复杂分支语言、另一套 Dart 测试生成系统，或 CI 的 App 启动、测试账号与数据隔离。真实设备和业务链路验证需单独报告，源码回归不能替代设备验收。
+
+## 本地 HTML 测试运行台
+
+在仓库根目录运行 `npm run test:dashboard`，然后打开终端输出的 `http://127.0.0.1:4189`。页面从 `package.json` 发现 `test` / `test:*` 脚本；点击“开始测试”即可运行对应脚本。运行台仅绑定 loopback，不接受自定义命令，并且同一时间只运行一个测试。首页提供 Flutter Pilot 批跑按钮及归档的 [Flutter/Pilot 实验结果](roadmap/long-lifecycle-e2e/flutter-pilot-experiment.json)。Pilot 批跑需以 `PILOT_DASHBOARD_WORKSPACE=/绝对路径 npm run test:dashboard` 启动，并在该工作区连接 Flutter Debug App。`exio_app` 使用现有 Debug 配置，登录前后均可通过「头像 → Develop → 交易实验台」进入模拟页面。按钮旁显示 Flutter 连接状态，VM 连接后即可点击。每批次有独立 HTML/JSON 报告。
+
+每次执行会记录状态、退出码、耗时、失败原因及有界 stdout/stderr，并在 `artifacts/test-dashboard/` 生成一份 JSON 和一份独立 HTML 报告。刷新页面可查看运行历史；报告可直接在浏览器打开。测试脚本可能操作 IDE、模拟器或本机服务，运行前仍应确认其具体范围。
+
+Pilot 批跑固定运行 `.flutter-pilot/tests.json` 中经白名单核对的 3 条实验 Test Case，不接受浏览器提交命令、目标或用例 ID。批次开始时检查唯一 Flutter target、实验页是否可操作及固定的 Test Case 清单。看板展示每条正在执行的操作步骤，并在 `artifacts/test-dashboard/` 保存逐例状态、操作步骤、失败断言、清理状态、耗时及 Run ID；可归因的断言失败后继续下一条，环境错误、取消、不确定或清理失败则停止。它不启动 App；需预先连接正确工作区中的实验 VM。此实验使用本地假交易 UI，不覆盖真实业务 API/WS Mock、认证或业务交易链路。详细边界见[路线图](roadmap/long-lifecycle-e2e/README.md)。

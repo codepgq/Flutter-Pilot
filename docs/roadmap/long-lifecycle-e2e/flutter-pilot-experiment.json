@@ -1,0 +1,180 @@
+{
+  "date": "2026-12-10",
+  "project": "exio_app",
+  "branch": "codex/long-lifecycle-e2e",
+  "device": "iPhone 17 simulator",
+  "flutter": "3.47.8 / Dart 3.13.7",
+  "flutterPilot": "0.0.32",
+  "integration": {
+    "passed": 3,
+    "failed": 0,
+    "assertionsPassed": 14,
+    "tests": [
+      {
+        "name": "places an order and updates the balance",
+        "status": "passed",
+        "assertions": 3,
+        "failure": null
+      },
+      {
+        "name": "rejects an order above the available balance",
+        "status": "passed",
+        "assertions": 3,
+        "failure": null
+      },
+      {
+        "name": "resets state before placing the next order",
+        "status": "passed",
+        "assertions": 8,
+        "failure": null
+      }
+    ],
+    "total": 3
+  },
+  "pilot": {
+    "passed": 3,
+    "failed": 0,
+    "assertionsPassed": 6,
+    "assertionsTotal": 6,
+    "tests": [
+      {
+        "name": "下单成功并扣减余额",
+        "status": "passed",
+        "assertionsPassed": 2,
+        "assertionsTotal": 2,
+        "durationMs": 634,
+        "runId": "5cedd972-5eb2-469f-9825-c76b1ba9919f",
+        "failure": null,
+        "id": "e2e-order-success"
+      },
+      {
+        "name": "超余额订单被拒绝且余额不变",
+        "status": "passed",
+        "assertionsPassed": 2,
+        "assertionsTotal": 2,
+        "durationMs": 2192,
+        "runId": "2e645f5f-2eb7-420c-9d97-f8babc35cff6",
+        "failure": null,
+        "id": "e2e-insufficient-balance"
+      },
+      {
+        "name": "重置交易状态后再次下单",
+        "status": "passed",
+        "assertionsPassed": 2,
+        "assertionsTotal": 2,
+        "durationMs": 1305,
+        "runId": "518c0e46-5529-4061-baf1-86f3d09e732b",
+        "failure": null,
+        "id": "e2e-reset-within-session"
+      }
+    ],
+    "total": 3
+  },
+  "summary": {
+    "testCases": 6,
+    "failed": 0
+  },
+  "boundary": "2026-12-10 完成的本地实验。Flutter Pilot 的 3 个 Test Case 由 HTML 看板在同一仍运行的 App/VM 会话中串行执行；所有操作均为本地模拟，不覆盖真实交易、HTTP/WS Mock 或认证链路。",
+  "latestBatch": {
+    "id": "aef96bbf-b4f4-467b-8dd7-45af77b4814e",
+    "status": "passed",
+    "durationMs": 5207,
+    "cases": [
+      {
+        "id": "e2e-order-success",
+        "status": "passed",
+        "runId": "5cedd972-5eb2-469f-9825-c76b1ba9919f",
+        "assertions": "2/2",
+        "durationMs": 634
+      },
+      {
+        "id": "e2e-insufficient-balance",
+        "status": "passed",
+        "runId": "2e645f5f-2eb7-420c-9d97-f8babc35cff6",
+        "assertions": "2/2",
+        "durationMs": 2192
+      },
+      {
+        "id": "e2e-reset-within-session",
+        "status": "passed",
+        "runId": "518c0e46-5529-4061-baf1-86f3d09e732b",
+        "assertions": "2/2",
+        "durationMs": 1305
+      }
+    ]
+  },
+  "verifiedBatches": [
+    {
+      "id": "a9a86a41-29bb-4e98-9bb3-2ed1a4fd22b2",
+      "status": "passed",
+      "durationMs": 8255,
+      "cases": [
+        {
+          "id": "e2e-order-success",
+          "status": "passed",
+          "runId": "cf9bf18c-b4c8-4bee-b160-b127429ca6c5",
+          "assertions": "2/2"
+        },
+        {
+          "id": "e2e-insufficient-balance",
+          "status": "passed",
+          "runId": "8a48e42d-5306-4f2f-972d-62d6cf2d0db1",
+          "assertions": "2/2"
+        },
+        {
+          "id": "e2e-reset-within-session",
+          "status": "passed",
+          "runId": "a1c5dfa1-1d62-41fe-a6a4-66f273463836",
+          "assertions": "2/2"
+        }
+      ]
+    },
+    {
+      "id": "a78548d2-91b1-43eb-a7f0-20f26db6cc69",
+      "status": "failed",
+      "purpose": "故意将超余额用例的余额期望改为 USDT 999.00，验证失败归因和后续执行；验证后立即恢复原始 tests.json。",
+      "cases": [
+        {
+          "id": "e2e-order-success",
+          "status": "passed",
+          "runId": "57fef262-4859-44f8-a72d-2be67bf55c0b"
+        },
+        {
+          "id": "e2e-insufficient-balance",
+          "status": "failed",
+          "runId": "f4f83e69-b351-4d84-88ef-44e2cfa289b2",
+          "failure": "ASSERTION_TIMEOUT：UI 状态未在观察窗口内满足预期；失败断言 balance-unchanged。",
+          "assertions": "1/2"
+        },
+        {
+          "id": "e2e-reset-within-session",
+          "status": "passed",
+          "runId": "de2d9934-626d-4574-8eeb-460b28d30e86"
+        }
+      ]
+    },
+    {
+      "id": "3fe5347f-ce0e-42b0-9a11-020d23211122",
+      "status": "failed",
+      "purpose": "第三条跨页用例派发返回点击后，App 仍停留在历史页，等待交易按钮超时。批次停止，清理完成。新增等待 historyBack Key 消失后复跑通过。",
+      "cases": [
+        {
+          "id": "e2e-order-success",
+          "status": "passed",
+          "runId": "19983823-bca3-4a72-a02f-a5b55ce14582"
+        },
+        {
+          "id": "e2e-insufficient-balance",
+          "status": "passed",
+          "runId": "5f64a2ed-7f3e-4de4-ab90-7c9ccfee3976"
+        },
+        {
+          "id": "e2e-reset-within-session",
+          "status": "error",
+          "runId": "4760252e-591a-4188-8970-41b2554d39fb",
+          "failure": "WAIT_TIMEOUT：等待 Key submit-order 达到 actionable 状态超时；当前仍在订单历史页，清理状态 completed。"
+        }
+      ]
+    }
+  ]
+}

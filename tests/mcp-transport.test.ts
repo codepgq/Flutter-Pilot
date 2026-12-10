@@ -568,6 +568,26 @@ describe('MCP local session transport', () => {
     expect(unknown.structuredContent).toMatchObject({ error: { code: 'INVALID_ARGUMENTS' } });
   });
 
+  it.each([
+    ['run_test', { testId: 'test' }],
+    ['run_scene_action', { sceneId: 'scene', actionId: 'action' }],
+  ] as const)('keeps the run alive after %s returns its run ID', async (tool, args) => {
+    let launchSignal: AbortSignal | undefined;
+    const f = await fixture('async-run', async (_tool, _args, context) => {
+      launchSignal = context.signal;
+      return { ok: true, runId: 'background-run', status: 'running' };
+    });
+    expect(
+      await requestSession(f.descriptor, {
+        kind: 'call',
+        tool,
+        args: { sessionId: f.descriptor.sessionId, ...args },
+      }),
+    ).toMatchObject({ runId: 'background-run' });
+    await f.server.stop();
+    expect(launchSignal?.aborted).toBe(false);
+  });
+
   it('aborts in-flight work on cancellation or disable without replay', async () => {
     let calls = 0;
     let aborted = false;
