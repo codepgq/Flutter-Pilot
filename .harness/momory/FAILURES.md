@@ -6,6 +6,8 @@
 - 套件连续建立 WS 时，旧连接的 `readyState` 可能仍为 `OPEN`，而底层 transport 已关闭，读取 `remotePort` 抛 `SocketException`。元数据扫描按连接跳过这一过渡状态，注入模板直接使用已读取的 endpoint。Dart VM 的 WS/WSS smoke 与 iOS 模拟器真实批次均验证了修复。
 - 等待新 WS 的连接条件须包含本用例唯一夹具 URL，并把确切连接 ID 写入证据。重复使用同一 URL 会让上一例的历史连接提前满足接入等待，导致后续原始消息绕过 Mock。
 
+- CLI 实跑 Exio 时，曾发生 DDS 出现但未进入首条用例，Flutter 甚至在停止后报告 `done: true`。联跑只恢复 `_flutter.listViews` 确认的 UI isolate，等待 `ext.flutter.integrationTest` 和首例 `prepare`，超时停 Runner 并报告具体阶段；空批次不能被算作通过。修复后的 Exio CLI 批次 3/3。
+
 ## Web Scene 工作台误用 Flutter/设备通道（2026-12-01）
 
 - Admin 的本地填表 Scene 使用 `source:web` / `testId`，目录校验通过。工作台仅有 Flutter/设备后端且未传浏览器 Page；device 因 Web schema 仅允许 auto 而在编译时报「步骤参数无效」，auto 因走 VM 而报 `VM_DISCONNECTED`。相同配置显式传托管 Page 可正常完成。

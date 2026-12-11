@@ -638,3 +638,9 @@
 - 324项Vitest、36项Playwright（布局轮）、类型检查、全仓格式检查与构建通过。本轮不重复设备/IDE GUI验收。
 - Cursor CLI --force安装成功，CLI已列出0.0.5；包内25项文件与当前源码/构建及安装目录逐项一致，manifest除Cursor元数据外一致。构建与安装桥接分别通过SDK stdio：0.0.5、19工具、4 Prompts、5资源、离线指南读取。报告artifacts/v0.0.5-install-report.json。
 - 当前在main，无远端；提交本轮布局和版本改动，不推送。未启动IDE GUI、未访问钥匙串、未强制重载窗口，用户方便时执行Developer: Reload Window加载新版。
+
+## Flutter 长生命周期 E2E：套件清单与 CLI（2026-12-11）
+
+- 本地 HTML 和 `npm run e2e-session` 共用 `createFlutterBatch`。`PILOT_E2E_CONFIG` 从可信磁盘配置加载项目和设备；页面只传套件 ID。原生套件仅消费 Flutter JSON reporter；联跑套件冻结 v2 Scene 并核对独立 HTTP/WS 观察窗口；不通过当前 IDE 或持久激活场景。
+- 用例 ID 与 Dart 的完整名称匹配；Loader、全局夹具事件不计为正常业务用例。CLI 和看板跨进程锁同一设备与 App 目录；结果未确认、Mock 错误或进程丢失时不重放。复用进程的边界是一个 Flutter 测试文件；真正的页面与持久状态要由业务测试显式重置。
+- 执行和归档见 `docs/testing.md` 和 `docs/roadmap/long-lifecycle-e2e/README.md`。本轮证据只覆盖专用 iOS 模拟器上的本机夹具。

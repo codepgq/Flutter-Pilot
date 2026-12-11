@@ -46,6 +46,7 @@ export function startDashboard(options?: {
   pilotWorkspace?: string;
   flutterBin?: string;
   flutterDevice?: string;
+  flutterConfig?: string;
   flutterEnvironment?: (...args: any[]) => Promise<any>;
   flutterLaunch?: (...args: any[]) => any;
   pilotConnect?: (workspace: string) => Promise<{

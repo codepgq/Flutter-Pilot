@@ -1,0 +1,17 @@
+{
+  "id": "example-runner-read",
+  "name": "Example GET",
+  "http": [
+    {
+      "id": "example-runner-read-http",
+      "file": "fixture.json"
+    }
+  ],
+  "ws": [
+    {
+      "id": "example-runner-read-ws",
+      "file": "fixture.json"
+    }
+  ],
+  "actions": []
+}

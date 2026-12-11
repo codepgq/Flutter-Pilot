@@ -1,0 +1,15 @@
+{
+  "id": "example-runner-write-ws",
+  "name": "WS fixture",
+  "enabled": true,
+  "priority": 0,
+  "match": {
+    "url": "*",
+    "direction": "inbound",
+    "contains": "pilot-e2e-original"
+  },
+  "action": {
+    "type": "replace",
+    "textFile": "bodies/ws.txt"
+  }
+}

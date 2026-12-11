@@ -141,19 +141,41 @@ HTTP 断言 ID 唯一，`extract` 变量名不能重复；提取指针从包含 
 
 Pilot 批跑固定运行 `.flutter-pilot/tests.json` 中经白名单核对的 3 条实验 Test Case，不接受浏览器提交命令、目标或用例 ID。批次开始时检查唯一 Flutter target、实验页是否可操作及固定的 Test Case 清单。看板展示每条正在执行的操作步骤，并在 `artifacts/test-dashboard/` 保存逐例状态、操作步骤、失败断言、清理状态、耗时及 Run ID；可归因的断言失败后继续下一条，环境错误、取消、不确定或清理失败则停止。它不启动 App；需预先连接正确工作区中的实验 VM。此实验使用内存数据的交易实验台，不覆盖真实业务 API/WS Mock、认证或业务交易链路。详细边界见[路线图](roadmap/long-lifecycle-e2e/README.md)。
 
-### 从看板运行 Dart Integration Test
+### 从 HTML 或 CLI 运行现有 Flutter Integration Test
 
-使用项目已准备依赖的本地 Flutter SDK，启动一个专用模拟器。它应与经 Pilot 连接的 Debug 模拟器分开，因为 `flutter test` 会安装和启动测试 App。
+使用本机已准备好依赖的 Flutter SDK 和**专用 iOS 模拟器**。不要与 IDE 中正在调试的 App 共用该模拟器；Runner 需要安装并启动测试 App，Pilot 批跑不会替换现有业务 `main.dart`。
 
 ```bash
-PILOT_DASHBOARD_WORKSPACE=/绝对路径/exio_app \
-PILOT_DASHBOARD_FLUTTER_BIN=/绝对路径/flutter/bin/flutter \
-PILOT_DASHBOARD_FLUTTER_DEVICE=专用模拟器ID \
-  npm run test:dashboard
+export PILOT_DASHBOARD_FLUTTER_BIN="$(command -v flutter)"
+export PILOT_DASHBOARD_FLUTTER_DEVICE='替换为 flutter devices 显示的精确设备 ID'
+export PILOT_E2E_CONFIG=examples/flutter/pilot-e2e.example.json
+npm run test:dashboard
 ```
 
-在「Flutter Integration Test · 交易实验」点击「运行 Dart E2E + Pilot」。看板固定运行 `long_lifecycle_session_test.dart` 的三条用例，使用 Flutter Runner 启动的 VM，依次展示构建、准备 Mock、执行和采集证据。Dart 负责页面操作和断言。Pilot 在整批开始时冻结两个 Scene，在每条用例开始前创建新的 Dio 状态机和 WS 夹具连接，并建立独立的网络观察窗口。三个用例的交易数据保存在测试页面内存中。
+看板的「测试套件」选择 `请求示例 · Dart + Pilot` 或 `请求示例 · 仅 Dart`，然后点击运行。页面显示构建、用例进度、失败原因和通过 / 断言失败 / 运行错误 / 未确认 / 未执行数；报告在 `artifacts/test-dashboard/`。现有 Exio 实验仍可用之前的 `PILOT_DASHBOARD_WORKSPACE` 配置启动；新版也可把 `PILOT_E2E_CONFIG` 设为 Exio 实验分支的 `apps/exio_app/pilot-e2e.example.json`。此配置不要求 IDE 预先启动，和上面的常驻 Debug App 批跑是独立的。
 
-汇总 HTML/JSON 与逐例 JSON 保存在 `artifacts/test-dashboard/`。同一份 Runner 报告包含 PID、Binding、Runner 用例 ID、Scene 快照指纹、HTTP/WS 命中、重置与清理状态、失败原因和截图链接。断言失败后，如 Pilot 已确认当前用例完成清理，Runner 会继续下一条。环境失败会阻止后续用例执行交易步骤。点击「停止」后，运行锁保留到 Runner 退出并完成可确认的清理。VM 中断且用例已经获准执行时，报告将当前用例标为「未确认」。可手动发起新批次。
+```bash
+npm run e2e-session -- list
+npm run e2e-session -- run --suite example-pilot
+npm run e2e-session -- report <批次ID>
+```
 
-当前接入针对专用 iOS 模拟器、Flutter 3.47.8 和仓库中固定的实验套件。测试使用本机 HTTP/WS 夹具，且连接凭据只用于本轮本机握手。真实交易服务、认证、持久数据和前后台恢复需单独验收。
+CLI 可用 `--config FILE` 替代 `PILOT_E2E_CONFIG`，`--reports DIR` 指定报告目录。`run` 在前台持有测试会话（启动、逐例运行、清理），按 Ctrl-C 停止；没有独立后台进程或自动重放。退出码：`0` 至少有用例通过且没有失败、`1` 有业务断言失败、`2` 配置/环境/报告错误或全部跳过、`130` 主动取消。CLI 和看板对同一用户的同一设备 ID 和 App 构建目录使用本机锁；进程异常强杀遗留锁时，先确认锁目录 `owner` 中的 PID 和该设备的 Runner 均已退出，再人工清理该锁。不要自动删除或换设备重试。
+
+#### 套件配置
+
+| 字段 | 说明 |
+| --- | --- |
+| `version` | 固定为 `1`。 |
+| `projectRoot`, `appDir` | `projectRoot` 以清单文件所在目录为基准；单包可用 `.`。`appDir` 是仓库根下的 Flutter App 相对目录，默认 `.`；工作区根用于读取 `.flutter-pilot/scenes/`。 |
+| `flutterBin`, `device` | Flutter SDK 绝对路径和单一设备 ID。可用上述环境变量覆盖；公开示例不保存机器专用路径。 |
+| `discover`, `suites` | 没有显式套件时默认发现 `integration_test/**/*_test.dart`；显式配置同时想发现其他文件需设 `discover: true`。发现只枚举文件，不解析 Dart。显式套件须有 `id`、`label`、`file`，`mode` 默认为 `runner`。 |
+| `noPub`, `flavor`, `dartDefines` | 可选的构建设置。`dartDefines` 只放非敏感字符串；不得放认证或 Mock 握手凭据。浏览器不能指定命令、文件路径或参数。 |
+
+- **`runner`**：对未改造的现有 Dart 测试直接运行，按 Flutter JSON 事件发现用例、报告真实结果，不注入 Pilot，不记录虚构的 reset 或网络证据。只运行可信工作区的测试。
+- **`pilot`**：在同一个 Dart 文件里批跑 2–100 个已有 `testWidgets`。按 Dart 声明顺序映射 `cases`，包括显示名 `name`（与进出边界时用的名称一致）、完整 `runnerName`（含 group 前缀）、`sceneId`、有序 `httpRules` 和一个入站替换 `wsRule`。仅运行列出的名称。清单只引用 Scene，Mock 规则和响应正文仍只保存在 `.flutter-pilot/scenes/`。
+- [测试侧薄适配器](../examples/flutter/integration_test/pilot_session.dart) 可以复制到项目的 `integration_test/`。它只负责 loopback `prepare` / `ready` / `finish`、快照 WS 及记录实际页面生命周期；Dart 测试仍负责创建 Dio、重置项目自己的页面/Provider、触发请求、操作页面和断言。HTTP 规则须限定 `127.0.0.1/pilot-e2e-fixture/http`，按声明次序实际命中；WS 必须命中本例独立连接上的入站替换规则。参见 [示例测试](../examples/flutter/integration_test/request_session_test.dart) 和 [示例配置](../examples/flutter/pilot-e2e.example.json)。
+
+Pilot 在批次开始冻结 Scene，并在每例前开启新的状态机和网络观察窗口；汇总 HTML/JSON 与逐例 JSON（Pilot 模式另含截图）保留各自的 Runner ID、VM PID、Binding、重置/清理、HTTP/WS 证据和失败原因。断言失败且已确认清理后才继续，并在后续用例标注前序失败；Mock 错误或 VM 断开会阻止后续业务步骤。若 VM 已退出，无法确认清理的已放行用例标为「未确认」。VM 恢复后未收到首条用例握手会报环境错误而不是把空批次标为成功；不会自动重试。
+
+**验收边界：** 一个文件是一个 Runner 会话。不同文件会启动不同进程；不汇报为跨文件共享状态。已验证 Flutter 3.47.8、专用 iOS 模拟器、本机 HTTP/WS 与示例页面；没有用 Mock 代替真实认证、准备金、交易、业务持久化、前后台恢复或真机验收。后者需独立的沙箱账号、明确可回滚的业务夹具与指定设备。

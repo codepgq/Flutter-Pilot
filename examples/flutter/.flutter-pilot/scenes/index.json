@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "scenes": [
+    {
+      "id": "example-runner-read",
+      "directory": "example-runner-read"
+    },
+    {
+      "id": "example-runner-write",
+      "directory": "example-runner-write"
+    }
+  ]
+}

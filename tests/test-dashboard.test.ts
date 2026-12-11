@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -436,6 +437,7 @@ describe('test dashboard', () => {
             'json',
             '-d',
             'test-device',
+            expect.stringMatching(/^--name=\^/),
             '--start-paused',
             'integration_test/long_lifecycle_session_test.dart',
           ],
@@ -542,4 +544,191 @@ describe('test dashboard', () => {
       }
     },
   );
+  it('发现普通项目的套件，拒绝浏览器指定文件；原生模式统计 Dart 结果和失败原因', async () => {
+    temp = await mkdtemp(join(tmpdir(), 'pilot-dashboard-'));
+    await mkdir(join(temp, 'integration_test', 'nested'), { recursive: true });
+    await writeFile(join(temp, 'package.json'), '{}');
+    await writeFile(join(temp, 'pubspec.yaml'), 'name: independent_sample');
+    await writeFile(join(temp, 'integration_test', 'nested', 'flow_test.dart'), '');
+    await writeFile(join(temp, 'integration_test', 'other_test.dart'), '');
+    await symlink(join(temp, 'pubspec.yaml'), join(temp, 'integration_test', 'link_test.dart'));
+    const config = join(temp, 'e2e.json');
+    await writeFile(
+      config,
+      JSON.stringify({ version: 1, projectRoot: '.', flutterBin: process.execPath, device: 'plain-device' }),
+    );
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: vi.fn(() => true),
+    });
+    const launch = vi.fn(() => child);
+    const pilot = vi.fn();
+    const server = await startDashboard({
+      cwd: temp,
+      reportDir: join(temp, 'reports'),
+      listenPort: 0,
+      flutterConfig: config,
+      flutterLaunch: launch,
+      flutterEnvironment: pilot,
+    });
+    const base = `http://127.0.0.1:${server.port}`;
+    const get = async (path: string) => (await fetch(`${base}${path}`)).json();
+    const post = (body: object) =>
+      fetch(`${base}/api/flutter`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    try {
+      const { suites } = await get('/api/flutter');
+      expect(suites.map(({ id }: { id: string }) => id)).toEqual([
+        'integration_test/nested/flow_test.dart',
+        'integration_test/other_test.dart',
+      ]);
+      expect((await post({ suiteId: '../outside_test.dart' })).status).toBe(400);
+      expect((await post({})).status).toBe(400);
+      expect(launch).not.toHaveBeenCalled();
+      const response = await post({ suiteId: suites[0].id, args: ['--malicious'], file: 'other_test.dart' });
+      expect(response.status).toBe(202);
+      const { id } = await response.json();
+      expect(launch).toHaveBeenCalledWith(
+        process.execPath,
+        ['test', '--reporter', 'json', '-d', 'plain-device', suites[0].file],
+        expect.objectContaining({ cwd: await realpath(temp), shell: false }),
+      );
+      expect(pilot).not.toHaveBeenCalled();
+      const event = (payload: object) => child.stdout.write(`${JSON.stringify(payload)}\n`);
+      event({ type: 'testStart', test: { id: 1, name: 'loading', groupIDs: [] } });
+      event({ type: 'testStart', test: { id: 2, name: 'Group (setUpAll)', groupIDs: [1] } });
+      event({ type: 'testStart', test: { id: 3, name: 'Group user flow', groupIDs: [1] }, time: 10 });
+      event({ type: 'error', testID: 3, error: 'Expected success, found rejected' });
+      event({ type: 'testDone', testID: 3, result: 'failure', time: 15 });
+      event({ type: 'testStart', test: { id: 4, name: 'Another flow', groupIDs: [1] } });
+      event({ type: 'testDone', testID: 4, result: 'success' });
+      event({ type: 'testStart', test: { id: 5, name: 'Skipped flow', groupIDs: [1] } });
+      event({ type: 'testDone', testID: 5, result: 'success', skipped: true });
+      event({ type: 'done', success: false });
+      child.emit('close', 1, null);
+      await vi.waitFor(async () => expect((await get('/api/flutter')).active).toBe(false));
+      const report = await get(`/reports/${id}.json`);
+      expect(report.status).toBe('failed');
+      expect(report.summary).toEqual({ passed: 1, failed: 1, error: 0, uncertain: 0, skipped: 1 });
+      expect(report.cases[0]).toMatchObject({
+        name: 'Group user flow',
+        durationMs: 5,
+        failure: 'Expected success, found rejected',
+      });
+      expect(report.cases[1].previousFailure).toBe('Group user flow');
+      expect(report.pilot).toBeUndefined();
+      expect((await get(`/reports/${id}/1.json`)).test.failure).toContain('found rejected');
+    } finally {
+      child.emit('close', 1, null);
+      await server.close();
+    }
+  });
+
+  it('拒绝配置文件中越出项目根目录的 App 路径', async () => {
+    temp = await mkdtemp(join(tmpdir(), 'pilot-dashboard-'));
+    await writeFile(join(temp, 'package.json'), '{}');
+    const config = join(temp, 'e2e.json');
+    await writeFile(
+      config,
+      JSON.stringify({
+        version: 1,
+        projectRoot: '.',
+        appDir: '..',
+        flutterBin: process.execPath,
+        device: 'device',
+      }),
+    );
+    const server = await startDashboard({
+      cwd: temp,
+      reportDir: join(temp, 'reports'),
+      listenPort: 0,
+      flutterConfig: config,
+    });
+    try {
+      const state = await (await fetch(`http://127.0.0.1:${server.port}/api/flutter`)).json();
+      expect(state).toMatchObject({ enabled: false, suites: [], error: 'appDir 不得离开 projectRoot。' });
+    } finally {
+      await server.close();
+    }
+  });
+  it('不同运行台跨进程复用设备和 App 目录锁，并在停止后释放', async () => {
+    temp = await mkdtemp(join(tmpdir(), 'pilot-e2e-leases-'));
+    await mkdir(join(temp, 'integration_test'));
+    await writeFile(join(temp, 'package.json'), '{}');
+    await writeFile(join(temp, 'pubspec.yaml'), 'name: lease_test');
+    await writeFile(join(temp, 'integration_test', 'lock_test.dart'), '');
+    // Node is a controlled stand-in for the executable of the SDK. It opens no sockets or devices.
+    await writeFile(
+      join(temp, 'test'),
+      `const fs = require('node:fs');
+      process.on('SIGINT', () => process.exit(130));
+      fs.appendFileSync('runner-starts', 'one');
+      setInterval(() => {}, 1000);`,
+    );
+    const firstDevice = randomUUID();
+    const dashboards: Awaited<ReturnType<typeof startDashboard>>[] = [];
+    async function dashboard(label: string, device: string) {
+      const flutterConfig = join(temp, `${label}.json`);
+      await writeFile(
+        flutterConfig,
+        JSON.stringify({ version: 1, projectRoot: '.', flutterBin: process.execPath, device }),
+      );
+      const server = await startDashboard({
+        cwd: temp,
+        reportDir: join(temp, label),
+        listenPort: 0,
+        flutterConfig,
+      });
+      dashboards.push(server);
+      const base = `http://127.0.0.1:${server.port}`;
+      return {
+        async post(path: string) {
+          const response = await fetch(`${base}${path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{}',
+          });
+          expect(response.status).toBe(202);
+          return response.json();
+        },
+        async state() {
+          return (await fetch(`${base}/api/flutter`)).json();
+        },
+      };
+    }
+    try {
+      const first = await dashboard('first', firstDevice);
+      const sameDevice = await dashboard('same-device', firstDevice.toUpperCase());
+      const sameApp = await dashboard('same-app', randomUUID());
+      const { id } = await first.post('/api/flutter');
+      const starts = () => readFile(join(temp, 'runner-starts'), 'utf8');
+      await vi.waitFor(async () => expect(await starts()).toBe('one'));
+      for (const [second, failure] of [
+        [sameDevice, '设备已被其他批次锁定'],
+        [sameApp, '项目构建目录已被其他批次锁定'],
+      ] as const) {
+        await second.post('/api/flutter');
+        await vi.waitFor(async () =>
+          expect(await second.state()).toMatchObject({
+            active: false,
+            batch: { status: 'error', failure: expect.stringContaining(failure) },
+          }),
+        );
+      }
+      expect(await starts()).toBe('one');
+      await first.post(`/api/flutter/${id}/stop`);
+      await vi.waitFor(async () =>
+        expect(await first.state()).toMatchObject({ active: false, batch: { status: 'cancelled' } }),
+      );
+      const next = await sameApp.post('/api/flutter');
+      await vi.waitFor(async () => expect(await starts()).toBe('oneone'));
+      await sameApp.post(`/api/flutter/${next.id}/stop`);
+    } finally {
+      await Promise.all(dashboards.map((server) => server.close()));
+    }
+  });
 });

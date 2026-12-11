@@ -130,7 +130,7 @@ pilotStart.onclick = async () => {
     const response = await fetch('/api/pilot', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify(body),
     });
     if (!response.ok) throw Error((await response.json()).error);
     pilotBusy = true;
@@ -167,16 +167,42 @@ let flutterStopping = false;
 let flutterActiveId;
 let flutterError = '';
 
+const flutterSuite = document.querySelector('#flutter-suite');
+let flutterSuites = [];
+
+function updateFlutterButton() {
+  const selected = flutterSuites.find(({ id }) => id === flutterSuite.value);
+  flutterStart.textContent = selected?.mode === 'runner' ? '运行 Dart E2E' : '运行 Dart E2E + Pilot';
+  return selected;
+}
+flutterSuite.onchange = () => refreshFlutter().catch(console.error);
+
 async function refreshFlutter() {
   const state = await fetch('/api/flutter').then((response) => response.json());
   flutterActiveId = state.active ? state.batch.id : undefined;
-  flutterStart.disabled = !state.enabled || state.busy || busy || flutterStarting;
+  if (JSON.stringify(flutterSuites) !== JSON.stringify(state.suites)) {
+    const chosen = flutterSuite.value;
+    flutterSuites = state.suites;
+    flutterSuite.replaceChildren(...flutterSuites.map((suite) => new Option(suite.label, suite.id)));
+    const preferred = chosen || state.batch?.suiteId;
+    if (flutterSuites.some(({ id }) => id === preferred)) flutterSuite.value = preferred;
+  }
+  flutterSuite.disabled = !state.enabled || state.active || flutterStarting;
+  if (state.active && state.batch.suiteId && flutterSuites.some(({ id }) => id === state.batch.suiteId)) {
+    flutterSuite.value = state.batch.suiteId;
+  }
+  const selected = updateFlutterButton();
+  flutterStart.disabled = !selected || state.busy || busy || flutterStarting;
   flutterStop.hidden = !state.active;
   flutterStop.disabled = flutterStopping || !!state.batch?.stopRequested;
-  flutterConfig.textContent = state.enabled
-    ? `Flutter Runner 目标 ${state.device} · 本地模拟交易，Dart 负责操作和断言。`
-    : state.error || '通过 PILOT_DASHBOARD_FLUTTER_BIN 和 PILOT_DASHBOARD_FLUTTER_DEVICE 配置专用模拟器。';
-  const cases = state.batch?.cases || state.cases || [];
+  flutterConfig.textContent = selected
+    ? `${selected.file} · Flutter Runner 目标 ${state.device} · ${selected.mode === 'pilot' ? '逐例重置并采集 Pilot 证据' : '原生运行，不注入 Pilot Mock；用例在运行中发现'}`
+    : state.error || '设置 PILOT_E2E_CONFIG 后重启运行台以载入测试套件。';
+  const batch =
+    state.batch?.suiteId === selected?.id || (!state.batch?.suiteId && selected?.id === 'exio-legacy')
+      ? state.batch
+      : undefined;
+  const cases = batch?.cases || selected?.cases || [];
   const environmentStatus = {
     preparing: '正在接入 VM 和准备 Mock',
     ready: 'Mock 已就绪，正在执行',
@@ -197,19 +223,24 @@ async function refreshFlutter() {
     })
     .join('');
   if (flutterStarting) return;
-  const batch = state.batch;
   const phase = {
     building: '正在构建并启动 Flutter 测试',
     testing: '正在执行 Dart E2E',
     stopping: '正在等待 Flutter Runner 退出',
   };
-  const startup = { 'waiting-dds': '正在等待 Flutter 调试服务', resuming: '正在恢复 Flutter Runner' };
+  const startup = {
+    'waiting-dds': '正在等待 Flutter 调试服务',
+    resuming: '正在恢复 Flutter Runner',
+    'waiting-handshake': '正在等待首条用例接入 Pilot',
+  };
   const running =
     batch?.phase === 'building' ? startup[batch.pilot?.startup] || phase.building : phase[batch?.phase];
   const progress = !batch
     ? ''
     : [state.active ? running : statusLabel[batch.status], ...summarizeCases(cases)].join(' · ');
-  const text = [progress, batch?.failure, batch?.reportError, flutterError].filter(Boolean).join(' · ');
+  const text = [progress, batch?.failure, batch?.reportError, batch?.lockError, flutterError]
+    .filter(Boolean)
+    .join(' · ');
   flutterProgress.innerHTML =
     esc(text) +
     (batch && !state.active && !batch.reportError
@@ -217,11 +248,11 @@ async function refreshFlutter() {
       : '');
 }
 
-async function postBatch(path) {
+async function postBatch(path, body = {}) {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify(body),
   });
   if (!response.ok) throw new Error((await response.json()).error);
 }
@@ -232,7 +263,7 @@ flutterStart.onclick = async () => {
   flutterError = '';
   flutterProgress.textContent = '正在发起 Dart E2E…';
   try {
-    await postBatch('/api/flutter');
+    await postBatch('/api/flutter', { suiteId: flutterSuite.value });
   } catch (error) {
     flutterError = error.message;
   } finally {

@@ -38,3 +38,17 @@ python3 tool/device_smoke.py --mitmdump /absolute/path/to/mitmdump --ios BOOTED_
 ```
 
 `--ios`、`--android` 可以只选一个。请确保示例尚未接入且相关源码未修改；脚本不会覆盖已有 `lib/proxy_smoke.dart`。日志保存在示例 `.dart_tool/flutter-pilot-device-smoke-*` 中。已有实机验收结果见 `tool/device-validation.json`，其中明确列出未验证平台。
+
+## 在 HTML 看板或 CLI 上批跑
+
+现有 `lib/main.dart` 保持不变。`integration_test/request_session_test.dart` 复用请求页面，通过本机夹具验证 GET 和 POST；不用 Pilot 的原生运行只验证输入校验，不请求外网。使用专用 iOS 模拟器和 Flutter 3.47.8，从 Flutter Pilot 仓库根运行：
+
+```bash
+export PILOT_DASHBOARD_FLUTTER_BIN="$(command -v flutter)"
+export PILOT_DASHBOARD_FLUTTER_DEVICE='专用模拟器 ID'
+export PILOT_E2E_CONFIG=examples/flutter/pilot-e2e.example.json
+npm run test:dashboard
+# 或 npm run e2e-session -- run --suite example-pilot
+```
+
+`pilot-e2e.example.json` 只引用 `scenes/` 中的两个测试夹具，不会激活 IDE 中的场景。通过报告检查两条用例是否共用同一 PID 和 Binding，以及各自的 HTTP、WS 和清理证据。接入其他项目见 [测试文档](../../docs/testing.md)。

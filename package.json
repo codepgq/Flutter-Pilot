@@ -195,7 +195,8 @@
     "test:web:e2e": "node scripts/web-e2e-smoke.mjs",
     "test:mcp:web": "node scripts/mcp-web-smoke.mjs",
     "test:web:coexistence": "PILOT_WEB_COEXISTENCE=1 node scripts/mcp-flutter-smoke.mjs",
-    "test:dashboard": "node scripts/test-dashboard.mjs"
+    "test:dashboard": "node scripts/test-dashboard.mjs",
+    "e2e-session": "node scripts/e2e-session.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

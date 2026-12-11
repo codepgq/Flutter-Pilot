@@ -18,7 +18,8 @@ import { readVmClock } from './vm-clock';
 const httpPath = '/pilot-e2e-fixture/http';
 const wsPath = '/pilot-e2e-fixture/ws';
 const original = 'pilot-e2e-original';
-const fixtureScenes = ['accept', 'reject', 'accept'].map((name) => `long-lifecycle-runner-${name}`);
+const dartDefines = ['FLUTTER_E2E_PILOT', 'EXIO_E2E_PILOT'];
+type FixtureCase = { name: string; sceneId: string; httpRules: string[]; wsRule: string };
 
 type Evidence = {
   sceneId: string;
@@ -43,12 +44,12 @@ interface RunnerBatch {
     sceneDigest: string;
     vmPid?: number;
     failure?: string;
-    startup: 'building' | 'waiting-dds' | 'resuming' | 'ready';
+    startup: 'building' | 'waiting-dds' | 'resuming' | 'waiting-handshake' | 'ready';
   };
 }
 interface ActiveCase {
   index: number;
-  scene: Scene;
+  wsRule: string;
   evidence: Evidence;
   baseline?: NetworkBaseline;
   httpRules: ReturnType<typeof compileTestMock>;
@@ -79,17 +80,24 @@ function vmAddress(raw: unknown) {
 export async function openRunnerEnvironment({
   workspace,
   batch,
+  cases,
   reportDir,
   resources,
   signal,
 }: {
   workspace: string;
   batch: RunnerBatch;
+  cases: FixtureCase[];
   reportDir: string;
   resources: string;
   signal: AbortSignal;
 }) {
-  if (batch.cases.length !== fixtureScenes.length) throw new Error('Runner 目录与实验夹具数量不一致。');
+  if (
+    !cases.length ||
+    batch.cases.some(({ name }, index) => name !== cases[index]?.name) ||
+    batch.cases.length !== cases.length
+  )
+    throw new Error('Runner 目录与 Pilot 夹具用例不一致。');
   const temp = await mkdtemp(join(tmpdir(), 'pilot-runner-'));
   const vm = new VmSession(
     temp,
@@ -182,7 +190,8 @@ export async function openRunnerEnvironment({
   }
 
   async function prepare(index: number, endpoint: unknown, pid: unknown) {
-    const scene = scenes.find(({ id }) => id === fixtureScenes[index])!;
+    const fixture = cases[index];
+    const scene = scenes.find(({ id }) => id === fixture.sceneId)!;
     const evidence: Evidence = {
       sceneId: scene.id,
       targetId,
@@ -193,10 +202,20 @@ export async function openRunnerEnvironment({
     batch.cases[index].environment = evidence;
     const rule = (id: string) => {
       const found = scene.httpRules.find((item) => item.id === id && item.enabled);
-      if (!found) throw new Error(`实验 Scene 缺少 HTTP 夹具规则 ${id}。`);
+      if (!found) throw new Error(`Scene 缺少 HTTP 夹具规则 ${id}。`);
+      if (found.match.host !== '127.0.0.1' || found.match.path !== httpPath) {
+        throw new Error(`HTTP 规则 ${id} 必须匹配本机 E2E 夹具。`);
+      }
       return found;
     };
-    const current: ActiveCase = { index, scene, evidence, permitted: false, wsOpen: false, httpRules: [] };
+    const current: ActiveCase = {
+      index,
+      wsRule: fixture.wsRule,
+      evidence,
+      permitted: false,
+      wsOpen: false,
+      httpRules: [],
+    };
     active = current;
     const url = vmAddress(endpoint);
     if (!Number.isSafeInteger(pid) || !batch.pilot) throw new Error('Runner VM PID 无效。');
@@ -215,23 +234,23 @@ export async function openRunnerEnvironment({
     evidence.vmPid = batch.pilot.vmPid;
     current.httpRules = compileTestMock(
       {
-        initialState: 'initial',
-        states: [
-          { id: 'initial', httpRules: [{ ...rule(`${scene.id}-http`), nextState: 'used' }] },
-          { id: 'used', httpRules: [rule(`${scene.id}-http-used`)] },
-        ],
+        initialState: 'step-0',
+        states: fixture.httpRules.map((id, step, rules) => ({
+          id: `step-${step}`,
+          httpRules: [{ ...rule(id), ...(step + 1 < rules.length ? { nextState: `step-${step + 1}` } : {}) }],
+        })),
       },
       `${batch.id}:${index + 1}`,
     );
     await vm.updateRules(current.httpRules);
     await vm.setMockEnabled(true);
-    if (!vm.state.instances) throw new Error('Flutter Pilot 没有接入实验用例预先创建的 Dio。');
-    await vm.websocket.updateRules(
-      scene.wsRules.map((item) => ({
-        ...item,
-        match: { ...item.match, url: fixtureUrl(current) },
-      })),
-    );
+    if (!vm.state.instances) throw new Error('Flutter Pilot 没有接入用例预先创建的 Dio。');
+    const ws = scene.wsRules.find((item) => item.enabled && item.id === fixture.wsRule);
+    if (!ws) throw new Error(`Scene 缺少已启用的 WS 夹具规则 ${fixture.wsRule}。`);
+    if (ws.match.direction !== 'inbound' || ws.action.type !== 'replace') {
+      throw new Error(`WS 规则 ${fixture.wsRule} 必须替换入站夹具消息。`);
+    }
+    await vm.websocket.updateRules([{ ...ws, match: { ...ws.match, url: fixtureUrl(current) } }]);
     await vm.websocket.setCaptureEnabled(true);
     guard();
   }
@@ -258,7 +277,8 @@ export async function openRunnerEnvironment({
     if (!current.permitted || !baseline) throw new Error('用例缺少已建立的 Pilot 网络观察窗口。');
     const evidence = current.evidence;
     evidence.phase = 'collecting';
-    await until(8000, '用例未产生两条 HTTP 状态转换记录及一条 WS 替换记录。', async () => {
+    const count = current.httpRules.length;
+    await until(8000, `用例未产生 ${count} 条 HTTP Mock 记录及一条 WS 替换记录。`, async () => {
       const [allHttp, allWs] = await Promise.all([observer.http(baseline), observer.ws(baseline)]);
       const http = allHttp.filter((item) => item.path === httpPath);
       const ws = allWs.filter((item) => item.direction === 'inbound' && item.original === original);
@@ -276,15 +296,15 @@ export async function openRunnerEnvironment({
         ruleId: item.ruleId,
         outcome: item.outcome,
       }));
-      if (!http.every((item) => item.response) || http.length < 2 || ws.length < 1) return undefined;
+      if (!http.every((item) => item.response) || http.length < count || ws.length < 1) return undefined;
       if (
-        http.length !== 2 ||
+        http.length !== count ||
         !http.every((item, index) => item.mocked && item.requestRuleId === current.httpRules[index].id) ||
         ws.length !== 1 ||
         ws[0].outcome !== 'replaced' ||
         ws[0].connectionId !== current.wsConnection ||
         ws[0].url !== fixtureUrl(current) ||
-        !current.scene.wsRules.some((rule) => rule.enabled && rule.id === ws[0].ruleId)
+        ws[0].ruleId !== current.wsRule
       )
         throw new Error('本轮 HTTP/WS 证据与冻结的 Scene 规则不一致。');
       return true;
@@ -323,8 +343,8 @@ export async function openRunnerEnvironment({
   }
 
   const server = createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === httpPath) {
-      res.writeHead(200, { 'content-type': 'application/json' }).end('{"marker":"unmocked"}');
+    if (req.url === httpPath) {
+      res.writeHead(503, { 'content-type': 'application/json' }).end('{"marker":"unmocked"}');
       return;
     }
     if (
@@ -350,7 +370,11 @@ export async function openRunnerEnvironment({
       const { name, pid, endpoint } = JSON.parse(Buffer.concat(parts).toString());
       if (next >= batch.cases.length || name !== batch.cases[next].name)
         throw new Error('Runner 发出了不属于当前用例的边界请求。');
-      if (req.url === '/control/prepare' && !active) return prepare(next, endpoint, pid);
+      if (req.url === '/control/prepare' && !active) {
+        clearTimeout(startupTimer);
+        if (batch.pilot) batch.pilot.startup = 'ready';
+        return prepare(next, endpoint, pid);
+      }
       if (!active || pid !== batch.pilot?.vmPid) throw new Error('本轮环境已失效或 VM PID 不一致。');
       if (req.url === '/control/ready') return ready(active);
       if (req.url === '/control/finish') return finish(active);
@@ -423,7 +447,7 @@ export async function openRunnerEnvironment({
   try {
     const store = new SceneStore(join(workspace, '.flutter-pilot'), join(temp, 'scenes'));
     await store.load();
-    ({ scenes } = await store.exportPackage([...new Set(fixtureScenes)]));
+    ({ scenes } = await store.exportPackage([...new Set(cases.map(({ sceneId }) => sceneId))]));
     const sceneDigest = createHash('sha256').update(JSON.stringify(scenes)).digest('hex');
     batch.pilot = { targetId, sceneDigest, startup: 'building' };
     signal.throwIfAborted();
@@ -442,27 +466,38 @@ export async function openRunnerEnvironment({
     const client = new VmServiceClient();
     const disconnect = () => client.disconnect();
     signal.addEventListener('abort', disconnect, { once: true });
-    const deadline = performance.now() + 8000;
+    const deadline = performance.now() + 20000;
+    let resumed = false;
+    let observed = '尚未发现 Flutter UI isolate';
     try {
       signal.throwIfAborted();
       await client.connect(endpoint);
       do {
         signal.throwIfAborted();
-        const identity = await client.call<{ isolates: Array<{ id: string; isSystemIsolate?: boolean }> }>(
-          'getVM',
+        // Use the same Flutter view identity as the integration test runner.
+        // A helper VM isolate reaching PauseStart does not mean the UI is ready.
+        const { views } = await client.call<{ views: Array<{ isolate?: { id?: string } }> }>(
+          '_flutter.listViews',
         );
-        for (const isolate of identity.isolates.filter(({ isSystemIsolate }) => !isSystemIsolate)) {
-          const state = await client.call<{ pauseEvent?: { kind: string } }>('getIsolate', {
-            isolateId: isolate.id,
-          });
-          if (state.pauseEvent?.kind === 'PauseStart') {
-            await client.call('resume', { isolateId: isolate.id });
+        const isolates = [...new Set(views?.flatMap(({ isolate }) => (isolate?.id ? [isolate.id] : [])))];
+        if (isolates.length > 1) throw new Error('Runner 存在多个 Flutter UI isolate，不能确认本轮目标。');
+        if (isolates.length === 1) {
+          const isolateId = isolates[0];
+          const state = await client.call<{ pauseEvent?: { kind: string }; extensionRPCs?: string[] }>(
+            'getIsolate',
+            { isolateId },
+          );
+          observed = state.pauseEvent?.kind ?? '未提供暂停状态';
+          if (observed === 'PauseStart' && !resumed) {
+            await client.call('resume', { isolateId });
+            resumed = true;
+          } else if (state.extensionRPCs?.includes('ext.flutter.integrationTest')) {
             return;
           }
         }
         await delay(100, undefined, { signal });
       } while (!closed && performance.now() < deadline);
-      throw new Error('未能确认 Runner isolate 已启动。');
+      throw new Error(`Flutter UI isolate 尚未注册 Integration Test 扩展（${observed}）。`);
     } finally {
       signal.removeEventListener('abort', disconnect);
       client.dispose();
@@ -489,11 +524,19 @@ export async function openRunnerEnvironment({
         batch.pilot.startup = 'resuming';
         ddsEndpoint = vmAddress(match[1]);
         startup = resume(ddsEndpoint).then(() => {
-          if (batch.pilot) batch.pilot.startup = 'ready';
+          if (!batch.pilot || closed || signal.aborted || active) return;
+          batch.pilot.startup = 'waiting-handshake';
+          startupTimer = setTimeout(() => {
+            if (signal.aborted || closed) return;
+            fail(
+              'Flutter VM 已恢复，但在 45 秒内未收到首条 Pilot 用例握手；请检查套件名称、Dart 钩子和设备状态。',
+            );
+            stopRunner();
+          }, 45000);
         });
-        void startup.catch(() => {
+        void startup.catch((error) => {
           if (signal.aborted || closed) return;
-          fail('无法恢复暂停启动的 Flutter Runner。');
+          fail(`无法恢复暂停启动的 Flutter Runner：${error instanceof Error ? error.message : '未知错误'}`);
           stopRunner();
         });
       }
@@ -501,13 +544,21 @@ export async function openRunnerEnvironment({
     args: [
       '--start-paused',
       '--verbose',
-      `--dart-define=EXIO_E2E_PILOT_PORT=${port}`,
-      `--dart-define=EXIO_E2E_PILOT_TOKEN=${token}`,
+      ...dartDefines.flatMap((key) => [
+        `--dart-define=${key}_PORT=${port}`,
+        `--dart-define=${key}_TOKEN=${token}`,
+      ]),
     ],
     redact: (text: string) =>
       text
         .replaceAll(token, '[已脱敏]')
-        .replaceAll(Buffer.from(`EXIO_E2E_PILOT_TOKEN=${token}`).toString('base64'), '[已脱敏]')
+        .replace(
+          new RegExp(
+            dartDefines.map((key) => Buffer.from(`${key}_TOKEN=${token}`).toString('base64')).join('|'),
+            'g',
+          ),
+          '[已脱敏]',
+        )
         .replace(/(?:https?|wss?):\/\/(?:127\.0\.0\.1|localhost):\d+\/[^\s'\"<>]+/g, '[本地地址已脱敏]'),
     close,
   };

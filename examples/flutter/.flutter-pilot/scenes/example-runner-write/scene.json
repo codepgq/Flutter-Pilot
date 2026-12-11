@@ -1,0 +1,17 @@
+{
+  "id": "example-runner-write",
+  "name": "Example POST",
+  "http": [
+    {
+      "id": "example-runner-write-http",
+      "file": "fixture.json"
+    }
+  ],
+  "ws": [
+    {
+      "id": "example-runner-write-ws",
+      "file": "fixture.json"
+    }
+  ],
+  "actions": []
+}

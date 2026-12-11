@@ -91,3 +91,15 @@
 ## 首期非目标
 
 不迁移现有 Dart 测试、不解析 Dart 源码、不在插件仓库伪造业务 integration_test、不新增 Scene Action 测试 DSL、不宣称跨测试操作系统隔离、不自动发布或安装插件。
+
+## 阶段 5：通用套件、CLI 和交付
+
+1. [x] 保留现有 Exio 实验提交，新增版本化项目清单。看板可选择显式套件或发现现有 `integration_test/**/*_test.dart`；不需要新业务入口，不解析 Dart，不允许浏览器传命令或任意文件。
+2. [x] 增加 `e2e-session list / run / report`。CLI 的 `run` 与 HTML 共用编排及报告，前台拥有启动、运行、停止和清理，不启动额外 daemon；不同套件不能抢占同一设备或 App 构建目录。
+3. [x] 区分原生 Runner 和 Pilot 联跑。Pilot 清单逐例引用 Scene 的 HTTP/WS 规则；`examples/flutter` 复用原请求页，用一个新测试套件覆盖两条本机 GET/POST，附可复用的最小 Dart 钩子。保持 Exio 老配置可用。
+4. [x] 从 Flutter View 确认受控 UI isolate，仅恢复其 `PauseStart`，等待 Flutter 注册测试扩展和首用例握手；没有证据不把空批次标为通过。只有同一文件中的 `testWidgets` 复用 PID/Binding 已得到证明；多个文件仍是多个 Runner 会话。
+5. [x] 独立项目复验：看板点击的 `examples/flutter` Pilot 批次 `46401c87-69d9-4303-aa06-5bf5c7a60570` 为 2/2，同一 PID/Binding，每例均有 1 条 HTTP 命中、1 条 WS 替换、1 张截图和已确认的重置/清理；CLI 原生批次 `8b96d668-2af9-4e1c-b59a-973d5de3ce62` 为 2/2，不含 Pilot 证据。新版 CLI 的 Exio 批次 `09b92368-32c0-4dfc-8429-d4ea7021ad90` 为 3/3；故意触发第二条断言失败的批次 `9e25d552-739c-41b1-8c2d-867a73db41fe` 为 2 通过、1 失败，报告显示原始原因，第三例在第二例已确认清理后继续。
+
+6. [x] 复验 933 条 Vitest（`npm test -- --maxWorkers=2`）、TypeScript 类型、Prettier、扩展构建、示例 Dart 定向分析及 3 条 Widget Test；控制用例实测两个看板不会并发持有同一设备或项目目录锁。
+
+真实服务、账号认证、持久库、真机及前后台恢复仍不是这个本机测试框架的已验收范围。需要有可回滚的非生产账号和业务夹具，明确授权的设备、账号及操作边界，然后按独立案例做验收；不使用真实资金操作验证自动化。

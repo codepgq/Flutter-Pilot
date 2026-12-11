@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { createFlutterBatch } from './flutter-test-batch.mjs';
+import { legacyFlutterSuite, loadFlutterE2eConfig } from './flutter-e2e-config.mjs';
 import { createPilotBatch } from './pilot-test-batch.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -154,7 +155,7 @@ function escapeHtml(value = '') {
   );
 }
 
-async function saveReport(dir, run) {
+export async function saveReport(dir, run) {
   await mkdir(dir, { recursive: true });
   const json = join(dir, `${run.id}.json`);
   const temp = `${json}.tmp`;
@@ -222,7 +223,13 @@ function renderFlutterBatch(run) {
         ? `${escapeHtml(evidence.sceneId)} · HTTP ${evidence.http?.length ?? 0} · WS ${evidence.ws?.length ?? 0}${screenshot}`
         : '—';
       const cleanup = evidence ? `${escapeHtml(evidence.reset)} / ${escapeHtml(evidence.cleanup)}` : '—';
-      const problems = [test.failure, evidence?.cleanupFailure].filter(Boolean).join('\n');
+      const problems = [
+        test.failure,
+        evidence?.cleanupFailure,
+        test.previousFailure && `前序失败：${test.previousFailure}（请检查可能的残留状态）`,
+      ]
+        .filter(Boolean)
+        .join('\n');
       return `<tr><td><a href="${folder}.json">${escapeHtml(test.name)}</a></td><td>${escapeHtml(test.status)}</td><td>${escapeHtml(test.runnerId ?? '—')}</td><td>${escapeHtml(test.durationMs ?? '—')}</td><td>${escapeHtml(lifecycle ? `${lifecycle.pid} / ${lifecycle.binding} / ${lifecycle.sequence} / ${lifecycle.pageState}` : '—')}</td><td>${network}</td><td>${cleanup}</td><td>${escapeHtml(problems || '—')}</td></tr>`;
     })
     .join('');
@@ -230,7 +237,7 @@ function renderFlutterBatch(run) {
   const session = run.pilot
     ? `<p>Pilot 目标 ${escapeHtml(run.pilot.targetId)} · VM PID ${escapeHtml(run.pilot.vmPid ?? '—')}</p><p>Scene 快照 SHA-256 ${escapeHtml(run.pilot.sceneDigest)}</p>`
     : '';
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Integration Test 报告</title><style>body{font:15px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#172033}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd;white-space:pre-wrap}section,pre{overflow:auto}</style><h1>Flutter Integration Test 报告</h1><p>${escapeHtml(run.id)} · ${escapeHtml(run.startedAt)} · ${escapeHtml(run.durationMs)} ms · 退出码 ${escapeHtml(run.exitCode ?? '—')}</p><p>${tally('passed')} 通过 · ${tally('failed')} 断言失败 · ${tally('error')} 运行错误 · ${tally('uncertain')} 未确认 · ${tally('skipped')} 未执行</p><p>${escapeHtml(run.failure ?? '')}</p>${session}<section><table><thead><tr><th>用例</th><th>状态</th><th>Runner ID</th><th>耗时 (ms)</th><th>PID / Binding / 序号 / 页面 State</th><th>Scene 与网络证据</th><th>重置 / 清理</th><th>失败原因</th></tr></thead><tbody>${rows}</tbody></table></section><p>交易实验使用本地页面、内存订单和本机 HTTP/WS 夹具。</p><details><summary>Flutter Runner 输出</summary><pre>${escapeHtml(run.stderr)}</pre><pre>${escapeHtml(run.stdout)}</pre></details></html>`;
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Integration Test 报告</title><style>body{font:15px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#172033}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd;white-space:pre-wrap}section,pre{overflow:auto}</style><h1>Flutter Integration Test 报告</h1><p>${escapeHtml(run.id)} · ${escapeHtml(run.startedAt)} · ${escapeHtml(run.durationMs)} ms · 退出码 ${escapeHtml(run.exitCode ?? '—')}</p><p>${tally('passed')} 通过 · ${tally('failed')} 断言失败 · ${tally('error')} 运行错误 · ${tally('uncertain')} 未确认 · ${tally('skipped')} 未执行</p><p>${escapeHtml(run.failure ?? '')}</p>${session}<section><table><thead><tr><th>用例</th><th>状态</th><th>Runner ID</th><th>耗时 (ms)</th><th>PID / Binding / 序号 / 页面 State</th><th>Scene 与网络证据</th><th>重置 / 清理</th><th>失败原因</th></tr></thead><tbody>${rows}</tbody></table></section><p>${escapeHtml(run.testId)} · ${escapeHtml(run.suiteFile ?? '')} · ${run.pilot ? 'Pilot 本机夹具证据' : '仅 Flutter Runner 结果（不含 Pilot 重置或网络证据）'}</p><details><summary>Flutter Runner 输出</summary><pre>${escapeHtml(run.stderr)}</pre><pre>${escapeHtml(run.stdout)}</pre></details></html>`;
 }
 
 export function renderReport(run) {
@@ -258,7 +265,7 @@ export function renderExperimentReport(experiment) {
 
 const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot 测试运行台</title><style>
 :root{font:15px system-ui;color:#172033;background:#f5f7fb}body{max-width:1120px;margin:32px auto;padding:0 20px}h1{margin-bottom:4px}.muted{color:#687386}.stats{display:flex;gap:12px;margin:22px 0}.stat,.test{background:white;border:1px solid #e4e9f1;border-radius:12px;padding:16px}.stat{min-width:110px}.stat b{display:block;font-size:23px}.list{display:grid;gap:12px}.test{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}.test code{color:#526078}.test button{border:0;border-radius:8px;background:#315bea;color:white;padding:10px 16px;cursor:pointer}.test button:disabled{opacity:.5;cursor:wait}.failure{grid-column:1/-1;color:#b42318;white-space:pre-wrap}.links{grid-column:1/-1;display:flex;gap:12px}.links a{color:#315bea}.running{color:#b54708}.passed{color:#067647}.failed{color:#b42318}details{grid-column:1/-1}pre{white-space:pre-wrap;max-height:260px;overflow:auto;background:#f6f7fa;padding:12px;border-radius:8px}</style>
-<h1>测试运行台</h1><p class="muted">在同一 Flutter App 会话中依次执行实验用例，结束后自动生成报告。在模拟器前台可观看输入金额、提交订单和查看订单历史。</p><section class="test"><div><strong>Flutter Pilot · 交易实验</strong><p id="pilot-connection" role="status" class="muted">正在检查 Flutter Pilot 连接…</p><p id="pilot-progress" role="status" class="muted"></p><ul id="pilot-cases"></ul></div><div><button id="pilot-start" disabled>开始运行 3 条用例</button> <button id="pilot-stop" hidden>停止</button></div></section><section class="test" id="flutter-runner"><div><strong>Flutter Integration Test · 交易实验</strong><p id="flutter-runner-config" class="muted"></p><p id="flutter-runner-progress" role="status" class="muted"></p><ul id="flutter-runner-cases"></ul></div><div><button id="flutter-runner-start" disabled>运行 Dart E2E + Pilot</button> <button id="flutter-runner-stop" hidden>停止</button></div></section><h2>仓库 npm 测试</h2><div class="stats" id="stats"></div><div id="tests" class="list"></div><section><h2>Flutter E2E 实验记录</h2><p class="muted" id="experiment-meta"></p><div id="experiment"></div></section><h2>运行历史</h2><div id="history" class="list"></div>
+<h1>测试运行台</h1><p class="muted">选择一个 Flutter 测试套件，在模拟器中依次运行用例。运行台会记录失败原因，并在结束后生成报告。</p><section class="test"><div><strong>Flutter Pilot · 交易实验</strong><p id="pilot-connection" role="status" class="muted">正在检查 Flutter Pilot 连接…</p><p id="pilot-progress" role="status" class="muted"></p><ul id="pilot-cases"></ul></div><div><button id="pilot-start" disabled>开始运行 3 条用例</button> <button id="pilot-stop" hidden>停止</button></div></section><section class="test" id="flutter-runner"><div><strong>Flutter Integration Test</strong><p><label for="flutter-suite">测试套件</label> <select id="flutter-suite" disabled></select></p><p id="flutter-runner-config" class="muted"></p><p id="flutter-runner-progress" role="status" class="muted"></p><ul id="flutter-runner-cases"></ul></div><div><button id="flutter-runner-start" disabled>运行 Dart E2E + Pilot</button> <button id="flutter-runner-stop" hidden>停止</button></div></section><h2>仓库 npm 测试</h2><div class="stats" id="stats"></div><div id="tests" class="list"></div><section><h2>Flutter E2E 实验记录</h2><p class="muted" id="experiment-meta"></p><div id="experiment"></div></section><h2>运行历史</h2><div id="history" class="list"></div>
 <script src="/dashboard.mjs" type="module"></script></html>`;
 
 async function readRuns(reportDir) {
@@ -277,6 +284,50 @@ async function readRuns(reportDir) {
   return runs.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
 }
 
+function sanitize(batch) {
+  return JSON.parse(
+    JSON.stringify(batch, (_key, value) => (typeof value === 'string' ? redactSecrets(value) : value)),
+  );
+}
+
+export async function createFlutterRunners(config, { reportDir, launch, openEnvironment } = {}) {
+  let environmentModule;
+  return Promise.all(
+    config.suites.map((suite) =>
+      createFlutterBatch({
+        cwd: config.cwd,
+        suite,
+        flutterArgs: config.args,
+        flutterBin: config.flutterBin,
+        device: config.device,
+        save: (batch) => saveReport(reportDir, sanitize(batch)),
+        launch,
+        openEnvironment:
+          suite.mode !== 'pilot'
+            ? undefined
+            : (openEnvironment ??
+              (launch
+                ? undefined
+                : async (batch, signal) => {
+                    environmentModule ??= loadRunnerEnvironment().catch((error) => {
+                      environmentModule = undefined;
+                      throw error;
+                    });
+                    const { openRunnerEnvironment } = await environmentModule;
+                    return openRunnerEnvironment({
+                      workspace: config.workspace,
+                      cases: suite.cases,
+                      batch,
+                      reportDir,
+                      resources: join(root, 'resources/vm'),
+                      signal,
+                    });
+                  })),
+      }),
+    ),
+  );
+}
+
 export async function startDashboard({
   listenPort = port,
   reportDir = reportRoot,
@@ -285,6 +336,7 @@ export async function startDashboard({
   pilotConnect,
   flutterBin = process.env.PILOT_DASHBOARD_FLUTTER_BIN,
   flutterDevice = process.env.PILOT_DASHBOARD_FLUTTER_DEVICE,
+  flutterConfig = process.env.PILOT_E2E_CONFIG,
   flutterLaunch,
   flutterEnvironment,
 } = {}) {
@@ -295,10 +347,6 @@ export async function startDashboard({
   const experiment = JSON.parse(await readFile(experimentReportPath, 'utf8'));
   const browserScript = await readFile(new URL('./test-dashboard-client.mjs', import.meta.url), 'utf8');
   const cases = experiment.pilot.tests.map(({ id, name }) => ({ id, name }));
-  const sanitize = (batch) =>
-    JSON.parse(
-      JSON.stringify(batch, (_key, value) => (typeof value === 'string' ? redactSecrets(value) : value)),
-    );
   const pilot = pilotWorkspace
     ? createPilotBatch({
         workspace: resolve(pilotWorkspace),
@@ -307,36 +355,24 @@ export async function startDashboard({
         save: (batch) => saveReport(reportDir, sanitize(batch)),
       })
     : null;
-  let flutter;
+  let flutters = [];
   let flutterConfigError;
-  let environmentModule;
-  if (pilotWorkspace && flutterBin && flutterDevice) {
+  if (flutterConfig || (pilotWorkspace && flutterBin && flutterDevice)) {
     try {
-      flutter = await createFlutterBatch({
-        workspace: resolve(pilotWorkspace),
-        flutterBin,
-        device: flutterDevice,
-        cases: experiment.integration.tests,
-        save: (batch) => saveReport(reportDir, sanitize(batch)),
+      const config = flutterConfig
+        ? await loadFlutterE2eConfig(flutterConfig, { flutterBin, device: flutterDevice })
+        : {
+            workspace: resolve(pilotWorkspace),
+            cwd: resolve(pilotWorkspace, 'apps', 'exio_app'),
+            flutterBin,
+            device: flutterDevice,
+            args: ['--no-pub', '--flavor', 'dev', '--dart-define=EXIO_ENV=dev'],
+            suites: [legacyFlutterSuite(experiment.integration.tests)],
+          };
+      flutters = await createFlutterRunners(config, {
+        reportDir,
         launch: flutterLaunch,
-        openEnvironment:
-          flutterEnvironment ??
-          (flutterLaunch
-            ? undefined
-            : async (batch, signal) => {
-                environmentModule ??= loadRunnerEnvironment().catch((error) => {
-                  environmentModule = undefined;
-                  throw error;
-                });
-                const { openRunnerEnvironment } = await environmentModule;
-                return openRunnerEnvironment({
-                  workspace: pilotWorkspace,
-                  batch,
-                  reportDir,
-                  resources: join(root, 'resources/vm'),
-                  signal,
-                });
-              }),
+        openEnvironment: flutterEnvironment,
       });
     } catch (error) {
       flutterConfigError = redactSecrets(error.message);
@@ -344,7 +380,9 @@ export async function startDashboard({
   }
   const tests = await discoverTests(join(cwd, 'package.json'));
   const runner = createTestRunner({ tests, reportDir, cwd });
-  const isBusy = () => !!(runner.getActive() || pilot?.getActive() || flutter?.getActive());
+  const currentFlutter = () => flutters.find((runner) => runner.getActive());
+  let lastFlutter;
+  const isBusy = () => !!(runner.getActive() || pilot?.getActive() || currentFlutter());
   const server = createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
@@ -393,30 +431,56 @@ export async function startDashboard({
         return json(202, { id: pilotStop[1] });
       }
       if (req.method === 'GET' && url.pathname === '/api/flutter') {
-        const active = flutter?.getActive();
-        const last = flutter?.getLast() || archivedFlutter;
-        const run = active || last;
+        const active = currentFlutter()?.getActive();
+        const run = active || lastFlutter?.getLast() || archivedFlutter;
         const { stdout, stderr, ...progress } = run || {};
         return json(200, {
-          enabled: !!flutter,
-          device: flutter?.device,
+          enabled: !!flutters.length,
+          device: flutters[0]?.device,
           error: flutterConfigError,
           busy: isBusy(),
           active: !!active,
-          cases: run ? undefined : experiment.integration.tests.map(({ name }) => ({ name })),
+          suites: flutters.map(({ suite }) => ({
+            id: suite.id,
+            label: suite.label,
+            file: suite.file,
+            mode: suite.mode,
+            cases: suite.cases.map(({ name }) => ({ name })),
+          })),
+          cases: run ? undefined : flutters[0]?.suite.cases.map(({ name }) => ({ name })),
           batch: run && sanitize(progress),
         });
       }
       if (req.method === 'POST' && url.pathname === '/api/flutter') {
-        req.resume();
-        if (!flutter) return json(409, { error: '请先配置 Flutter SDK 和实验模拟器。' });
+        let body = '';
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 4096) return json(413, { error: '请求过大' });
+        }
+        let command;
+        try {
+          command = body ? JSON.parse(body) : {};
+        } catch {
+          return json(400, { error: '无效 JSON' });
+        }
+        if (!command || typeof command !== 'object' || Array.isArray(command))
+          return json(400, { error: '无效测试请求' });
+        if (!flutters.length)
+          return json(409, { error: flutterConfigError || '请先配置 Flutter E2E 套件与设备。' });
+        const runner =
+          command.suiteId === undefined && flutters.length === 1
+            ? flutters[0]
+            : flutters.find(({ suite }) => suite.id === command.suiteId);
+        if (!runner) return json(400, { error: '请选择清单中的 Flutter E2E 套件。' });
         if (isBusy()) return json(409, { error: '已有测试正在运行。' });
-        return json(202, { id: flutter.start() });
+        const id = runner.start();
+        lastFlutter = runner;
+        return json(202, { id });
       }
       const flutterStop = /^\/api\/flutter\/([0-9a-f-]{36})\/stop$/.exec(url.pathname);
       if (req.method === 'POST' && flutterStop) {
         req.resume();
-        if (!flutter?.stop(flutterStop[1]))
+        if (!currentFlutter()?.stop(flutterStop[1]))
           return json(409, { error: '无法停止该批次，请检查当前运行状态。' });
         return json(202, { id: flutterStop[1] });
       }
@@ -479,7 +543,14 @@ export async function startDashboard({
   return {
     server,
     port: server.address().port,
-    close: () => new Promise((resolveClose) => server.close(resolveClose)),
+    close: async () => {
+      const active = currentFlutter();
+      if (active) {
+        active.stop(active.getActive().id);
+        await active.wait();
+      }
+      await new Promise((resolveClose) => server.close(resolveClose));
+    },
   };
 }
 

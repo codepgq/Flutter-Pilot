@@ -1,0 +1,18 @@
+{
+  "id": "example-runner-write-http",
+  "name": "POST fixture",
+  "enabled": true,
+  "priority": 0,
+  "match": {
+    "method": "POST",
+    "host": "127.0.0.1",
+    "path": "/pilot-e2e-fixture/http"
+  },
+  "mock": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "bodyFile": "bodies/http.json"
+  }
+}

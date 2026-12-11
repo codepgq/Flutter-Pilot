@@ -1,16 +1,60 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { access, constants } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { access, constants, mkdir, realpath, rmdir, writeFile, unlink } from 'node:fs/promises';
+import { tmpdir, userInfo } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const suite = 'integration_test/long_lifecycle_session_test.dart';
-const group = 'long-lifecycle trading session';
 const logLimit = 200_000;
-const lifecyclePrefix = 'EXIO_E2E_LIFECYCLE ';
+const lifecyclePrefixes = ['FLUTTER_E2E_LIFECYCLE ', 'EXIO_E2E_LIFECYCLE '];
+
+async function acquireLease(kind, target) {
+  const key = createHash('sha256').update(`${kind}:${target}`).digest('hex').slice(0, 24);
+  const lock = join(tmpdir(), `flutter-pilot-e2e-${userInfo().uid}-${key}.lock`);
+  try {
+    await mkdir(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error.code === 'EEXIST')
+      throw new Error(`Flutter E2E ${kind === 'device' ? '设备' : '项目构建目录'}已被其他批次锁定：${lock}`);
+    throw error;
+  }
+  const owner = join(lock, 'owner');
+  try {
+    await writeFile(owner, `${process.pid}\n`, { mode: 0o600, flag: 'wx' });
+  } catch (error) {
+    await rmdir(lock).catch(() => undefined);
+    throw error;
+  }
+  return async () => {
+    await unlink(owner);
+    await rmdir(lock);
+  };
+}
+
+async function acquireRunLeases(cwd, device) {
+  const folder = await realpath(cwd);
+  const deviceKey = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(device)
+    ? device.toLowerCase()
+    : device;
+  const releaseDevice = await acquireLease('device', deviceKey);
+  try {
+    const releaseFolder = await acquireLease('app', folder);
+    return async () => {
+      try {
+        await releaseFolder();
+      } finally {
+        await releaseDevice();
+      }
+    };
+  } catch (error) {
+    await releaseDevice();
+    throw error;
+  }
+}
 
 function readLifecycle(message) {
-  if (typeof message !== 'string' || !message.startsWith(lifecyclePrefix)) return;
+  const lifecyclePrefix = typeof message === 'string' && lifecyclePrefixes.find((p) => message.startsWith(p));
+  if (!lifecyclePrefix) return;
   try {
     const { pid, binding, sequence, previousPageVisible, pageState } = JSON.parse(
       message.slice(lifecyclePrefix.length),
@@ -25,10 +69,11 @@ function readLifecycle(message) {
   }
 }
 
-function readRunnerEvents(batch) {
+function readRunnerEvents(batch, suite) {
   const tests = new Map();
   let done;
   let suiteFailure;
+  const expected = new Map(suite.cases.map(({ runnerName }, index) => [runnerName, batch.cases[index]]));
   return {
     get done() {
       return done;
@@ -48,13 +93,33 @@ function readRunnerEvents(batch) {
         return;
       }
       if (event?.type === 'testStart') {
-        const test = batch.cases.find(({ name }) => event.test?.name === `${group} ${name}`);
-        if (test?.status === 'pending' && Number.isSafeInteger(event.test.id)) {
-          test.status = 'running';
-          test.runnerId = event.test.id;
-          batch.phase = 'testing';
-          tests.set(event.test.id, { test, started: event.time });
+        const { id, name } = event.test ?? {};
+        if (!Number.isSafeInteger(id) || typeof name !== 'string' || tests.has(id)) return;
+        if (event.test.groupIDs?.length === 0 || /(?:^| )\((?:setUpAll|tearDownAll)\)$/.test(name)) return;
+        let test = expected.get(name);
+        if (suite.mode === 'runner') {
+          if (batch.cases.length >= 2000) {
+            suiteFailure ||= 'Flutter Runner 返回超过 2000 条用例。';
+            return;
+          }
+          test = { name, status: 'pending' };
+          batch.cases.push(test);
         }
+        if (test?.status !== 'pending') {
+          suiteFailure ||= `Flutter Runner 执行了未登记或重复的用例：${name}`;
+          return;
+        }
+        test.status = 'running';
+        test.runnerId = id;
+        batch.phase = 'testing';
+        tests.set(id, {
+          test,
+          started: event.time,
+          skipReason:
+            typeof event.test.metadata?.skipReason === 'string'
+              ? event.test.metadata.skipReason.slice(0, 4000)
+              : undefined,
+        });
         return;
       }
       const running = tests.get(event?.testID);
@@ -93,48 +158,44 @@ function readRunnerEvents(batch) {
               ? 'failed'
               : { success: 'passed', failure: 'failed', error: 'error' }[event.result]) || 'error';
         if (['failed', 'error'].includes(test.status)) test.failure ||= 'Flutter Runner 报告用例未通过。';
+        if (test.status === 'skipped' && running.skipReason) test.failure = running.skipReason;
       }
     },
   };
 }
 
 export async function createFlutterBatch({
-  workspace,
+  cwd,
+  suite,
+  flutterArgs = [],
   flutterBin,
   device,
-  cases,
   save,
   launch = spawn,
   openEnvironment,
 }) {
-  const cwd = join(workspace, 'apps', 'exio_app');
   if (!flutterBin || !device) return null;
   if (!isAbsolute(flutterBin)) throw new Error('Flutter SDK 命令需要绝对路径。');
-  await Promise.all([access(flutterBin, constants.X_OK), access(join(cwd, suite), constants.R_OK)]);
-  const args = [
-    'test',
-    '--no-pub',
-    '--flavor',
-    'dev',
-    '--dart-define=EXIO_ENV=dev',
-    '--reporter',
-    'json',
-    '-d',
-    device,
-    suite,
-  ];
+  await Promise.all([access(flutterBin, constants.X_OK), access(join(cwd, suite.file), constants.R_OK)]);
+  const selected = suite.cases.map(({ runnerName }) => runnerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const filter = suite.mode === 'pilot' ? [`--name=^(?:${selected.join('|')})$`] : [];
+  const args = ['test', ...flutterArgs, '--reporter', 'json', '-d', device, ...filter, suite.file];
   let active;
   let child;
   let controller;
   let stopTimer;
   let last;
+  let completion;
   const timeoutMs = 15 * 60 * 1000;
 
   function start() {
     if (active) throw new Error('已有 Flutter Integration Test 正在运行。');
     const batch = {
       id: randomUUID(),
-      testId: 'Flutter Integration Test · 交易实验',
+      testId: suite.label,
+      suiteId: suite.id,
+      suiteFile: suite.file,
+      mode: suite.mode,
       source: 'flutter-runner',
       command: 'flutter test --reporter json',
       device,
@@ -146,41 +207,48 @@ export async function createFlutterBatch({
       signal: null,
       stdout: '',
       stderr: '',
-      cases: cases.map(({ name }) => ({ name, status: 'pending' })),
+      cases: suite.cases.map(({ name }) => ({ name, status: 'pending' })),
     };
     active = batch;
     controller = new AbortController();
-    void run(batch).finally(() => {
+    completion = run(batch).finally(() => {
       last = batch;
       active = null;
     });
     return batch.id;
   }
 
+  function interruptChild() {
+    if (!child || stopTimer || !child.kill('SIGINT')) return false;
+    stopTimer = setTimeout(() => child?.kill('SIGKILL'), 15000);
+    return true;
+  }
+
   function stop(id) {
     if (active?.id !== id || active.stopRequested || (!child && active.phase !== 'building')) return false;
-    if (child && !child.kill('SIGINT')) return false;
+    if (child && !interruptChild() && !stopTimer) return false;
     controller.abort();
-    if (child) stopTimer = setTimeout(() => child?.kill('SIGKILL'), 15000);
     active.stopRequested = true;
     active.phase = 'stopping';
     return true;
   }
 
   async function run(batch) {
-    const events = readRunnerEvents(batch);
+    const events = readRunnerEvents(batch, suite);
     let lines;
     let errorLines;
     let timeout;
     let environment;
+    let releaseLeases;
     try {
+      if (launch === spawn) releaseLeases = await acquireRunLeases(cwd, device);
       if (openEnvironment) environment = await openEnvironment(batch, controller.signal);
       controller.signal.throwIfAborted();
       const commandArgs = environment ? [...args.slice(0, -1), ...environment.args, args.at(-1)] : args;
       child = launch(flutterBin, commandArgs, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
       lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
       lines.on('line', (line) => {
-        environment?.readRunnerLine?.(line, () => child?.kill('SIGINT'));
+        environment?.readRunnerLine?.(line, interruptChild);
         if (environment?.readRunnerLine && /^\[[ +\d]+(?:ms| ms)?\]/.test(line)) return;
         const safe = environment?.redact(line) ?? line;
         batch.stdout = `${batch.stdout}${safe}\n`.slice(-logLimit);
@@ -188,7 +256,7 @@ export async function createFlutterBatch({
       });
       errorLines = createInterface({ input: child.stderr, crlfDelay: Infinity });
       errorLines.on('line', (line) => {
-        environment?.readRunnerLine?.(line, () => child?.kill('SIGINT'));
+        environment?.readRunnerLine?.(line, interruptChild);
         const safe = environment?.redact(line) ?? line;
         batch.stderr = `${batch.stderr}${safe}\n`.slice(-logLimit);
       });
@@ -211,28 +279,46 @@ export async function createFlutterBatch({
         batch.failure = 'Flutter Runner 超过 15 分钟，进程已退出。';
       } else if (
         batch.stopRequested &&
-        batch.cases.some(({ status }) => ['pending', 'running'].includes(status))
+        (!batch.cases.length || batch.cases.some(({ status }) => ['pending', 'running'].includes(status)))
       ) {
         batch.status = 'cancelled';
         batch.failure = '用户请求停止，Flutter 进程已退出。';
       } else if (
         events.done === true &&
         batch.exitCode === 0 &&
-        batch.cases.every((test) => test.status === 'passed')
+        !events.suiteFailure &&
+        batch.cases.length > 0 &&
+        batch.cases.every(
+          (test) => test.status === 'passed' || (suite.mode === 'runner' && test.status === 'skipped'),
+        )
       ) {
-        batch.status = 'passed';
+        batch.status = batch.cases.some(({ status }) => status === 'passed') ? 'passed' : 'skipped';
       } else {
-        const complete = batch.cases.every((test) => ['passed', 'failed', 'error'].includes(test.status));
+        const complete = batch.cases.every((test) =>
+          ['passed', 'failed', 'error', ...(suite.mode === 'runner' ? ['skipped'] : [])].includes(
+            test.status,
+          ),
+        );
         const assertionFailure = complete && batch.cases.some((test) => test.status === 'failed');
         const executionError = batch.cases.some((test) => test.status === 'error');
         batch.status =
-          events.done === false && batch.exitCode !== 0 && assertionFailure && !executionError
+          events.done === false &&
+          batch.exitCode !== 0 &&
+          assertionFailure &&
+          !executionError &&
+          !events.suiteFailure
             ? 'failed'
             : 'error';
         batch.failure =
           batch.status === 'failed'
             ? 'Flutter Runner 报告存在未通过的用例。'
-            : events.suiteFailure || 'Flutter Runner 未提供所选用例的完整结果，请查看运行日志。';
+            : events.suiteFailure ||
+              batch.stderr
+                .split(/\r?\n/)
+                .findLast((line) => /error:|failed|exception|无法|失败/i.test(line))
+                ?.trim()
+                .slice(0, 1000) ||
+              'Flutter Runner 未提供所选用例的完整结果，请查看运行日志。';
       }
     } catch (error) {
       batch.status = 'error';
@@ -243,6 +329,7 @@ export async function createFlutterBatch({
       lines?.close();
       errorLines?.close();
       child = undefined;
+      if (batch.phase === 'building') batch.phase = 'finishing';
       if (environment) {
         batch.stderr = environment.redact(batch.stderr);
         try {
@@ -292,18 +379,31 @@ export async function createFlutterBatch({
       batch.status = 'cancelled';
       batch.failure = '运行已停止。';
     }
+    let previousFailure;
     for (const test of batch.cases) {
       if (test.status === 'pending') test.status = 'skipped';
       if (test.status === 'running') test.status = 'uncertain';
+      if (previousFailure && test.runnerId !== undefined) test.previousFailure = previousFailure;
+      if (test.status === 'failed') previousFailure = test.name;
     }
+    batch.summary = Object.fromEntries(
+      ['passed', 'failed', 'error', 'uncertain', 'skipped'].map((status) => [
+        status,
+        batch.cases.filter((test) => test.status === status).length,
+      ]),
+    );
     batch.finishedAt = new Date().toISOString();
     batch.durationMs = Date.parse(batch.finishedAt) - Date.parse(batch.startedAt);
     try {
       await save(batch);
     } catch {
       batch.reportError = '无法保存 Flutter Runner 报告，请检查报告目录。';
+    } finally {
+      await releaseLeases?.().catch(() => {
+        batch.lockError = '无法释放设备锁，请检查本机锁目录。';
+      });
     }
   }
 
-  return { start, stop, device, getActive: () => active, getLast: () => last };
+  return { start, stop, device, suite, wait: () => completion, getActive: () => active, getLast: () => last };
 }

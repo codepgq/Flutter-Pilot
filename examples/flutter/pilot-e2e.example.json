@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "projectRoot": ".",
+  "discover": true,
+  "suites": [
+    {
+      "id": "example-pilot",
+      "label": "请求示例 · Dart + Pilot",
+      "mode": "pilot",
+      "file": "integration_test/request_session_test.dart",
+      "cases": [
+        {
+          "name": "GET shows the mock response",
+          "runnerName": "Example requests GET shows the mock response",
+          "sceneId": "example-runner-read",
+          "httpRules": ["example-runner-read-http"],
+          "wsRule": "example-runner-read-ws"
+        },
+        {
+          "name": "POST shows the mock response",
+          "runnerName": "Example requests POST shows the mock response",
+          "sceneId": "example-runner-write",
+          "httpRules": ["example-runner-write-http"],
+          "wsRule": "example-runner-write-ws"
+        }
+      ]
+    },
+    {
+      "id": "example-native",
+      "label": "请求示例 · 仅 Dart",
+      "file": "integration_test/request_session_test.dart"
+    }
+  ]
+}
