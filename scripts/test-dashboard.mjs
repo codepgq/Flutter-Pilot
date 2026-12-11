@@ -1,9 +1,13 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { createFlutterBatch } from './flutter-test-batch.mjs';
 import { createPilotBatch } from './pilot-test-batch.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -17,6 +21,24 @@ const experimentReportPath = join(
 );
 const port = Number(process.env.PILOT_TEST_DASHBOARD_PORT || 4189);
 const host = '127.0.0.1';
+
+async function loadRunnerEnvironment() {
+  const folder = await mkdtemp(join(tmpdir(), 'pilot-dashboard-runtime-'));
+  const outfile = join(folder, 'runner.cjs');
+  try {
+    await build({
+      entryPoints: [join(root, 'src/testing/runner-environment.ts')],
+      outfile,
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      logLevel: 'silent',
+    });
+    return createRequire(import.meta.url)(outfile);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
 
 export async function discoverTests(packageFile) {
   const pkg = JSON.parse(await readFile(packageFile, 'utf8'));
@@ -137,6 +159,27 @@ async function saveReport(dir, run) {
   const json = join(dir, `${run.id}.json`);
   const temp = `${json}.tmp`;
   try {
+    if (run.cases) {
+      const caseDir = join(dir, run.id);
+      await mkdir(caseDir, { mode: 0o700, recursive: true });
+      for (const [index, test] of run.cases.entries()) {
+        await writeFile(
+          join(caseDir, `${index + 1}.json`),
+          JSON.stringify(
+            {
+              batchId: run.id,
+              source: run.source,
+              scope: run.scope,
+              device: run.device,
+              test,
+            },
+            null,
+            2,
+          ),
+          { mode: 0o600 },
+        );
+      }
+    }
     await writeFile(temp, JSON.stringify(run, null, 2), { mode: 0o600 });
     await writeFile(join(dir, `${run.id}.html`), renderReport(run), { mode: 0o600 });
     await rename(temp, json);
@@ -161,14 +204,37 @@ function renderBatch(run) {
     .join('');
   const rows = run.cases
     .map(
-      (test) =>
-        `<tr><td>${escapeHtml(test.name)}</td><td>${escapeHtml(test.status)}</td><td>${escapeHtml(test.assertionsPassed ?? '—')}/${escapeHtml(test.assertionsTotal ?? '—')}</td><td>${escapeHtml(test.durationMs ?? '—')}</td><td>${escapeHtml(test.runId ?? '—')}</td><td>${escapeHtml(test.cleanup ?? '—')}</td><td>${escapeHtml(test.failure ?? '—')}</td></tr>`,
+      (test, index) =>
+        `<tr><td><a href="${escapeHtml(run.id)}/${index + 1}.json">${escapeHtml(test.name)}</a></td><td>${escapeHtml(test.status)}</td><td>${escapeHtml(test.assertionsPassed ?? '—')}/${escapeHtml(test.assertionsTotal ?? '—')}</td><td>${escapeHtml(test.durationMs ?? '—')}</td><td>${escapeHtml(test.runId ?? '—')}</td><td>${escapeHtml(test.reset ?? '—')}</td><td>${escapeHtml(test.cleanup ?? '—')}</td><td>${escapeHtml(test.previousFailure ? `前序用例失败：${test.previousFailure}` : '—')}</td><td>${escapeHtml(test.failure ?? '—')}</td></tr>`,
     )
     .join('');
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot 批次报告</title><style>body{font:15px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#172033}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd}section{overflow:auto}</style><h1>Flutter Pilot 批次报告</h1><p>${escapeHtml(run.id)} · ${escapeHtml(run.startedAt)} · ${run.durationMs} ms</p><p>${count('passed')} 通过 · ${count('failed')} 断言失败 · ${count('error')} 运行错误 · ${count('cancelled')} 取消 · ${count('uncertain')} 未确认 · ${count('skipped')} 未执行</p><p>${escapeHtml(run.failure ?? '')}</p><section><table><thead><tr><th>用例</th><th>状态</th><th>断言</th><th>耗时 (ms)</th><th>Run ID</th><th>清理</th><th>失败原因</th></tr></thead><tbody>${rows}</tbody></table></section>${steps ? `<h2>操作步骤</h2>${steps}` : ''}</html>`;
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot 批次报告</title><style>body{font:15px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#172033}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd}section{overflow:auto}</style><h1>Flutter Pilot 批次报告</h1><p>${escapeHtml(run.id)} · ${escapeHtml(run.startedAt)} · ${run.durationMs} ms</p><p>${count('passed')} 通过 · ${count('failed')} 断言失败 · ${count('error')} 运行错误 · ${count('cancelled')} 取消 · ${count('uncertain')} 未确认 · ${count('skipped')} 未执行</p><p>${escapeHtml(run.failure ?? '')}</p><p>覆盖交易实验台的内存订单状态。逐例 JSON 包含准备步骤、Mock 清理和 Pilot 断言记录。</p><section><table><thead><tr><th>用例</th><th>状态</th><th>断言</th><th>耗时 (ms)</th><th>Run ID</th><th>重置</th><th>清理</th><th>前序失败</th><th>失败原因</th></tr></thead><tbody>${rows}</tbody></table></section>${steps ? `<h2>操作步骤</h2>${steps}` : ''}</html>`;
+}
+
+function renderFlutterBatch(run) {
+  const rows = run.cases
+    .map((test, index) => {
+      const lifecycle = test.lifecycle;
+      const evidence = test.environment;
+      const folder = `${escapeHtml(run.id)}/${index + 1}`;
+      const screenshot = evidence?.screenshot ? ` · <a href="${folder}.png">截图</a>` : '';
+      const network = evidence
+        ? `${escapeHtml(evidence.sceneId)} · HTTP ${evidence.http?.length ?? 0} · WS ${evidence.ws?.length ?? 0}${screenshot}`
+        : '—';
+      const cleanup = evidence ? `${escapeHtml(evidence.reset)} / ${escapeHtml(evidence.cleanup)}` : '—';
+      const problems = [test.failure, evidence?.cleanupFailure].filter(Boolean).join('\n');
+      return `<tr><td><a href="${folder}.json">${escapeHtml(test.name)}</a></td><td>${escapeHtml(test.status)}</td><td>${escapeHtml(test.runnerId ?? '—')}</td><td>${escapeHtml(test.durationMs ?? '—')}</td><td>${escapeHtml(lifecycle ? `${lifecycle.pid} / ${lifecycle.binding} / ${lifecycle.sequence} / ${lifecycle.pageState}` : '—')}</td><td>${network}</td><td>${cleanup}</td><td>${escapeHtml(problems || '—')}</td></tr>`;
+    })
+    .join('');
+  const tally = (status) => run.cases.filter((test) => test.status === status).length;
+  const session = run.pilot
+    ? `<p>Pilot 目标 ${escapeHtml(run.pilot.targetId)} · VM PID ${escapeHtml(run.pilot.vmPid ?? '—')}</p><p>Scene 快照 SHA-256 ${escapeHtml(run.pilot.sceneDigest)}</p>`
+    : '';
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Integration Test 报告</title><style>body{font:15px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#172033}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd;white-space:pre-wrap}section,pre{overflow:auto}</style><h1>Flutter Integration Test 报告</h1><p>${escapeHtml(run.id)} · ${escapeHtml(run.startedAt)} · ${escapeHtml(run.durationMs)} ms · 退出码 ${escapeHtml(run.exitCode ?? '—')}</p><p>${tally('passed')} 通过 · ${tally('failed')} 断言失败 · ${tally('error')} 运行错误 · ${tally('uncertain')} 未确认 · ${tally('skipped')} 未执行</p><p>${escapeHtml(run.failure ?? '')}</p>${session}<section><table><thead><tr><th>用例</th><th>状态</th><th>Runner ID</th><th>耗时 (ms)</th><th>PID / Binding / 序号 / 页面 State</th><th>Scene 与网络证据</th><th>重置 / 清理</th><th>失败原因</th></tr></thead><tbody>${rows}</tbody></table></section><p>交易实验使用本地页面、内存订单和本机 HTTP/WS 夹具。</p><details><summary>Flutter Runner 输出</summary><pre>${escapeHtml(run.stderr)}</pre><pre>${escapeHtml(run.stdout)}</pre></details></html>`;
 }
 
 export function renderReport(run) {
+  if (run.source === 'flutter-runner') return renderFlutterBatch(run);
   if (run.cases) return renderBatch(run);
   const status = run.status === 'passed' ? '通过' : run.status === 'failed' ? '失败' : run.status;
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>测试报告 - ${escapeHtml(run.testId)}</title><style>body{font:15px system-ui;max-width:1000px;margin:40px auto;padding:0 20px;color:#18212f}pre{white-space:pre-wrap;background:#f4f6fa;padding:16px;border-radius:8px;overflow:auto}.fail{color:#b42318}.pass{color:#067647}</style><h1>测试报告：${escapeHtml(run.testId)}</h1><p class="${run.status === 'passed' ? 'pass' : 'fail'}">结果：${escapeHtml(status)}</p><p>命令：<code>${escapeHtml(run.command)}</code></p><p>开始：${escapeHtml(run.startedAt)}　结束：${escapeHtml(run.finishedAt)}　耗时：${escapeHtml(run.durationMs)} ms　退出码：${escapeHtml(run.exitCode)}</p>${run.failure ? `<h2>失败原因</h2><pre class="fail">${escapeHtml(run.failure)}</pre>` : ''}<h2>标准错误</h2><pre>${escapeHtml(run.stderr)}</pre><h2>标准输出</h2><pre>${escapeHtml(run.stdout)}</pre></html>`;
@@ -192,7 +258,7 @@ export function renderExperimentReport(experiment) {
 
 const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot 测试运行台</title><style>
 :root{font:15px system-ui;color:#172033;background:#f5f7fb}body{max-width:1120px;margin:32px auto;padding:0 20px}h1{margin-bottom:4px}.muted{color:#687386}.stats{display:flex;gap:12px;margin:22px 0}.stat,.test{background:white;border:1px solid #e4e9f1;border-radius:12px;padding:16px}.stat{min-width:110px}.stat b{display:block;font-size:23px}.list{display:grid;gap:12px}.test{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}.test code{color:#526078}.test button{border:0;border-radius:8px;background:#315bea;color:white;padding:10px 16px;cursor:pointer}.test button:disabled{opacity:.5;cursor:wait}.failure{grid-column:1/-1;color:#b42318;white-space:pre-wrap}.links{grid-column:1/-1;display:flex;gap:12px}.links a{color:#315bea}.running{color:#b54708}.passed{color:#067647}.failed{color:#b42318}details{grid-column:1/-1}pre{white-space:pre-wrap;max-height:260px;overflow:auto;background:#f6f7fa;padding:12px;border-radius:8px}</style>
-<h1>测试运行台</h1><p class="muted">在同一 Flutter App 会话中依次执行实验用例，结束后自动生成报告。在模拟器前台可观看输入金额、提交订单和查看订单历史。</p><section class="test"><div><strong>Flutter Pilot · 交易实验</strong><p id="pilot-connection" role="status" class="muted">正在检查 Flutter Pilot 连接…</p><p id="pilot-progress" role="status" class="muted"></p><ul id="pilot-cases"></ul></div><button id="pilot-start" disabled>开始运行 3 条用例</button></section><h2>仓库 npm 测试</h2><div class="stats" id="stats"></div><div id="tests" class="list"></div><section><h2>Flutter E2E 实验记录</h2><p class="muted" id="experiment-meta"></p><div id="experiment"></div></section><h2>运行历史</h2><div id="history" class="list"></div>
+<h1>测试运行台</h1><p class="muted">在同一 Flutter App 会话中依次执行实验用例，结束后自动生成报告。在模拟器前台可观看输入金额、提交订单和查看订单历史。</p><section class="test"><div><strong>Flutter Pilot · 交易实验</strong><p id="pilot-connection" role="status" class="muted">正在检查 Flutter Pilot 连接…</p><p id="pilot-progress" role="status" class="muted"></p><ul id="pilot-cases"></ul></div><div><button id="pilot-start" disabled>开始运行 3 条用例</button> <button id="pilot-stop" hidden>停止</button></div></section><section class="test" id="flutter-runner"><div><strong>Flutter Integration Test · 交易实验</strong><p id="flutter-runner-config" class="muted"></p><p id="flutter-runner-progress" role="status" class="muted"></p><ul id="flutter-runner-cases"></ul></div><div><button id="flutter-runner-start" disabled>运行 Dart E2E + Pilot</button> <button id="flutter-runner-stop" hidden>停止</button></div></section><h2>仓库 npm 测试</h2><div class="stats" id="stats"></div><div id="tests" class="list"></div><section><h2>Flutter E2E 实验记录</h2><p class="muted" id="experiment-meta"></p><div id="experiment"></div></section><h2>运行历史</h2><div id="history" class="list"></div>
 <script src="/dashboard.mjs" type="module"></script></html>`;
 
 async function readRuns(reportDir) {
@@ -217,8 +283,15 @@ export async function startDashboard({
   cwd = root,
   pilotWorkspace = process.env.PILOT_DASHBOARD_WORKSPACE,
   pilotConnect,
+  flutterBin = process.env.PILOT_DASHBOARD_FLUTTER_BIN,
+  flutterDevice = process.env.PILOT_DASHBOARD_FLUTTER_DEVICE,
+  flutterLaunch,
+  flutterEnvironment,
 } = {}) {
   await mkdir(reportDir, { recursive: true });
+  const archived = await readRuns(reportDir);
+  const archivedPilot = archived.find(({ testId }) => testId === 'Flutter Pilot 实验批次');
+  const archivedFlutter = archived.find(({ source }) => source === 'flutter-runner');
   const experiment = JSON.parse(await readFile(experimentReportPath, 'utf8'));
   const browserScript = await readFile(new URL('./test-dashboard-client.mjs', import.meta.url), 'utf8');
   const cases = experiment.pilot.tests.map(({ id, name }) => ({ id, name }));
@@ -234,8 +307,44 @@ export async function startDashboard({
         save: (batch) => saveReport(reportDir, sanitize(batch)),
       })
     : null;
+  let flutter;
+  let flutterConfigError;
+  let environmentModule;
+  if (pilotWorkspace && flutterBin && flutterDevice) {
+    try {
+      flutter = await createFlutterBatch({
+        workspace: resolve(pilotWorkspace),
+        flutterBin,
+        device: flutterDevice,
+        cases: experiment.integration.tests,
+        save: (batch) => saveReport(reportDir, sanitize(batch)),
+        launch: flutterLaunch,
+        openEnvironment:
+          flutterEnvironment ??
+          (flutterLaunch
+            ? undefined
+            : async (batch, signal) => {
+                environmentModule ??= loadRunnerEnvironment().catch((error) => {
+                  environmentModule = undefined;
+                  throw error;
+                });
+                const { openRunnerEnvironment } = await environmentModule;
+                return openRunnerEnvironment({
+                  workspace: pilotWorkspace,
+                  batch,
+                  reportDir,
+                  resources: join(root, 'resources/vm'),
+                  signal,
+                });
+              }),
+      });
+    } catch (error) {
+      flutterConfigError = redactSecrets(error.message);
+    }
+  }
   const tests = await discoverTests(join(cwd, 'package.json'));
   const runner = createTestRunner({ tests, reportDir, cwd });
+  const isBusy = () => !!(runner.getActive() || pilot?.getActive() || flutter?.getActive());
   const server = createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
@@ -262,28 +371,61 @@ export async function startDashboard({
       }
       if (req.method === 'GET' && url.pathname === '/api/pilot') {
         const active = pilot?.getActive();
-        const last = pilot?.getLast();
+        const last = pilot?.getLast() || archivedPilot;
         return json(200, {
           enabled: !!pilot,
           cases,
           active: active && sanitize(active),
           last: last && sanitize(last),
-          busy: !!(active || runner.getActive()),
+          busy: isBusy(),
         });
       }
       if (req.method === 'POST' && url.pathname === '/api/pilot') {
         if (!pilot) return json(409, { error: '请先配置实验工作区。' });
-        if (pilot.getActive() || runner.getActive()) return json(409, { error: '已有测试正在运行。' });
+        if (isBusy()) return json(409, { error: '已有测试正在运行。' });
         req.resume();
         return json(202, { id: pilot.start() });
+      }
+      const pilotStop = /^\/api\/pilot\/([0-9a-f-]{36})\/stop$/.exec(url.pathname);
+      if (req.method === 'POST' && pilotStop) {
+        req.resume();
+        if (!pilot?.stop(pilotStop[1])) return json(409, { error: '无法停止该批次，请检查当前运行状态。' });
+        return json(202, { id: pilotStop[1] });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/flutter') {
+        const active = flutter?.getActive();
+        const last = flutter?.getLast() || archivedFlutter;
+        const run = active || last;
+        const { stdout, stderr, ...progress } = run || {};
+        return json(200, {
+          enabled: !!flutter,
+          device: flutter?.device,
+          error: flutterConfigError,
+          busy: isBusy(),
+          active: !!active,
+          cases: run ? undefined : experiment.integration.tests.map(({ name }) => ({ name })),
+          batch: run && sanitize(progress),
+        });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/flutter') {
+        req.resume();
+        if (!flutter) return json(409, { error: '请先配置 Flutter SDK 和实验模拟器。' });
+        if (isBusy()) return json(409, { error: '已有测试正在运行。' });
+        return json(202, { id: flutter.start() });
+      }
+      const flutterStop = /^\/api\/flutter\/([0-9a-f-]{36})\/stop$/.exec(url.pathname);
+      if (req.method === 'POST' && flutterStop) {
+        req.resume();
+        if (!flutter?.stop(flutterStop[1]))
+          return json(409, { error: '无法停止该批次，请检查当前运行状态。' });
+        return json(202, { id: flutterStop[1] });
       }
       if (req.method === 'GET' && url.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(page);
       }
       if (req.method === 'GET' && url.pathname === '/api/tests') return json(200, { tests });
-      if (req.method === 'GET' && url.pathname === '/api/active')
-        return json(200, { active: Boolean(runner.getActive() || pilot?.getActive()) });
+      if (req.method === 'GET' && url.pathname === '/api/active') return json(200, { active: isBusy() });
       if (req.method === 'GET' && url.pathname === '/api/runs')
         return json(200, { runs: await readRuns(reportDir) });
       if (req.method === 'GET' && url.pathname === '/api/experiment') return json(200, { experiment });
@@ -293,12 +435,15 @@ export async function startDashboard({
       }
       if (req.method === 'GET' && url.pathname.startsWith('/reports/')) {
         const name = url.pathname.slice('/reports/'.length);
-        if (!/^[0-9a-f-]{36}\.(?:html|json)$/.test(name)) return json(400, { error: '无效报告 ID' });
-        const content = await readFile(join(reportDir, name), 'utf8');
+        if (!/^[0-9a-f-]{36}(?:\.html|\.json|\/[1-9][0-9]*\.(?:json|png))$/.test(name))
+          return json(400, { error: '无效报告 ID' });
+        const content = await readFile(join(reportDir, name));
         res.writeHead(200, {
           'content-type': name.endsWith('.html')
             ? 'text/html; charset=utf-8'
-            : 'application/json; charset=utf-8',
+            : name.endsWith('.png')
+              ? 'image/png'
+              : 'application/json; charset=utf-8',
         });
         return res.end(content);
       }
@@ -314,7 +459,7 @@ export async function startDashboard({
         } catch {
           return json(400, { error: '无效 JSON' });
         }
-        if (runner.getActive() || pilot?.getActive()) return json(409, { error: '已有测试正在运行' });
+        if (isBusy()) return json(409, { error: '已有测试正在运行' });
         const test = tests.find(({ id }) => id === parsed?.testId);
         if (!test) return json(400, { error: '测试项不在允许列表中' });
         void runner.run(test.id).catch(() => console.error('无法保存 npm 测试报告。'));

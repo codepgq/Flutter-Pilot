@@ -139,4 +139,21 @@ HTTP 断言 ID 唯一，`extract` 变量名不能重复；提取指针从包含 
 
 每次执行会记录状态、退出码、耗时、失败原因及有界 stdout/stderr，并在 `artifacts/test-dashboard/` 生成一份 JSON 和一份独立 HTML 报告。刷新页面可查看运行历史；报告可直接在浏览器打开。测试脚本可能操作 IDE、模拟器或本机服务，运行前仍应确认其具体范围。
 
-Pilot 批跑固定运行 `.flutter-pilot/tests.json` 中经白名单核对的 3 条实验 Test Case，不接受浏览器提交命令、目标或用例 ID。批次开始时检查唯一 Flutter target、实验页是否可操作及固定的 Test Case 清单。看板展示每条正在执行的操作步骤，并在 `artifacts/test-dashboard/` 保存逐例状态、操作步骤、失败断言、清理状态、耗时及 Run ID；可归因的断言失败后继续下一条，环境错误、取消、不确定或清理失败则停止。它不启动 App；需预先连接正确工作区中的实验 VM。此实验使用本地假交易 UI，不覆盖真实业务 API/WS Mock、认证或业务交易链路。详细边界见[路线图](roadmap/long-lifecycle-e2e/README.md)。
+Pilot 批跑固定运行 `.flutter-pilot/tests.json` 中经白名单核对的 3 条实验 Test Case，不接受浏览器提交命令、目标或用例 ID。批次开始时检查唯一 Flutter target、实验页是否可操作及固定的 Test Case 清单。看板展示每条正在执行的操作步骤，并在 `artifacts/test-dashboard/` 保存逐例状态、操作步骤、失败断言、清理状态、耗时及 Run ID；可归因的断言失败后继续下一条，环境错误、取消、不确定或清理失败则停止。它不启动 App；需预先连接正确工作区中的实验 VM。此实验使用内存数据的交易实验台，不覆盖真实业务 API/WS Mock、认证或业务交易链路。详细边界见[路线图](roadmap/long-lifecycle-e2e/README.md)。
+
+### 从看板运行 Dart Integration Test
+
+使用项目已准备依赖的本地 Flutter SDK，启动一个专用模拟器。它应与经 Pilot 连接的 Debug 模拟器分开，因为 `flutter test` 会安装和启动测试 App。
+
+```bash
+PILOT_DASHBOARD_WORKSPACE=/绝对路径/exio_app \
+PILOT_DASHBOARD_FLUTTER_BIN=/绝对路径/flutter/bin/flutter \
+PILOT_DASHBOARD_FLUTTER_DEVICE=专用模拟器ID \
+  npm run test:dashboard
+```
+
+在「Flutter Integration Test · 交易实验」点击「运行 Dart E2E + Pilot」。看板固定运行 `long_lifecycle_session_test.dart` 的三条用例，使用 Flutter Runner 启动的 VM，依次展示构建、准备 Mock、执行和采集证据。Dart 负责页面操作和断言。Pilot 在整批开始时冻结两个 Scene，在每条用例开始前创建新的 Dio 状态机和 WS 夹具连接，并建立独立的网络观察窗口。三个用例的交易数据保存在测试页面内存中。
+
+汇总 HTML/JSON 与逐例 JSON 保存在 `artifacts/test-dashboard/`。同一份 Runner 报告包含 PID、Binding、Runner 用例 ID、Scene 快照指纹、HTTP/WS 命中、重置与清理状态、失败原因和截图链接。断言失败后，如 Pilot 已确认当前用例完成清理，Runner 会继续下一条。环境失败会阻止后续用例执行交易步骤。点击「停止」后，运行锁保留到 Runner 退出并完成可确认的清理。VM 中断且用例已经获准执行时，报告将当前用例标为「未确认」。可手动发起新批次。
+
+当前接入针对专用 iOS 模拟器、Flutter 3.47.8 和仓库中固定的实验套件。测试使用本机 HTTP/WS 夹具，且连接凭据只用于本轮本机握手。真实交易服务、认证、持久数据和前后台恢复需单独验收。

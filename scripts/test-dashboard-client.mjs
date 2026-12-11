@@ -8,11 +8,14 @@ const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const pilotStart = document.querySelector('#pilot-start');
+const pilotStop = document.querySelector('#pilot-stop');
 const pilotProgress = document.querySelector('#pilot-progress');
 const pilotConnection = document.querySelector('#pilot-connection');
 let connected = false;
 let starting = false;
 let pilotBusy = false;
+let pilotStopping = false;
+let pilotActiveId;
 let connectionRequest;
 let startError = '';
 const pilotCases = document.querySelector('#pilot-cases');
@@ -27,6 +30,12 @@ const statusLabel = {
   skipped: '未执行',
   completed: '完成',
 };
+function summarizeCases(cases) {
+  return ['passed', 'failed', 'error', 'cancelled', 'uncertain', 'skipped'].flatMap((status) => {
+    const count = cases.filter((test) => test.status === status).length;
+    return count || status === 'passed' || status === 'failed' ? [`${count} ${statusLabel[status]}`] : [];
+  });
+}
 const phaseLabel = {
   'checking-connection': '正在检查 Flutter Pilot 连接',
   'checking-page': '正在确认交易实验台已就绪',
@@ -62,6 +71,9 @@ async function refreshPilot() {
   pilotBusy = state.busy;
   updatePilotButton();
   const batch = state.active || state.last;
+  pilotActiveId = state.active?.id;
+  pilotStop.hidden = !state.active;
+  pilotStop.disabled = pilotStopping || !!state.active?.stopRequested;
   const casesContent = (batch?.cases || state.cases)
     .map((test) => {
       const status = test.status ? ` · ${esc(statusLabel[test.status])}` : '';
@@ -92,16 +104,13 @@ async function refreshPilot() {
     pilotProgress.textContent = '';
     return;
   }
-  const tally = (status) => batch.cases.filter((test) => test.status === status).length;
-  const headline = { running: phaseLabel[batch.phase] || '运行中', passed: '批次通过', failed: '批次未通过' }[
-    batch.status
-  ];
-  const message = [
-    headline,
-    `${tally('passed')} 通过`,
-    `${tally('failed')} 断言失败`,
-    batch.reportError || batch.failure,
-  ]
+  const headline = {
+    running: batch.stopRequested ? '正在停止后续用例' : phaseLabel[batch.phase] || '运行中',
+    passed: '批次通过',
+    failed: '批次未通过',
+    cancelled: '批次已取消',
+  }[batch.status];
+  const message = [headline, ...summarizeCases(batch.cases), batch.reportError || batch.failure]
     .filter(Boolean)
     .join(' · ');
   const reportId = encodeURIComponent(batch.id);
@@ -134,8 +143,120 @@ pilotStart.onclick = async () => {
     refreshPilot().catch(console.error);
   }
 };
+pilotStop.onclick = async () => {
+  if (!pilotActiveId) return;
+  pilotStopping = true;
+  pilotStop.disabled = true;
+  try {
+    await postBatch(`/api/pilot/${encodeURIComponent(pilotActiveId)}/stop`);
+  } catch (error) {
+    startError = error.message;
+  } finally {
+    pilotStopping = false;
+    refreshPilot().catch(console.error);
+  }
+};
+
+const flutterStart = document.querySelector('#flutter-runner-start');
+const flutterStop = document.querySelector('#flutter-runner-stop');
+const flutterProgress = document.querySelector('#flutter-runner-progress');
+const flutterConfig = document.querySelector('#flutter-runner-config');
+const flutterCases = document.querySelector('#flutter-runner-cases');
+let flutterStarting = false;
+let flutterStopping = false;
+let flutterActiveId;
+let flutterError = '';
+
+async function refreshFlutter() {
+  const state = await fetch('/api/flutter').then((response) => response.json());
+  flutterActiveId = state.active ? state.batch.id : undefined;
+  flutterStart.disabled = !state.enabled || state.busy || busy || flutterStarting;
+  flutterStop.hidden = !state.active;
+  flutterStop.disabled = flutterStopping || !!state.batch?.stopRequested;
+  flutterConfig.textContent = state.enabled
+    ? `Flutter Runner 目标 ${state.device} · 本地模拟交易，Dart 负责操作和断言。`
+    : state.error || '通过 PILOT_DASHBOARD_FLUTTER_BIN 和 PILOT_DASHBOARD_FLUTTER_DEVICE 配置专用模拟器。';
+  const cases = state.batch?.cases || state.cases || [];
+  const environmentStatus = {
+    preparing: '正在接入 VM 和准备 Mock',
+    ready: 'Mock 已就绪，正在执行',
+    collecting: '正在采集本用例证据',
+    completed: '证据已保存，Mock 已清理',
+    failed: 'Pilot 环境失败',
+  };
+  flutterCases.innerHTML = cases
+    .map((test) => {
+      const evidence = test.environment;
+      const parts = [
+        test.name,
+        statusLabel[test.status],
+        environmentStatus[evidence?.phase],
+        test.failure || evidence?.failure,
+      ];
+      return `<li>${parts.filter(Boolean).map(esc).join(' · ')}</li>`;
+    })
+    .join('');
+  if (flutterStarting) return;
+  const batch = state.batch;
+  const phase = {
+    building: '正在构建并启动 Flutter 测试',
+    testing: '正在执行 Dart E2E',
+    stopping: '正在等待 Flutter Runner 退出',
+  };
+  const startup = { 'waiting-dds': '正在等待 Flutter 调试服务', resuming: '正在恢复 Flutter Runner' };
+  const running =
+    batch?.phase === 'building' ? startup[batch.pilot?.startup] || phase.building : phase[batch?.phase];
+  const progress = !batch
+    ? ''
+    : [state.active ? running : statusLabel[batch.status], ...summarizeCases(cases)].join(' · ');
+  const text = [progress, batch?.failure, batch?.reportError, flutterError].filter(Boolean).join(' · ');
+  flutterProgress.innerHTML =
+    esc(text) +
+    (batch && !state.active && !batch.reportError
+      ? ` · <a href="/reports/${encodeURIComponent(batch.id)}.html">查看 Dart 测试报告</a> · <a href="/reports/${encodeURIComponent(batch.id)}.json">JSON</a>`
+      : '');
+}
+
+async function postBatch(path) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  if (!response.ok) throw new Error((await response.json()).error);
+}
+
+flutterStart.onclick = async () => {
+  flutterStarting = true;
+  flutterStart.disabled = true;
+  flutterError = '';
+  flutterProgress.textContent = '正在发起 Dart E2E…';
+  try {
+    await postBatch('/api/flutter');
+  } catch (error) {
+    flutterError = error.message;
+  } finally {
+    flutterStarting = false;
+    refresh().catch(console.error);
+  }
+};
+
+flutterStop.onclick = async () => {
+  if (!flutterActiveId) return;
+  flutterStopping = true;
+  flutterStop.disabled = true;
+  try {
+    await postBatch(`/api/flutter/${encodeURIComponent(flutterActiveId)}/stop`);
+  } catch (error) {
+    flutterError = error.message;
+  } finally {
+    flutterStopping = false;
+    refreshFlutter().catch(console.error);
+  }
+};
+
 async function refresh() {
-  await refreshPilot();
+  await Promise.all([refreshPilot(), refreshFlutter()]);
   const [t, r, e, a] = await Promise.all([
     fetch('/api/tests').then((x) => x.json()),
     fetch('/api/runs').then((x) => x.json()),
@@ -298,4 +419,5 @@ setInterval(() => {
 }, 1500);
 setInterval(() => {
   if (pilotBusy || starting) refreshPilot().catch(console.error);
+  if (flutterActiveId || flutterStarting) refreshFlutter().catch(console.error);
 }, 400);

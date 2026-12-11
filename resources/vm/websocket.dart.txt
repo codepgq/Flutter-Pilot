@@ -97,11 +97,11 @@
     final candidates = _WebSocketImpl._webSockets.values.where((s) => !s._serverSide && s.readyState == WebSocket.open).take(129).toList();
     for (final socket in candidates.take(128)) {
       final serviceId = socket._serviceId;
-      final info = state['config'][serviceId.toString()] ?? <String, dynamic>{};
-      if (info['excluded'] == true) continue;
+      final info = state['config'][serviceId.toString()];
+      if (info == null || info['excluded'] == true) continue;
       var record = state['records'][serviceId];
       if (record == null) {
-        record = <String, dynamic>{'id': '${state['session']}:${state['isolate']}:$serviceId', 'socket': socket, 'endpoint': '${socket._socket.remoteAddress.address}:${socket._socket.remotePort}', 'openedAt': DateTime.now().millisecondsSinceEpoch, 'sent': 0, 'received': 0, 'hooks': <dynamic>[], 'capture': 'unsupported', 'enabled': true};
+        record = <String, dynamic>{'id': '${state['session']}:${state['isolate']}:$serviceId', 'socket': socket, 'endpoint': info['endpoint'], 'openedAt': DateTime.now().millisecondsSinceEpoch, 'sent': 0, 'received': 0, 'hooks': <dynamic>[], 'capture': 'unsupported', 'enabled': true};
         try {
           final inbound = socket._subscription;
           final outbound = api['subscription'](socket._consumer._ensureController());

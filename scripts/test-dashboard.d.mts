@@ -44,6 +44,10 @@ export function startDashboard(options?: {
   reportDir?: string;
   cwd?: string;
   pilotWorkspace?: string;
+  flutterBin?: string;
+  flutterDevice?: string;
+  flutterEnvironment?: (...args: any[]) => Promise<any>;
+  flutterLaunch?: (...args: any[]) => any;
   pilotConnect?: (workspace: string) => Promise<{
     call(name: string, args?: Record<string, unknown>): Promise<unknown>;
     close(): Promise<void>;

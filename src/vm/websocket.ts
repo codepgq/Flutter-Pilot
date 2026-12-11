@@ -235,10 +235,22 @@ export class WsVmInjector extends EventEmitter {
           this.emit('warning', '部分 Isolate 未提供兼容的 dart:io WebSocket 结构');
           continue;
         }
+        // An upgraded socket's native transport can close before its WebSocket
+        // reports CLOSED. Skip that socket without dropping all live attachments.
         const metadata = await this.evaluate(
           isolateId,
           library.id,
-          `jsonEncode(_WebSocketImpl._webSockets.values.where((s) => !s._serverSide && s.readyState == WebSocket.open).take(128).map((s) => {'serviceId': s._serviceId, 'localPort': s._socket.port, 'remotePort': s._socket.remotePort, 'remoteAddress': s._socket.remoteAddress.address}).toList())`,
+          `(() {
+            final sockets = <Map<String, dynamic>>[];
+            for (final socket in _WebSocketImpl._webSockets.values) {
+              if (socket._serverSide || socket.readyState != WebSocket.open) continue;
+              try {
+                sockets.add({'serviceId': socket._serviceId, 'localPort': socket._socket.port, 'remotePort': socket._socket.remotePort, 'remoteAddress': socket._socket.remoteAddress.address});
+              } on SocketException { continue; }
+              if (sockets.length >= 128) break;
+            }
+            return jsonEncode(sockets);
+          })()`.replace(/\s+/g, ' '),
         );
         const sockets: SocketIdentity[] = JSON.parse(metadata.valueAsString);
         const config: ObjectMap = {};
@@ -249,7 +261,11 @@ export class WsVmInjector extends EventEmitter {
             this.rpc instanceof VmServiceClient ? Number(this.rpc.endpoint?.split(':').at(-1)) : undefined;
           const isLoopback = ['127.0.0.1', '::1'].includes(normalizeAddress(socket.remoteAddress));
           const excluded = isLoopback && controlPort !== undefined && socket.remotePort === controlPort;
-          config[String(socket.serviceId)] = { excluded, ...(handshake ? { url: handshake.url } : {}) };
+          config[String(socket.serviceId)] = {
+            excluded,
+            endpoint: `${socket.remoteAddress}:${socket.remotePort}`,
+            ...(handshake ? { url: handshake.url } : {}),
+          };
           if (handshake) linked.set(String(socket.serviceId), handshake);
         }
         let anchor = this.anchors.get(isolateId);

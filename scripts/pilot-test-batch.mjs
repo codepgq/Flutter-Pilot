@@ -119,6 +119,7 @@ export function createPilotBatch({
     const batch = {
       id: randomUUID(),
       testId: 'Flutter Pilot 实验批次',
+      source: 'flutter-pilot',
       command: 'Flutter Pilot MCP',
       startedAt: new Date().toISOString(),
       status: 'running',
@@ -134,6 +135,12 @@ export function createPilotBatch({
     return batch.id;
   }
 
+  function stop(id) {
+    if (active?.id !== id || active.status !== 'running' || active.stopRequested) return false;
+    active.stopRequested = true;
+    return true;
+  }
+
   async function run(batch) {
     let pilot;
     let current;
@@ -142,6 +149,7 @@ export function createPilotBatch({
       pilot = await connect(path);
       const { scope, message } = await discoverTarget(pilot, path);
       if (!scope) throw new Error(message);
+      batch.scope = scope;
       batch.phase = 'checking-page';
       const { ok } = await pilot
         .call('wait_for_widget', {
@@ -167,7 +175,10 @@ export function createPilotBatch({
           throw new Error(`工作区缺少用例 ${test.id}，请检查工作台中的实验配置。`);
       }
       batch.phase = 'testing';
+      let previousFailure;
       for (const test of batch.cases) {
+        if (batch.stopRequested) break;
+        if (previousFailure) test.previousFailure = previousFailure;
         current = test;
         test.status = 'running';
         const { runId } = await pilot.call('run_test', {
@@ -179,6 +190,7 @@ export function createPilotBatch({
         test.runId = runId;
         const deadline = Date.now() + timeoutMs;
         let run;
+        let cancellationSent = false;
         do {
           if (Date.now() >= deadline) throw new Error('等待 Pilot 终态超时，请在工作台核对该运行。');
           ({ run } = await pilot.call('get_test_run', { ...scope, runId }));
@@ -191,7 +203,13 @@ export function createPilotBatch({
             durationMs,
             failure: failure?.message,
           }));
-          if (run.status === 'running') await wait(300);
+          if (run.status === 'running') {
+            if (batch.stopRequested && !cancellationSent) {
+              cancellationSent = true;
+              await pilot.call('cancel_test_run', { ...scope, runId });
+            }
+            await wait(300);
+          }
         } while (run.status === 'running');
         if (!['passed', 'failed', 'error', 'cancelled', 'uncertain'].includes(run.status))
           throw new Error('Pilot 返回未知测试状态。');
@@ -201,6 +219,27 @@ export function createPilotBatch({
         test.assertionsPassed = run.assertions?.filter(({ status }) => status === 'passed').length ?? 0;
         test.assertionsTotal = run.assertions?.length ?? 0;
         test.cleanup = run.cleanup?.status;
+        test.definitionHash = run.definitionHash;
+        test.mockSceneId = run.mockSceneId;
+        test.startedAt = run.startedAt;
+        test.finishedAt = run.finishedAt;
+        test.failureCode = run.failure?.code;
+        const setup = test.steps.filter(({ path }) => path?.startsWith('setup1/'));
+        test.reset = setup.length
+          ? setup.every(({ status }) => status === 'completed')
+            ? 'completed'
+            : 'incomplete'
+          : 'unobserved';
+        test.pilotEvidence = {
+          assertions: (run.assertions || []).map(({ id, kind, status, message, evidence }) => ({
+            id,
+            kind,
+            status,
+            message,
+            evidence,
+          })),
+          failureUi: run.evidence?.ui,
+        };
         if (test.status !== 'passed') {
           test.failure = [
             run.failure?.code,
@@ -214,6 +253,8 @@ export function createPilotBatch({
             .join(' · ');
         }
         current = null;
+        if (test.status === 'failed') previousFailure = test.id;
+        if (batch.stopRequested && test.status === 'cancelled' && clean) break;
         if (!['passed', 'failed'].includes(test.status) || !clean) {
           batch.failure = '批次已停止。请检查当前用例与临时环境清理结果。';
           break;
@@ -231,8 +272,14 @@ export function createPilotBatch({
     for (const test of batch.cases) if (test.status === 'pending') test.status = 'skipped';
     batch.finishedAt = new Date().toISOString();
     batch.durationMs = Date.parse(batch.finishedAt) - Date.parse(batch.startedAt);
-    batch.status =
-      !batch.failure && batch.cases.every(({ status }) => status === 'passed') ? 'passed' : 'failed';
+    if (!batch.failure && batch.cases.every(({ status }) => status === 'passed')) {
+      batch.status = 'passed';
+    } else if (!batch.failure && batch.stopRequested) {
+      batch.status = 'cancelled';
+      batch.failure = '已停止后续用例，已完成的操作和断言见逐例报告。';
+    } else {
+      batch.status = 'failed';
+    }
     try {
       await save(batch);
     } catch {
@@ -240,5 +287,5 @@ export function createPilotBatch({
     }
   }
 
-  return { start, getConnection, getActive: () => active, getLast: () => last };
+  return { start, stop, getConnection, getActive: () => active, getLast: () => last };
 }

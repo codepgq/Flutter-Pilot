@@ -1,5 +1,11 @@
 # 问题与验证记录
 
+## Flutter Runner 的表达式注入与逐例 WS 接入（2026-12-11）
+
+- `flutter test` 能返回 VM PID，但默认集成测试未初始化用于表达式注入的编译器，Pilot `evaluate` 返回 113。Flutter 3.47.8 的专用模拟器联跑使用 `--start-paused` 保留表达式编译器，通过本轮 DDS 恢复 Runner。使用 `--no-dds` 会破坏 Flutter Runner 的内部 golden 事件订阅。
+- 套件连续建立 WS 时，旧连接的 `readyState` 可能仍为 `OPEN`，而底层 transport 已关闭，读取 `remotePort` 抛 `SocketException`。元数据扫描按连接跳过这一过渡状态，注入模板直接使用已读取的 endpoint。Dart VM 的 WS/WSS smoke 与 iOS 模拟器真实批次均验证了修复。
+- 等待新 WS 的连接条件须包含本用例唯一夹具 URL，并把确切连接 ID 写入证据。重复使用同一 URL 会让上一例的历史连接提前满足接入等待，导致后续原始消息绕过 Mock。
+
 ## Web Scene 工作台误用 Flutter/设备通道（2026-12-01）
 
 - Admin 的本地填表 Scene 使用 `source:web` / `testId`，目录校验通过。工作台仅有 Flutter/设备后端且未传浏览器 Page；device 因 Web schema 仅允许 auto 而在编译时报「步骤参数无效」，auto 因走 VM 而报 `VM_DISCONNECTED`。相同配置显式传托管 Page 可正常完成。
