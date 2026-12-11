@@ -65,7 +65,7 @@ function pilotCase(value) {
       idPattern.test(value.sceneId),
     'Pilot 用例须声明 name、完整 runnerName 和有效 sceneId。',
   );
-  fields(value, ['name', 'runnerName', 'sceneId', 'httpRules', 'wsRule'], 'Pilot 用例');
+  fields(value, ['name', 'runnerName', 'sceneId', 'httpRules', 'httpPath', 'wsRule'], 'Pilot 用例');
   check(
     Array.isArray(value.httpRules) &&
       value.httpRules.length >= 1 &&
@@ -75,14 +75,20 @@ function pilotCase(value) {
     'Pilot 用例须声明 1–16 个不重复的 HTTP 规则 ID。',
   );
   check(
-    typeof value.wsRule === 'string' && idPattern.test(value.wsRule),
-    'Pilot 用例须声明一个入站 WS 规则 ID。',
+    value.httpPath === undefined ||
+      (text(value.httpPath, 160) && /^\/api(?:\/[A-Za-z0-9_-]+)+$/.test(value.httpPath)),
+    'Pilot httpPath 必须是无通配符、查询参数或跳转的 /api/ 路径。',
+  );
+  check(
+    value.wsRule === undefined || (typeof value.wsRule === 'string' && idPattern.test(value.wsRule)),
+    'Pilot wsRule 必须是一个有效的入站 WS 规则 ID。',
   );
   return {
     name: value.name,
     runnerName: value.runnerName,
     sceneId: value.sceneId,
     httpRules: value.httpRules,
+    httpPath: value.httpPath,
     wsRule: value.wsRule,
   };
 }

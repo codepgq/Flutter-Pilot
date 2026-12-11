@@ -173,8 +173,8 @@ CLI 可用 `--config FILE` 替代 `PILOT_E2E_CONFIG`，`--reports DIR` 指定报
 | `noPub`, `flavor`, `dartDefines` | 可选的构建设置。`dartDefines` 只放非敏感字符串；不得放认证或 Mock 握手凭据。浏览器不能指定命令、文件路径或参数。 |
 
 - **`runner`**：对未改造的现有 Dart 测试直接运行，按 Flutter JSON 事件发现用例、报告真实结果，不注入 Pilot，不记录虚构的 reset 或网络证据。只运行可信工作区的测试。
-- **`pilot`**：在同一个 Dart 文件里批跑 2–100 个已有 `testWidgets`。按 Dart 声明顺序映射 `cases`，包括显示名 `name`（与进出边界时用的名称一致）、完整 `runnerName`（含 group 前缀）、`sceneId`、有序 `httpRules` 和一个入站替换 `wsRule`。仅运行列出的名称。清单只引用 Scene，Mock 规则和响应正文仍只保存在 `.flutter-pilot/scenes/`。
-- [测试侧薄适配器](../examples/flutter/integration_test/pilot_session.dart) 可以复制到项目的 `integration_test/`。它只负责 loopback `prepare` / `ready` / `finish`、快照 WS 及记录实际页面生命周期；Dart 测试仍负责创建 Dio、重置项目自己的页面/Provider、触发请求、操作页面和断言。HTTP 规则须限定 `127.0.0.1/pilot-e2e-fixture/http`，按声明次序实际命中；WS 必须命中本例独立连接上的入站替换规则。参见 [示例测试](../examples/flutter/integration_test/request_session_test.dart) 和 [示例配置](../examples/flutter/pilot-e2e.example.json)。
+- **`pilot`**：在同一个 Dart 文件里批跑 2–100 个已有 `testWidgets`。按 Dart 声明顺序映射 `cases`，包括显示名 `name`（与进出边界时用的名称一致）、完整 `runnerName`（含 group 前缀）、`sceneId`、有序 `httpRules`、可选 `httpPath` 和可选的入站替换 `wsRule`。仅运行列出的名称。清单只引用 Scene，Mock 规则和响应正文仍只保存在 `.flutter-pilot/scenes/`。
+- [测试侧薄适配器](../examples/flutter/integration_test/pilot_session.dart) 可以复制到项目的 `integration_test/`。它只负责 loopback `prepare` / `ready` / `finish`、快照 WS 及记录实际页面生命周期；Dart 测试仍负责创建 Dio、重置项目自己的页面/Provider、触发请求、操作页面和断言。HTTP 规则须限定 `127.0.0.1`，默认路径 `/pilot-e2e-fixture/http`；需要保留业务 API 路径时可显式提供 `/api/...` 的精确 `httpPath`（不允许通配、查询或跳转），Dart 客户端必须以握手端口为回环基址。HTTP 按声明次序实际命中；配置 `wsRule` 时必须命中本例独立连接上的入站替换规则，不配置时 `prepare` 后直接 `ready`，不启动 WS，也不要求 WS 证据。参见 [示例测试](../examples/flutter/integration_test/request_session_test.dart) 和 [示例配置](../examples/flutter/pilot-e2e.example.json)。
 
 Pilot 在批次开始冻结 Scene，并在每例前开启新的状态机和网络观察窗口；汇总 HTML/JSON 与逐例 JSON（Pilot 模式另含截图）保留各自的 Runner ID、VM PID、Binding、重置/清理、HTTP/WS 证据和失败原因。断言失败且已确认清理后才继续，并在后续用例标注前序失败；Mock 错误或 VM 断开会阻止后续业务步骤。若 VM 已退出，无法确认清理的已放行用例标为「未确认」。VM 恢复后未收到首条用例握手会报环境错误而不是把空批次标为成功；不会自动重试。
 

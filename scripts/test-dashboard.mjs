@@ -219,8 +219,14 @@ function renderFlutterBatch(run) {
       const evidence = test.environment;
       const folder = `${escapeHtml(run.id)}/${index + 1}`;
       const screenshot = evidence?.screenshot ? ` · <a href="${folder}.png">截图</a>` : '';
+      const routes = [
+        ...new Set(
+          (evidence?.http ?? []).filter(({ path }) => path).map(({ method, path }) => `${method} ${path}`),
+        ),
+      ];
+      const routeInfo = routes.length ? ` (${escapeHtml(routes.join(', '))})` : '';
       const network = evidence
-        ? `${escapeHtml(evidence.sceneId)} · HTTP ${evidence.http?.length ?? 0} · WS ${evidence.ws?.length ?? 0}${screenshot}`
+        ? `${escapeHtml(evidence.sceneId)} · HTTP ${evidence.http?.length ?? 0}${routeInfo} · WS ${evidence.ws?.length ?? 0}${screenshot}`
         : '—';
       const cleanup = evidence ? `${escapeHtml(evidence.reset)} / ${escapeHtml(evidence.cleanup)}` : '—';
       const problems = [

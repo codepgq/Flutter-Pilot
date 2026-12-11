@@ -15,11 +15,11 @@ import { compileTestMock } from './mock-model';
 import { TestNetworkObserver, type NetworkBaseline } from './network';
 import { readVmClock } from './vm-clock';
 
-const httpPath = '/pilot-e2e-fixture/http';
+const defaultHttpPath = '/pilot-e2e-fixture/http';
 const wsPath = '/pilot-e2e-fixture/ws';
 const original = 'pilot-e2e-original';
 const dartDefines = ['FLUTTER_E2E_PILOT', 'EXIO_E2E_PILOT'];
-type FixtureCase = { name: string; sceneId: string; httpRules: string[]; wsRule: string };
+type FixtureCase = { name: string; sceneId: string; httpRules: string[]; httpPath?: string; wsRule?: string };
 
 type Evidence = {
   sceneId: string;
@@ -30,7 +30,15 @@ type Evidence = {
   vmPid?: number;
   baselineAt?: number;
   closedAt?: number;
-  http?: Array<{ id: string; startedAt: number; ruleId?: string; status?: number; mocked: boolean }>;
+  http?: Array<{
+    id: string;
+    startedAt: number;
+    method: string;
+    path: string;
+    ruleId?: string;
+    status?: number;
+    mocked: boolean;
+  }>;
   ws?: Array<{ id: string; timestamp: number; connectionId: string; ruleId?: string; outcome: string }>;
   screenshot?: string;
   failure?: string;
@@ -49,7 +57,8 @@ interface RunnerBatch {
 }
 interface ActiveCase {
   index: number;
-  wsRule: string;
+  wsRule?: string;
+  httpPath: string;
   evidence: Evidence;
   baseline?: NetworkBaseline;
   httpRules: ReturnType<typeof compileTestMock>;
@@ -200,6 +209,10 @@ export async function openRunnerEnvironment({
       phase: 'preparing',
     };
     batch.cases[index].environment = evidence;
+    const httpPath = fixture.httpPath ?? defaultHttpPath;
+    if (httpPath !== defaultHttpPath && !/^\/api(?:\/[A-Za-z0-9_-]+)+$/.test(httpPath)) {
+      throw new Error('HTTP 夹具必须使用安全的本机 API 路径。');
+    }
     const rule = (id: string) => {
       const found = scene.httpRules.find((item) => item.id === id && item.enabled);
       if (!found) throw new Error(`Scene 缺少 HTTP 夹具规则 ${id}。`);
@@ -211,6 +224,7 @@ export async function openRunnerEnvironment({
     const current: ActiveCase = {
       index,
       wsRule: fixture.wsRule,
+      httpPath,
       evidence,
       permitted: false,
       wsOpen: false,
@@ -245,6 +259,7 @@ export async function openRunnerEnvironment({
     await vm.updateRules(current.httpRules);
     await vm.setMockEnabled(true);
     if (!vm.state.instances) throw new Error('Flutter Pilot 没有接入用例预先创建的 Dio。');
+    if (!current.wsRule) return;
     const ws = scene.wsRules.find((item) => item.enabled && item.id === fixture.wsRule);
     if (!ws) throw new Error(`Scene 缺少已启用的 WS 夹具规则 ${fixture.wsRule}。`);
     if (ws.match.direction !== 'inbound' || ws.action.type !== 'replace') {
@@ -256,14 +271,17 @@ export async function openRunnerEnvironment({
   }
 
   async function ready(current: ActiveCase) {
-    if (!current.wsOpen || current.permitted) throw new Error('WS 夹具未连接，或用例已经获准执行。');
-    current.wsConnection = await until(12000, 'Flutter Pilot 未接入本轮 WS 夹具。', async () => {
-      await vm.websocket.rescan();
-      return vm.websocket.state.connections.find(
-        (item) => item.status === 'open' && item.capture === 'attached' && item.url === fixtureUrl(current),
-      )?.id;
-    });
-    await vm.websocket.setMockEnabled(true);
+    if ((current.wsRule && !current.wsOpen) || current.permitted)
+      throw new Error('WS 夹具未连接，或用例已经获准执行。');
+    if (current.wsRule) {
+      current.wsConnection = await until(12000, 'Flutter Pilot 未接入本轮 WS 夹具。', async () => {
+        await vm.websocket.rescan();
+        return vm.websocket.state.connections.find(
+          (item) => item.status === 'open' && item.capture === 'attached' && item.url === fixtureUrl(current),
+        )?.id;
+      });
+      await vm.websocket.setMockEnabled(true);
+    }
     current.baseline = await observer.baseline();
     guard();
     current.evidence.baselineAt = current.baseline.at;
@@ -278,13 +296,16 @@ export async function openRunnerEnvironment({
     const evidence = current.evidence;
     evidence.phase = 'collecting';
     const count = current.httpRules.length;
-    await until(8000, `用例未产生 ${count} 条 HTTP Mock 记录及一条 WS 替换记录。`, async () => {
+    const expectedWs = current.wsRule ? 1 : 0;
+    await until(8000, `用例未产生 ${count} 条 HTTP Mock 记录及 ${expectedWs} 条 WS 替换记录。`, async () => {
       const [allHttp, allWs] = await Promise.all([observer.http(baseline), observer.ws(baseline)]);
-      const http = allHttp.filter((item) => item.path === httpPath);
+      const http = allHttp.filter((item) => item.path === current.httpPath);
       const ws = allWs.filter((item) => item.direction === 'inbound' && item.original === original);
       evidence.http = http.map((item) => ({
         id: item.id,
         startedAt: item.startedAt,
+        method: item.method,
+        path: item.path,
         ruleId: item.requestRuleId,
         status: item.response?.status,
         mocked: item.mocked,
@@ -296,15 +317,24 @@ export async function openRunnerEnvironment({
         ruleId: item.ruleId,
         outcome: item.outcome,
       }));
-      if (!http.every((item) => item.response) || http.length < count || ws.length < 1) return undefined;
+      if (!http.every((item) => item.response) || http.length < count || ws.length < expectedWs)
+        return undefined;
       if (
         http.length !== count ||
-        !http.every((item, index) => item.mocked && item.requestRuleId === current.httpRules[index].id) ||
-        ws.length !== 1 ||
-        ws[0].outcome !== 'replaced' ||
-        ws[0].connectionId !== current.wsConnection ||
-        ws[0].url !== fixtureUrl(current) ||
-        ws[0].ruleId !== current.wsRule
+        !http.every((item, index) => {
+          const origin = new URL(item.url).origin;
+          return (
+            origin === `http://127.0.0.1:${port}` &&
+            item.mocked &&
+            item.requestRuleId === current.httpRules[index].id
+          );
+        }) ||
+        ws.length !== expectedWs ||
+        (current.wsRule &&
+          (ws[0].outcome !== 'replaced' ||
+            ws[0].connectionId !== current.wsConnection ||
+            ws[0].url !== fixtureUrl(current) ||
+            ws[0].ruleId !== current.wsRule))
       )
         throw new Error('本轮 HTTP/WS 证据与冻结的 Scene 规则不一致。');
       return true;
@@ -343,7 +373,7 @@ export async function openRunnerEnvironment({
   }
 
   const server = createServer(async (req, res) => {
-    if (req.url === httpPath) {
+    if (req.url === defaultHttpPath || (active && req.url === active.httpPath)) {
       res.writeHead(503, { 'content-type': 'application/json' }).end('{"marker":"unmocked"}');
       return;
     }
@@ -399,7 +429,7 @@ export async function openRunnerEnvironment({
   });
   server.on('upgrade', (req, socket, head) => {
     if (
-      !active ||
+      !active?.wsRule ||
       req.url !== fixturePath(active) ||
       req.headers.origin ||
       active.wsOpen ||
@@ -509,11 +539,12 @@ export async function openRunnerEnvironment({
       if (!batch.pilot || failure || closed) return;
       if (!startupTimer && /Xcode build done\./.test(line)) {
         batch.pilot.startup = 'waiting-dds';
+        // Xcode build completion precedes simulator install and VM discovery.
         startupTimer = setTimeout(() => {
           if (signal.aborted || closed) return;
-          fail('Flutter Runner 未在构建后提供可用的 DDS 地址。');
+          fail('Xcode 构建后 120 秒内未获得 DDS 地址；请检查模拟器安装、启动和调试服务。');
           stopRunner();
-        }, 45000);
+        }, 120000);
       }
       const match =
         /Dart Development Service started at (http:\/\/(?:127\.0\.0\.1|localhost):\d+\/[\w=-]+\/), forwarding to VM service/.exec(
