@@ -106,14 +106,19 @@ const previewScript = `
 export const debugReportScriptHash = `'sha256-${createHash('sha256').update(previewScript).digest('base64')}'`;
 
 /** The same standalone report works on disk and from the project-specific local server. */
-export function renderDebugReport(batch: DebugBatchReport) {
+export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
+  const cases = batch.cases.flatMap((item, index) =>
+    caseIndex === undefined || index === caseIndex ? [{ item, number: index + 1 }] : [],
+  );
   const cleanup = batch.cleanup === 'unconfirmed' ? '待确认' : batch.cleanup ? '已确认' : '—';
-  const passed = batch.cases.filter(({ status }) => status === 'passed').length;
-  const screenshots = batch.cases.reduce(
-    (total, item) => total + (item.screenshots?.filter(({ status }) => status === 'saved').length ?? 0),
+  const passed = cases.filter(({ item }) => item.status === 'passed').length;
+  const screenshots = cases.reduce(
+    (total, { item }) => total + (item.screenshots?.filter(({ status }) => status === 'saved').length ?? 0),
     0,
   );
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot · 批次报告</title><style>
+  const title = caseIndex === undefined ? '批次报告' : '用例报告';
+  const focus = caseIndex === undefined ? undefined : cases[0]?.item;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot · ${title}</title><style>
   :root {
     color-scheme: light;
     --ink: #191929;
@@ -333,18 +338,18 @@ export function renderDebugReport(batch: DebugBatchReport) {
   .muted {
     color: var(--muted);
   }
-  </style></head><body><main><header><p class="brand">FLUTTER PILOT / 批次报告</p><h1>${escaped(batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 清理${cleanup}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
-  <div class="stats"><div class="stat"><strong>${passed}/${batch.cases.length}</strong><span>用例通过</span></div><div class="stat"><strong>${batch.coldStarts}</strong><span>App 冷启动</span></div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
-  <nav class="row links" aria-label="批次文件"><a href="batch.json">批次 JSON</a><a href="definition.json">脱敏定义快照</a></nav>
-  <div class="cases">${batch.cases
-    .map((item, index) => {
-      const number = index + 1;
+  </style></head><body><main><header><p class="brand">FLUTTER PILOT / ${title}</p><h1>${escaped(focus?.run?.name ?? focus?.testId ?? batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(focus?.status ?? batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 批次清理${cleanup}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
+  <div class="stats"><div class="stat"><strong>${passed}/${cases.length}</strong><span>用例通过</span></div><div class="stat"><strong>${batch.coldStarts}</strong><span>批次 App 冷启动</span></div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
+  <nav class="row links" aria-label="批次文件">${focus ? '<a href="report.html">批次报告</a>' : ''}<a href="batch.json">批次 JSON</a><a href="definition.json">脱敏定义快照</a></nav>
+  ${batch.environment ? `<details><summary>设备、SDK 和构建标识</summary><pre>${escaped(JSON.stringify(batch.environment, null, 2))}</pre></details>` : ''}
+  <div class="cases">${cases
+    .map(({ item, number }) => {
       const gallery = item.screenshots?.map((screenshot) => evidenceCard(screenshot, number)).join('') ?? '';
       return `<article><div class="row"><h2>${escaped(item.run?.name ?? item.testId)}</h2>${statusBadge(item.status)}</div>
     ${item.run?.failure ? `<p>${escaped(item.run.failure.code)} · ${escaped(item.run.failure.message)}</p>` : ''}
     <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : '<p class="muted">本例没有保存截图。</p>'}
     ${item.skippedScreenshots ? `<p class="muted">超过单例截图上限，省略 ${item.skippedScreenshots} 个检查点。</p>` : ''}
-    ${item.run || item.skippedReason ? `<nav class="row links" aria-label="逐例文件"><a href="${number}.json">逐例 JSON</a><a href="${number}.jsonl">日志</a>${item.http ? `<a href="${number}.evidence.json">网络证据</a>` : ''}</nav>` : ''}
+    ${item.run || item.skippedReason ? `<nav class="row links" aria-label="逐例文件">${focus ? '' : `<a href="${number}.html">逐例 HTML</a>`}<a href="${number}.json">逐例 JSON</a><a href="${number}.jsonl">日志</a>${item.http ? `<a href="${number}.evidence.json">网络证据</a>` : ''}</nav>` : ''}
     <details><summary>逐例记录</summary><pre>${escaped(JSON.stringify(item, null, 2))}</pre></details></article>`;
     })
     .join('')}</div>

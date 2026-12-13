@@ -7,7 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 const device = process.env.PILOT_E2E_DEVICE;
 if (!device) throw Error('设置 PILOT_E2E_DEVICE 为专用示例设备的精确 ID。');
 const cli = resolve('dist/pilot-debug.mjs');
-const args = ['--project', resolve('examples/flutter'), '--reports', resolve('artifacts/debug-runner')];
+const project = ['--project', resolve('examples/flutter')];
+const args = [...project, '--reports', resolve('artifacts/debug-runner')];
 const headers = { 'x-pilot-center': '1' };
 async function waitFor(work, ms = 90000) {
   const until = Date.now() + ms;
@@ -48,8 +49,13 @@ const status = (id) =>
   JSON.parse(execFileSync(process.execPath, [cli, 'status', id, ...args], { encoding: 'utf8' }));
 const terminal = (id) =>
   waitFor(() => {
-    const current = status(id);
-    return current.status !== 'running' ? current : undefined;
+    try {
+      const current = status(id);
+      return !['queued', 'launching', 'running'].includes(current.status) ? current : undefined;
+    } catch (error) {
+      // Dispatch is acknowledged before the child's first atomic report write.
+      if (!String(error.stderr ?? '').includes('操作失败')) throw error;
+    }
   });
 
 let center = await open();
@@ -88,6 +94,44 @@ try {
   assert.match(cancelledReport.status, /^(cancelled|uncertain)$/);
   assert.equal(cancelledReport.cases[2].status, 'skipped');
   console.log(`DETACHED_CENTER_CANCEL_PASS ${cancelled} ${cancelledReport.status}`);
+
+  const first = await launch(center);
+  await waitFor(async () => (await (await center.api('api')).json()).active?.id === first);
+  const enqueue = async (testId) => {
+    const res = await center.api(`test/${testId}?suite=trading`, { method: 'POST', headers });
+    assert.equal(res.status, 202);
+    return (await res.json()).id;
+  };
+  const cliRun = (...params) =>
+    JSON.parse(execFileSync(process.execPath, [cli, ...params, ...project], { encoding: 'utf8' }));
+  const { id: pending, status: queued } = cliRun('run', '--test', 'deposit', '--suite', 'trading');
+  assert.equal(queued, 'queued');
+  assert.equal(cliRun('status', pending).status, 'queued');
+  const removed = await enqueue('btc_pending');
+  assert.deepEqual(
+    (await (await center.api('api')).json()).queue.map(({ id }) => id),
+    [pending, removed],
+  );
+  assert.equal(cliRun('cancel', removed).status, 'cancelled');
+  assert.deepEqual(
+    (await (await center.api('api')).json()).queue.map(({ id }) => id),
+    [pending],
+  );
+  const firstReport = await terminal(first);
+  assert.equal(firstReport.status, 'passed');
+  await waitFor(async () =>
+    (await (await center.api('api')).json()).history.some(({ id }) => id === pending),
+  );
+  const secondReport = await terminal(pending);
+  assert.equal(secondReport.status, 'passed');
+  assert.ok(secondReport.startedAt >= firstReport.finishedAt);
+  assert.equal(secondReport.coldStarts, 1);
+  assert.deepEqual(
+    secondReport.cases.map(({ testId }) => testId),
+    ['deposit'],
+  );
+  assert.equal((await center.api(`batch/${removed}`)).status, 404);
+  console.log(`CENTER_BATCH_FIFO_PASS ${first} ${pending}`);
 } finally {
   await center.stop();
 }

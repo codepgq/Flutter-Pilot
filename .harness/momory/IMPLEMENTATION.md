@@ -671,3 +671,4 @@
 
 - 套件可独立叠加 `commonScenes`；依赖闭包包含项目及所选套件公共 Scene。`network.wsReplyRules` 只对列出的 outbound replace 规则在原连接回包；`textEquals` 支持 LF 精确匹配。独立 HTTP JSON body 的完整字符串 token `${fixture.unixSeconds}` 在逐例开始绑定为 Unix 秒数值，例内热重启保持不变。
 - v3 组合 UI 断言通过唯一祖先 Key 获取同帧子树，不因复杂页面的无关 Widget 数量大而截断。VM 对有异步按压回调的包装控件要求唯一已挂载指针识别器，仍做禁用、遮挡和命中检查；不直接调用回调。真实 EXIO 正序、反序和各单例报告见 `docs/debug-runner-validation.md`。
+- 独立测试中心只负责同项目的 FIFO 派发；关闭中心不撤销已派发的子进程。在线时 CLI 与 MCP 走同一入队入口；未确认清理则不继续派发。报告只存定义引用、Git 基准与冻结 SHA-256，恢复后通过 `verify-definition` 校验，不持久化凭据或敏感夹具副本。

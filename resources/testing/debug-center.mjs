@@ -35,7 +35,7 @@ const badge = (status) =>
   Object.assign(make('span', statuses[status] ?? status), { className: `badge ${status}` });
 const withClass = (tag, className, text) => Object.assign(make(tag, text), { className });
 const empty = (text) => withClass('li', 'empty', text);
-let caseListKey, historyListKey;
+let caseListKey, historyListKey, queueListKey;
 function draw(data) {
   state = data;
   const active = data.active?.status === 'running';
@@ -47,9 +47,11 @@ function draw(data) {
   el('case-count').textContent = data.tests.length;
   el('report-count').textContent = data.history.length;
   setOptions(el('suites'), data.suites);
-  el('suite').disabled = busy || !data.suites.length;
+  const waiting = data.queue ?? [];
+  const queueFull = waiting.length >= 20;
+  el('suite').disabled = queueFull || !data.suites.length;
   el('cancel').disabled = !active;
-  const casesKey = JSON.stringify([data.tests, busy]);
+  const casesKey = JSON.stringify([data.tests, queueFull]);
   if (caseListKey !== casesKey) {
     caseListKey = casesKey;
     const tests = data.tests.map(({ id, name }) => {
@@ -58,7 +60,7 @@ function draw(data) {
       identity.append(make('strong', name || id));
       if (name && name !== id) identity.append(withClass('span', 'meta mono', id));
       const run = make('button', '单跑');
-      run.disabled = busy;
+      run.disabled = queueFull;
       run.onclick = () => {
         const suite = state.suites.find(
           ({ id: suiteId, cases }) =>
@@ -70,6 +72,22 @@ function draw(data) {
       return item;
     });
     el('tests').replaceChildren(...(tests.length ? tests : [empty('暂无用例')]));
+  }
+  const queueKey = JSON.stringify(waiting);
+  if (queueListKey !== queueKey) {
+    queueListKey = queueKey;
+    el('batch-queue').replaceChildren(
+      ...(waiting.length
+        ? waiting.map(({ id, suite, testId }, index) => {
+            const item = withClass('li', 'item');
+            item.append(
+              make('strong', `${index + 1}. ${testId ?? suite}`),
+              button('取消排队', () => post(`cancel/${id}`)),
+            );
+            return item;
+          })
+        : [empty('暂无排队批次')]),
+    );
   }
   const pending = (data.active?.cases ?? []).flatMap((item, index) =>
     active &&
@@ -83,7 +101,7 @@ function draw(data) {
   el('next').disabled = !pending.length;
   const snapshot = data.active ?? data.interrupted?.report;
   el('run').textContent = snapshot ? JSON.stringify(snapshot, null, 2) : '暂无运行';
-  el('recovery').textContent = busy ? '' : (data.launchFailure ?? data.interrupted?.note ?? '');
+  el('recovery').textContent = data.launchFailure ?? (busy ? '' : (data.interrupted?.note ?? ''));
   const timeline = (snapshot?.cases ?? []).map((item) => {
     const lines = (item.run?.steps ?? []).map(
       ({ path, status, startedAt, durationMs, failure, wait, timings }) => {
@@ -319,7 +337,64 @@ function keyField(name, object) {
     object.key = typeof object.key === 'number' ? Number(value) : value;
   });
 }
-function assertionEditor(kind, entry) {
+function mapEditor(title, entry, key, valueType = 'json') {
+  const box = make('fieldset');
+  box.append(make('legend', title));
+  for (const [name, value] of Object.entries(entry[key] ?? {})) {
+    let current = name;
+    const line = row();
+    const path = make('input');
+    path.value = name;
+    const input = make('input');
+    input.value = valueType === 'json' ? JSON.stringify(value) : value;
+    const update = () => {
+      const target = path.value;
+      let parsed;
+      path.setCustomValidity('');
+      input.setCustomValidity('');
+      if (target !== current && Object.hasOwn(entry[key], target)) {
+        path.setCustomValidity('条件名称重复');
+        path.reportValidity();
+        return;
+      }
+      try {
+        parsed = valueType === 'json' ? JSON.parse(input.value) : input.value;
+      } catch {
+        input.setCustomValidity('期望值不是有效的 JSON');
+        input.reportValidity();
+        return;
+      }
+      entry[key] = Object.fromEntries(
+        Object.entries(entry[key]).map(([k, v]) => (k === current ? [target, parsed] : [k, v])),
+      );
+      current = target;
+      writeForm();
+    };
+    for (const node of [path, input]) node.onchange = update;
+    line.append(
+      label(valueType === 'pointer' ? '变量名' : 'JSON Pointer', path),
+      label(valueType === 'pointer' ? '响应 JSON Pointer' : '期望值（JSON）', input),
+      button('删除条件', () => {
+        delete entry[key][current];
+        if (!Object.keys(entry[key]).length) delete entry[key];
+        render();
+      }),
+    );
+    box.append(line);
+  }
+  box.append(
+    button('添加条件', () => {
+      const map = entry[key] ?? {};
+      let index = 1;
+      const prefix = valueType === 'pointer' ? 'value' : '/field';
+      while (Object.hasOwn(map, `${prefix}${index}`)) index++;
+      entry[key] = { ...map, [`${prefix}${index}`]: valueType === 'pointer' ? '/response/body' : '' };
+      render();
+    }),
+  );
+  return box;
+}
+function assertionEditor(kind, entry, { outcome = false } = {}) {
   const numeric = { number: true };
   const blocks = [row(edit('断言 ID', entry, 'id'), edit('断言超时 ms', entry, 'timeoutMs', numeric))];
   if (kind === 'http') {
@@ -343,13 +418,34 @@ function assertionEditor(kind, entry) {
           ],
         ),
       ),
-      row(
-        jsonField('原始请求 JSON Pointer 条件', entry, 'requestJson'),
-        jsonField('响应 JSON Pointer 条件', entry, 'responseJson'),
-      ),
+      mapEditor('原始请求 JSON Pointer 条件', entry, 'requestJson'),
+      mapEditor('响应 JSON Pointer 条件', entry, 'responseJson'),
     );
-    if (draft.value.version === 3)
-      blocks.push(row(jsonField('提取变量', entry, 'extract'), jsonField('请求次数', entry, 'count')));
+    if (draft.value.version === 3 && !outcome) {
+      blocks.push(mapEditor('提取变量', entry, 'extract', 'pointer'));
+      if (entry.count)
+        blocks.push(
+          row(
+            ...[
+              ['必须次数', 'exactly'],
+              ['最少次数', 'min'],
+              ['最多次数', 'max'],
+              ['观察时长 ms', 'settleMs'],
+            ].map(([name, key]) => edit(name, entry.count, key, numeric)),
+            button('移除请求次数', () => {
+              delete entry.count;
+              render();
+            }),
+          ),
+        );
+      else
+        blocks.push(
+          button('添加请求次数', () => {
+            entry.count = { exactly: 1 };
+            render();
+          }),
+        );
+    }
   } else if (kind === 'ws') {
     blocks.push(
       row(
@@ -357,7 +453,8 @@ function assertionEditor(kind, entry) {
         edit('方向', entry, 'direction', { options: ['', 'inbound', 'outbound'] }),
         edit('消息来源', entry, 'outcome', { options: ['', 'original', 'replaced', 'dropped', 'synthetic'] }),
       ),
-      row(edit('包含文字', entry, 'contains'), jsonField('消息 JSON Pointer 条件', entry, 'json')),
+      edit('包含文字', entry, 'contains'),
+      mapEditor('消息 JSON Pointer 条件', entry, 'json'),
     );
   } else if (kind === 'ui') {
     blocks.push(
@@ -428,6 +525,123 @@ function assertionEditor(kind, entry) {
     );
   }
   return blocks;
+}
+function outcomeEditor(item) {
+  const wrapper = make('section');
+  const available = () =>
+    new Set(
+      [
+        ...Object.values(item.expect).flat(),
+        ...(item.outcomes ?? []).flatMap((branch) => [
+          branch.when,
+          ...(branch.ui ?? []),
+          ...(branch.uiGroups ?? []),
+        ]),
+      ].map(({ id }) => id),
+    );
+  const fresh = (prefix) => {
+    const used = available();
+    let i = 1;
+    while (used.has(`${prefix}${i}`)) i++;
+    return `${prefix}${i}`;
+  };
+  const newAssertion = (kind) => ({ id: fresh(`branch_${kind}`), ...assertionDefaults[kind]() });
+  const add = () => {
+    const branches = (item.outcomes ??= []);
+    let i = 1;
+    while (branches.some(({ id }) => id === `outcome${i}`)) i++;
+    branches.push({ id: `outcome${i}`, when: newAssertion('http') });
+    branches.at(-1).ui = [newAssertion('ui')];
+  };
+  if (!item.outcomes) {
+    wrapper.append(
+      button('配置结果分支', () => {
+        const earlier = checkpointOptions(item.steps, item.steps.length).filter(Boolean);
+        if (!earlier.length) return;
+        add();
+        add();
+        let i = 1;
+        while (item.steps.some(({ id }) => id === `result${i}`)) i++;
+        item.steps.push({ id: `result${i}`, selectOutcome: true, since: earlier.at(-1), timeoutMs: 10000 });
+        render();
+      }),
+    );
+    return wrapper;
+  }
+  wrapper.append(make('h3', '结果分支'));
+  for (const [i, branch] of item.outcomes.entries()) {
+    const box = make('fieldset');
+    const kind = 'match' in branch.when ? 'http' : 'ws';
+    box.append(
+      make('legend', `分支 ${i + 1}`),
+      row(
+        edit('分支 ID', branch, 'id'),
+        field(
+          '网络证据',
+          kind,
+          (value) => {
+            branch.when = newAssertion(value);
+            render();
+          },
+          choices(['http', 'ws']),
+        ),
+        button('删除分支', () => {
+          if (item.outcomes.length > 2) item.outcomes.splice(i, 1);
+          render();
+        }),
+      ),
+      ...assertionEditor(kind, branch.when, { outcome: true }),
+    );
+    if (branch.action)
+      box.append(
+        actionEditor(branch.action, render),
+        jsonField('分支动作输入', branch, 'inputs'),
+        button('移除分支动作', () => {
+          delete branch.action;
+          delete branch.inputs;
+          render();
+        }),
+      );
+    else
+      box.append(
+        button('添加分支动作', () => {
+          branch.action = firstAction();
+          render();
+        }),
+      );
+    for (const uiKind of ['ui', 'uiGroups']) {
+      for (const [index, entry] of (branch[uiKind] ?? []).entries()) {
+        box.append(
+          ...assertionEditor(uiKind, entry),
+          button('删除分支 UI 断言', () => {
+            branch[uiKind].splice(index, 1);
+            render();
+          }),
+        );
+      }
+      box.append(
+        button(`添加分支 ${assertionNames[uiKind]} 断言`, () => {
+          (branch[uiKind] ??= []).push(newAssertion(uiKind));
+          render();
+        }),
+      );
+    }
+    wrapper.append(box);
+  }
+  wrapper.append(
+    row(
+      button('添加结果分支', () => {
+        if (item.outcomes.length < 10) add();
+        render();
+      }),
+      button('移除结果分支配置', () => {
+        delete item.outcomes;
+        item.steps = item.steps.filter((step) => !step.selectOutcome);
+        render();
+      }),
+    ),
+  );
+  return wrapper;
 }
 function checkpointOptions(steps, index, current) {
   return [
@@ -751,6 +965,7 @@ function render(sync = true) {
         ),
       ),
     );
+    if (draft.value.version === 3 && item.steps) fields.append(outcomeEditor(item));
   }
   if (sync) writeForm();
 }

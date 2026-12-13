@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -310,6 +311,53 @@ async function probeDevice(flutter: string, root: string, device: string, signal
   }
 }
 
+async function captureInstalledBuild(platform: string, device: string, appId: string, signal: AbortSignal) {
+  const options = { signal, timeout: 15000, maxBuffer: 64 * 1024 };
+  if (platform === 'ios') {
+    const app = (
+      await sdkCommand('xcrun', ['simctl', 'get_app_container', device, appId, 'app'], options)
+    ).stdout.trim();
+    const executable = (
+      await sdkCommand(
+        '/usr/libexec/PlistBuddy',
+        ['-c', 'Print CFBundleExecutable', join(app, 'Info.plist')],
+        options,
+      )
+    ).stdout.trim();
+    if (!/^[A-Za-z0-9_. -]+$/.test(executable) || executable === '.' || executable === '..')
+      throw new Error('Invalid executable name');
+    const artifacts: Record<string, string> = {};
+    for (const [label, path] of [
+      ['nativeExecutable', executable],
+      ['flutterFramework', 'Frameworks/App.framework/App'],
+      ['dartKernel', 'Frameworks/App.framework/flutter_assets/kernel_blob.bin'],
+    ]) {
+      const digest = createHash('sha256');
+      for await (const chunk of createReadStream(join(app, path), { signal })) digest.update(chunk);
+      artifacts[label] = digest.digest('hex');
+    }
+    return { status: 'captured' as const, method: 'ios-executables-and-kernel' as const, artifacts };
+  }
+  const sdk =
+    process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? join(homedir(), 'Library', 'Android', 'sdk');
+  const adb = join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
+  const paths = (await sdkCommand(adb, ['-s', device, 'shell', 'pm', 'path', appId], options)).stdout
+    .trim()
+    .split(/\r?\n/);
+  const artifacts: Record<string, string> = {};
+  if (paths.length > 64) throw new Error('Too many Android packages');
+  for (const [index, path] of paths.sort().entries()) {
+    const apk = /^package:(\/[A-Za-z0-9._/+=~-]+\.apk)$/.exec(path)?.[1];
+    if (!apk) throw new Error('Invalid package path');
+    const digest = /^([a-f0-9]{64})\s/.exec(
+      (await sdkCommand(adb, ['-s', device, 'shell', 'sha256sum', apk], options)).stdout,
+    )?.[1];
+    if (!digest) throw new Error('No package digest');
+    artifacts[`apk${index + 1}`] = digest;
+  }
+  return { status: 'captured' as const, method: 'android-installed-apks' as const, artifacts };
+}
+
 async function simulatorPid(device: string, appId: string) {
   const { stdout } = await sdkCommand('xcrun', ['simctl', 'spawn', device, 'launchctl', 'list'], {
     timeout: 15000,
@@ -383,6 +431,7 @@ export interface DebugBatchReport {
     locale?: string;
     appId?: string;
     gitCommit?: string;
+    installedBuild?: Awaited<ReturnType<typeof captureInstalledBuild>> | { status: 'unavailable' };
   };
   configHash: string;
   projectKey: string;
@@ -423,6 +472,54 @@ export function debugSelection(
   return { suite, cases: [matches[0] ?? asCase(testId)] };
 }
 
+async function freezeDebugDefinition(
+  { project, config, tests }: Awaited<ReturnType<typeof readDebugProject>>,
+  cases: ReturnType<typeof debugSelection>['cases'],
+) {
+  const selected = tests.tests.filter((item) => cases.some(({ testId }) => testId === item.id));
+  const commonScenes = [...new Set([...config.commonScenes, ...cases.flatMap((item) => item.commonScenes)])];
+  const ids = [
+    ...new Set([
+      ...commonScenes,
+      ...selected.flatMap((test) => [
+        ...testActionReferences(test).map(({ sceneId }) => sceneId),
+        ...(test.sceneId ? [test.sceneId] : []),
+      ]),
+    ]),
+  ];
+  const cache = await mkdtemp(join(tmpdir(), 'pilot-debug-scenes-'));
+  try {
+    const store = new SceneStore(project, cache);
+    await store.load();
+    for (const id of ids) {
+      if (id.includes('${'))
+        throw new TestError('INVALID_SCENE', '独立批次的 Scene ID 必须在冻结前确定，不能使用运行时模板。');
+      store.getScene(id);
+    }
+    const frozen = await store.exportPackage(ids);
+    const snapshot: SceneDocument = { version: 1, activeSceneId: null, scenes: frozen.scenes };
+    return {
+      selected,
+      commonScenes,
+      snapshot,
+      configHash: hash(hash(text({ config, tests })) + text(snapshot)),
+    };
+  } finally {
+    await rm(cache, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function verifyDebugDefinition(
+  workspace: string,
+  selection: { suite?: string; testId?: string },
+  expected: string,
+) {
+  const project = await readDebugProject(workspace);
+  const { cases } = debugSelection(project.config, project.tests, selection);
+  const { configHash } = await freezeDebugDefinition(project, cases);
+  return { matches: configHash === expected, configHash };
+}
+
 export async function runDebugSuite(options: {
   workspace: string;
   suite?: string;
@@ -438,7 +535,8 @@ export async function runDebugSuite(options: {
   ) => void;
   batchId?: string;
 }) {
-  const { root, project, flutterRoot, config, tests, entry } = await readDebugProject(options.workspace);
+  const definition = await readDebugProject(options.workspace);
+  const { root, flutterRoot, config, tests, entry } = definition;
   const { suite, cases } = debugSelection(config, tests, options);
   const flutter = options.flutterBin ?? config.flutterBin ?? 'flutter';
   const device = options.device ?? config.device;
@@ -514,7 +612,6 @@ export async function runDebugSuite(options: {
       throw new TestError('DEVICE_LEASE_LOST', '本批次设备或 App 租约已丢失，停止派发。', true);
     }
   };
-  let sceneCache: string | undefined;
   let androidOwner: { device: string; appId: string; pid: number } | undefined;
   const confirmAndroidStop = async (owner: NonNullable<typeof androidOwner>) => {
     const running = await automationRuntime.androidAppProcess(owner.device, owner.appId);
@@ -1045,32 +1142,14 @@ export async function runDebugSuite(options: {
   try {
     await deviceLock.acquire(leaseId);
     await appLock.acquire(root);
-    sceneCache = await mkdtemp(join(tmpdir(), 'pilot-debug-scenes-'));
-    const store = new SceneStore(project, sceneCache);
-    await store.load();
-    const selected = tests.tests.filter((item) => cases.some(({ testId }) => testId === item.id));
-    const commonScenes = [
-      ...new Set([...config.commonScenes, ...cases.flatMap((item) => item.commonScenes)]),
-    ];
-    const ids = [
-      ...new Set([
-        ...commonScenes,
-        ...selected.flatMap((test) => [
-          ...testActionReferences(test).map(({ sceneId }) => sceneId),
-          ...(test.sceneId ? [test.sceneId] : []),
-        ]),
-      ]),
-    ];
-    for (const id of ids) {
-      if (id.includes('${'))
-        throw new TestError('INVALID_SCENE', '独立批次的 Scene ID 必须在冻结前确定，不能使用运行时模板。');
-      store.getScene(id);
-    }
-    const frozen = await store.exportPackage(ids);
-    await rm(sceneCache, { recursive: true, force: true });
-    sceneCache = undefined;
-    snapshot = { version: 1, activeSceneId: null, scenes: frozen.scenes };
-    batch.configHash = createHash('sha256').update(batch.configHash).update(text(snapshot)).digest('hex');
+    const {
+      selected,
+      commonScenes,
+      snapshot: frozen,
+      configHash,
+    } = await freezeDebugDefinition(definition, cases);
+    snapshot = frozen;
+    batch.configHash = configHash;
     const fixtureIds = new Set([
       ...commonScenes,
       ...selected.flatMap(({ sceneId }) => (sceneId ? [sceneId] : [])),
@@ -1200,13 +1279,27 @@ export async function runDebugSuite(options: {
         .update(await readFile(join(flutterRoot, entry)))
         .digest('hex'),
     };
+    const sourceRevision = await sdkCommand('git', ['rev-parse', '--verify', 'HEAD'], {
+      cwd: root,
+      timeout: 1500,
+      maxBuffer: 1024,
+      signal,
+    })
+      .then(({ stdout }) => stdout.trim())
+      .catch(() => undefined);
     await save(
       join(dir, 'definition.json'),
       text({
         version: 1,
+        recoveryVersion: 1,
         configHash: batch.configHash,
+        sourceRevision:
+          sourceRevision && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceRevision)
+            ? sourceRevision
+            : undefined,
         testDocumentVersion: tests.version,
         suiteId: suite?.id,
+        testId: options.testId,
         entry: config.entry,
         commonScenes: config.commonScenes,
         caseOrder: cases.map(({ testId, delayMs, permissions, systemPermission }) => ({
@@ -1271,6 +1364,15 @@ export async function runDebugSuite(options: {
       )
         throw new TestError('APP_ID_MISMATCH', '配置的 Android App 与本轮 VM 进程不一致。');
       androidOwner = { device: environment.deviceId, appId, pid };
+    }
+    if (appId && (simulatorOwner || androidOwner)) {
+      batch.environment.installedBuild = await captureInstalledBuild(
+        platform!,
+        environment.deviceId,
+        appId,
+        signal,
+      ).catch(() => ({ status: 'unavailable' as const }));
+      await persist();
     }
     if (systemPlans.length && platform) {
       const pid = (await vm.call<{ pid?: number }>('getVM')).pid;
@@ -1351,7 +1453,6 @@ export async function runDebugSuite(options: {
     options.onControl?.(undefined);
     delete batch.activeIndex;
     signal.removeEventListener('abort', stopping);
-    if (sceneCache) await rm(sceneCache, { recursive: true, force: true }).catch(() => {});
     const cleanupFailure = (message: string) => {
       locksSafe = false;
       batch.status = 'uncertain';
@@ -1410,6 +1511,8 @@ export async function runDebugSuite(options: {
         { mode: 0o600 },
       );
     }
+    for (const [index] of batch.cases.entries())
+      await save(join(dir, `${index + 1}.html`), renderDebugReport(batch, index));
     await save(join(dir, 'report.html'), renderDebugReport(batch));
     await persist();
     notify();

@@ -11,7 +11,7 @@ const nodeBundle = {
   plugins: [jsoncParserEsm],
 };
 const options = [
-  { entryPoints: ['src/testing/debug-runner.ts'], outfile: 'dist/debug-runner.cjs', ...nodeBundle },
+  { entryPoints: ['src/testing/debug-cli.ts'], outfile: 'dist/debug-runner.cjs', ...nodeBundle },
   {
     entryPoints: ['src/browser/test-context.ts'],
     outfile: 'dist/browser-test-context.cjs',

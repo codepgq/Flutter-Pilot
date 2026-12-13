@@ -38,6 +38,32 @@ interface DebugLaunch {
   node: string;
 }
 
+export async function debugCenterRequest(
+  center: string,
+  endpoint: string,
+  options: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal } = {},
+) {
+  return fetch(`${center}${endpoint}`, {
+    method: options.method ?? 'GET',
+    redirect: 'error',
+    signal: AbortSignal.any([AbortSignal.timeout(7000), ...(options.signal ? [options.signal] : [])]),
+    headers: { 'x-pilot-center': '1', 'content-type': 'application/json' },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+}
+
+export async function enqueueDebugBatch(
+  center: string,
+  selection: { suiteId?: string; testId?: string; deviceId?: string },
+  signal?: AbortSignal,
+) {
+  const response = await debugCenterRequest(center, 'enqueue', { method: 'POST', body: selection, signal });
+  const result = await response.json();
+  if (!response.ok || !uuidPattern.test(result.id) || result.status !== 'queued')
+    throw new TestError('DEBUG_ENQUEUE_FAILED', result.error ?? '未确认测试中心受理批次，请查询队列再重试。');
+  return { batchId: result.id as string, status: 'queued' as const };
+}
+
 export async function launchDebugProcess({ workspace, entry, node }: DebugLaunch, params: string[]) {
   const child = spawn(node, [entry, ...params, '--project', workspace], {
     cwd: workspace,
@@ -61,6 +87,9 @@ export async function startDebugBatch(
 ) {
   const { config, tests } = await readDebugProject(host.workspace);
   debugSelection(config, tests, { suite: selection.suiteId, testId: selection.testId });
+  const center = await findDebugCenter(host.workspace, signal);
+  signal?.throwIfAborted();
+  if (center) return enqueueDebugBatch(center, selection, signal);
   if (!(selection.deviceId ?? config.device ?? process.env.PILOT_E2E_DEVICE))
     throw new TestError('DEVICE_REQUIRED', '请选择精确设备 ID。');
   signal?.throwIfAborted();
@@ -100,12 +129,7 @@ export async function debugBatch(
     const center = await findDebugCenter(root);
     if (center) {
       const request = async (path: string, method: 'GET' | 'POST' = 'GET') => {
-        const response = await fetch(`${center}${path}`, {
-          method,
-          redirect: 'error',
-          signal: AbortSignal.timeout(7000),
-          headers: { 'x-pilot-center': '1' },
-        }).catch(() => undefined);
+        const response = await debugCenterRequest(center, path, { method }).catch(() => undefined);
         return response?.ok ? response.json().catch(() => undefined) : undefined;
       };
       const current = await request(`batch/${id}`);

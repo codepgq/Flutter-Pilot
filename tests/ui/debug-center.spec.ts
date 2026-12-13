@@ -53,6 +53,7 @@ test('host project center copies and edits via production revision validation, a
   const dir = join(project, 'reports', id);
   await writeFile(join(dir, 'batch.json'), JSON.stringify(report));
   await writeFile(join(dir, 'report.html'), renderDebugReport(report));
+  await writeFile(join(dir, '1.html'), renderDebugReport(report, 0));
   const png = new PNG({ width: 2, height: 2 });
   png.data.fill(255);
   await writeFile(join(dir, '1.screen-1.png'), PNG.sync.write(png));
@@ -110,6 +111,15 @@ test('host project center copies and edits via production revision validation, a
     await page.getByLabel('WS URL').last().fill('wss://test.example.test/events');
     await page.getByLabel('组合断言祖先 Key').last().fill('test-order-row');
     await page.getByLabel('组合断言祖先 Key').last().blur();
+    const requestMap = page.getByRole('group', { name: '原始请求 JSON Pointer 条件' }).last();
+    await requestMap.getByRole('button', { name: '添加条件' }).click();
+    await requestMap.getByLabel('JSON Pointer').fill('/quantity');
+    await requestMap.getByLabel('期望值（JSON）').fill('20');
+    await requestMap.getByLabel('期望值（JSON）').blur();
+    await page.getByRole('button', { name: '配置结果分支' }).click();
+    const branches = page.getByLabel('网络证据');
+    await expect(branches).toHaveCount(2);
+    await branches.last().selectOption('ws');
     await page.getByRole('button', { name: '校验并保存' }).click();
     await expect(page.getByText('已通过校验并保存。')).toBeVisible();
     await expect(page.locator('#tests').getByText('复制的成交用例', { exact: true })).toBeVisible();
@@ -122,12 +132,18 @@ test('host project center copies and edits via production revision validation, a
     await expect(reportLink).toBeVisible();
     const saved = JSON.parse(await readFile(join(project, 'tests.json'), 'utf8'));
     expect(saved.tests.find(({ id }: { id: string }) => id === 'btc_filled_copy')?.expect).toMatchObject({
-      http: expect.arrayContaining([expect.objectContaining({ status: 204 })]),
+      http: expect.arrayContaining([
+        expect.objectContaining({ status: 204, requestJson: { '/quantity': 20 } }),
+      ]),
       ws: expect.arrayContaining([expect.objectContaining({ url: 'wss://test.example.test/events' })]),
       uiGroups: expect.arrayContaining([
         expect.objectContaining({ ancestor: expect.objectContaining({ key: 'test-order-row' }) }),
       ]),
     });
+    expect(saved.tests.find(({ id }: { id: string }) => id === 'btc_filled_copy')?.outcomes).toEqual([
+      expect.objectContaining({ when: expect.objectContaining({ match: expect.anything() }) }),
+      expect.objectContaining({ when: expect.objectContaining({ url: expect.any(String) }) }),
+    ]);
     await expect(reportLink).toContainText('1 张截图');
     await other.close();
     await page.setViewportSize({ width: 390, height: 850 });
@@ -161,6 +177,11 @@ test('host project center copies and edits via production revision validation, a
       'image/png',
     );
     expect((await page.request.get(`${url}${id}/1.screen-7.png`)).status()).toBe(404);
+    await page.goto(`${url}${id}/1.html`);
+    await expect(page.getByRole('heading', { name: 'btc_filled', exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('link', { name: '批次报告', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '查看原图 · filledHistoryRow' }).click();
+    await expect(page.getByRole('dialog', { name: '截图预览' })).toBeVisible();
   } finally {
     child.kill('SIGTERM');
     await closed;

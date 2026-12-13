@@ -54,7 +54,8 @@ exports.run = async () => {
               return frame;
           }
     });
-    await waitFor(() => frame.getByRole('link', { name: new RegExp(batchId) }).isVisible());
+    const reportLink = `a[href="${batchId}/report.html"]`;
+    await waitFor(() => frame.locator(reportLink).isVisible());
     await frame.getByText('管理用例和套件定义').click();
     await frame.getByRole('button', { name: '读取磁盘' }).click();
     await waitFor(() => frame.getByText('已读取磁盘版本。').isVisible());
@@ -66,8 +67,8 @@ exports.run = async () => {
     browser = await chromium.launch({ headless: true, channel: 'chrome' });
     const web = await browser.newPage();
     await web.goto(discovery.url);
-    await waitFor(() => web.getByText('IDE 创建的隔离用例 (btc_filled_copy)').isVisible());
-    await waitFor(() => web.getByRole('link', { name: new RegExp(batchId) }).isVisible());
+    await waitFor(() => web.locator('#tests').getByText('IDE 创建的隔离用例', { exact: true }).isVisible());
+    await waitFor(() => web.locator(reportLink).isVisible());
     console.log('IDE_CENTER_PASS: isolated IDE edits, standalone browser sees same definitions and report');
   } finally {
     await browser?.close();

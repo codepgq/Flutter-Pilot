@@ -10,12 +10,13 @@ import { createRequire } from 'node:module';
 const here = fileURLToPath(new URL('../', import.meta.url));
 const api = () => createRequire(import.meta.url)('../dist/debug-runner.cjs');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const casesafe = /^(?:[1-9]\d?|100)(?:\.jsonl?|\.evidence\.json|\.screen-[1-6]\.png)$/;
+const casesafe = /^(?:[1-9]\d?|100)(?:\.html|\.jsonl?|\.evidence\.json|\.screen-[1-6]\.png)$/;
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     project: { type: 'string' },
     'batch-id': { type: 'string' },
+    'queue-worker': { type: 'boolean' },
     position: { type: 'string' },
     reports: { type: 'string' },
     suite: { type: 'string' },
@@ -101,12 +102,59 @@ async function main() {
         2,
       ),
     );
+  } else if (command === 'verify-definition') {
+    if (!uuid.test(batchId ?? '')) throw new Error('需要有效的批次 ID。');
+    const saved = await readJson(join(reportDir, batchId, 'definition.json'));
+    if (saved?.version !== 1 || saved.recoveryVersion !== 1 || !/^[a-f0-9]{64}$/.test(saved.configHash))
+      throw new Error('该报告没有可校验的恢复元数据。');
+    const { matches, configHash } = await api().verifyDebugDefinition(
+      workspace,
+      { suite: saved.suiteId, testId: saved.testId },
+      saved.configHash,
+    );
+    console.log(JSON.stringify({ matches, configHash, sourceRevision: saved.sourceRevision }, null, 2));
+    if (!matches) process.exitCode = 1;
   } else if (['status', 'cancel', 'report', 'next'].includes(command)) {
     if (!uuid.test(batchId ?? '')) throw new Error('需要有效的批次 ID。');
     const next = command === 'next' ? Number(values.position) : undefined;
     if (command === 'next' && (!Number.isInteger(next) || next < 1 || next > 99))
       throw new Error('下一例位置无效（零基批次位置）。');
-    const last = await report(batchId);
+    const last = await report(batchId).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!last) {
+      const center = await api().findDebugCenter(workspace);
+      if (!center) throw new Error('当前项目没有此批次。');
+      const status = await api().debugCenterRequest(center, `batch/${batchId}`);
+      if (!status.ok) throw new Error('当前项目没有此批次。');
+      const current = await status.json();
+      if (command === 'cancel') {
+        const result = await api().debugCenterRequest(center, `cancel/${batchId}`, { method: 'POST' });
+        if (!result.ok) throw new Error('取消未确认，请检查测试中心。');
+        console.log(JSON.stringify(await result.json(), null, 2));
+        return;
+      }
+      if (command === 'next') {
+        const occurrence = current.live && current.report?.cases?.[next]?.occurrence;
+        if (!uuid.test(occurrence ?? '')) throw new Error('此批次尚无可移动的执行中用例。');
+        const result = await fetch(`${center}next/${batchId}`, {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(7000),
+          headers: {
+            'x-pilot-center': '1',
+            'x-pilot-next': String(next),
+            'x-pilot-occurrence': occurrence,
+          },
+        });
+        if (!result.ok) throw new Error('未确认调整，请检查测试中心。');
+        console.log(JSON.stringify(await result.json(), null, 2));
+        return;
+      }
+      if (command === 'report' && current.reportPath) console.log(current.reportPath);
+      console.log(JSON.stringify(current.report, null, 2));
+      return;
+    }
     if (
       last.projectKey !==
       createHash('sha256')
@@ -149,6 +197,20 @@ async function main() {
       process.off('SIGTERM', stop);
     }
   } else if (command === 'run') {
+    const center = !values['queue-worker'] && (await api().findDebugCenter(workspace));
+    if (center) {
+      if (values['batch-id'] || values.reports || values.flutter)
+        throw Object.assign(new Error('测试中心在线，请使用其报告路径和 SDK 配置。'), {
+          code: 'CENTER_OWNS_RUN_SETTINGS',
+        });
+      const result = await api().enqueueDebugBatch(center, {
+        suiteId: values.suite,
+        testId: values.test,
+        deviceId: values.device,
+      });
+      console.log(JSON.stringify({ id: result.batchId, status: result.status }, null, 2));
+      return;
+    }
     const id = values['batch-id'] ?? randomUUID(),
       token = randomUUID(),
       controller = new AbortController();
@@ -237,6 +299,79 @@ async function main() {
     await mkdir(reportDir, { recursive: true, mode: 0o700 });
     const token = randomUUID();
     let launching, launchFailure;
+    let dispatching = false;
+    let stopping = false;
+    const queue = [];
+    const observedRuns = new Set();
+    const safeEnd = (last) =>
+      ['passed', 'failed'].includes(last.status) &&
+      ['machine_confirmed', 'simulator_confirmed'].includes(last.cleanup);
+    const drain = async () => {
+      if (dispatching || stopping || !queue.length) return;
+      dispatching = true;
+      try {
+        for (const { directory, report } of await knownReports()) {
+          if (report.status === 'running') {
+            if (await callOwner(report.id, 'GET', undefined, undefined, directory)) {
+              observedRuns.add(report.id);
+              return;
+            }
+            if (!observedRuns.has(report.id) && report.startedAt < queue[0]?.queuedAt) continue;
+          } else if (!observedRuns.has(report.id) || safeEnd(report)) {
+            observedRuns.delete(report.id);
+            continue;
+          }
+          queue.length = 0;
+          launchFailure = '此前批次的清理未确认，未派发排队项。请核对报告和设备状态。';
+          return;
+        }
+        if (stopping || !queue.length) return;
+        const { id, selection } = queue.shift();
+        launching = id;
+        launchFailure = undefined;
+        try {
+          const child = spawn(
+            process.execPath,
+            [
+              fileURLToPath(import.meta.url),
+              'run',
+              '--queue-worker',
+              '--project',
+              workspace,
+              '--reports',
+              reportDir,
+              '--batch-id',
+              id,
+              ...(selection.suite ? ['--suite', selection.suite] : []),
+              ...(selection.testId ? ['--test', selection.testId] : []),
+              ...((selection.deviceId ?? values.device)
+                ? ['--device', selection.deviceId ?? values.device]
+                : []),
+              ...(values.flutter ? ['--flutter', values.flutter] : []),
+            ],
+            { detached: true, stdio: 'ignore', windowsHide: true },
+          );
+          await new Promise((done, fail) => {
+            child.once('error', fail);
+            child.once('exit', done);
+            child.unref();
+          });
+          const last = await report(id);
+          if (!safeEnd(last)) throw new Error('unsafe terminal state');
+        } catch {
+          queue.length = 0;
+          launchFailure = '批次未正常结束，未派发其余排队项。请核对报告和设备状态。';
+        } finally {
+          launching = undefined;
+        }
+      } finally {
+        dispatching = false;
+      }
+    };
+    const tick = () =>
+      void drain().catch(() => {
+        launchFailure = '无法确认运行状态，未派发排队项。';
+      });
     const { server, base } = await expose(async (req, res) => {
       const path = req.url ?? '';
       if (!path.startsWith(`/${token}/`)) return json(res, 404, {});
@@ -301,12 +436,26 @@ async function main() {
             launchFailure,
             interrupted,
             history,
+            queue: queue.map(({ id, selection, queuedAt }) => ({ id, ...selection, queuedAt })),
           });
         }
         const [id, file, rest] = route.split('/');
         if (!rest && id === 'batch' && uuid.test(file)) {
           const location = await locateReport(file);
-          if (!location) return json(res, 404, { error: '当前项目没有此批次。' });
+          if (!location) {
+            const queued = queue.find(({ id }) => id === file);
+            if (queued || launching === file)
+              return json(res, 200, {
+                live: true,
+                report: {
+                  id: file,
+                  projectKey,
+                  status: queued ? 'queued' : 'launching',
+                  ...(queued?.selection ?? {}),
+                },
+              });
+            return json(res, 404, { error: '当前项目没有此批次。' });
+          }
           const { directory, report } = location;
           if (report.status === 'running') {
             const live = await callOwner(file, 'GET', undefined, undefined, directory);
@@ -336,7 +485,7 @@ async function main() {
           if (!info?.isFile() || info.size > (file.endsWith('.png') ? 2 : 32) * 1024 * 1024)
             return json(res, 404, { error: '报告文件不存在或超过查看上限。' });
           const contents = await readFile(asset);
-          if (file === 'report.html') {
+          if (file.endsWith('.html')) {
             res.setHeader(
               'content-security-policy',
               `default-src 'none'; script-src ${api().debugReportScriptHash}; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'`,
@@ -377,6 +526,11 @@ async function main() {
           }
         }
         if (route.startsWith('cancel/') && uuid.test(route.slice(7))) {
+          const queued = queue.findIndex(({ id }) => id === route.slice(7));
+          if (queued >= 0) {
+            const [{ id }] = queue.splice(queued, 1);
+            return json(res, 202, { id, projectKey, status: 'cancelled' });
+          }
           const result = await controlReport(route.slice(7), 'POST');
           return json(res, result ? 202 : 409, result ?? { error: '未确认运行器在线，未发出取消。' });
         }
@@ -393,15 +547,36 @@ async function main() {
           /^(suite|test)\/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:\?suite=([A-Za-z0-9][A-Za-z0-9_.-]{0,127}))?$/.exec(
             route,
           );
-        if (match) {
-          const selection =
-            match[1] === 'suite'
-              ? { suite: match[2] }
-              : { testId: match[2], suite: match[3] ?? values.suite };
+        if (match || route === 'enqueue') {
+          let selection;
           try {
+            if (route === 'enqueue') {
+              let body = '';
+              for await (const chunk of req) {
+                body += chunk.toString();
+                if (Buffer.byteLength(body) > 4096) return json(res, 413, { error: '参数超过容量上限。' });
+              }
+              const { suiteId, testId, deviceId } = JSON.parse(body);
+              if (
+                [suiteId, testId].some(
+                  (value) =>
+                    value !== undefined &&
+                    (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value)),
+                ) ||
+                (deviceId !== undefined &&
+                  (typeof deviceId !== 'string' || !/^[\w.:-]{1,256}$/.test(deviceId)))
+              )
+                return json(res, 400, { error: '套件、用例或设备 ID 无效。' });
+              selection = { suite: suiteId, testId, deviceId };
+            } else {
+              selection =
+                match[1] === 'suite'
+                  ? { suite: match[2] }
+                  : { testId: match[2], suite: match[3] ?? values.suite };
+            }
             const { config, tests } = await api().readDebugProject(workspace);
             api().debugSelection(config, tests, selection);
-            if (!(values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device))
+            if (!(selection.deviceId ?? values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device))
               return json(res, 400, { error: '请在项目清单或启动参数指定测试设备 ID。' });
           } catch (error) {
             return json(res, 400, {
@@ -411,54 +586,11 @@ async function main() {
                   : '套件或用例配置无效。',
             });
           }
-          if (launching) return json(res, 409, { error: '已有批次正在启动。' });
+          if (queue.length >= 20) return json(res, 429, { error: '批次队列已满。' });
           const id = randomUUID();
-          launching = id;
-          launchFailure = undefined;
-          try {
-            for (const { directory, report } of await knownReports()) {
-              if (
-                report.status === 'running' &&
-                (await callOwner(report.id, 'GET', undefined, undefined, directory))
-              ) {
-                launching = undefined;
-                return json(res, 409, { error: '已有批次执行中。' });
-              }
-            }
-            const child = spawn(
-              process.execPath,
-              [
-                fileURLToPath(import.meta.url),
-                'run',
-                '--project',
-                workspace,
-                '--reports',
-                reportDir,
-                '--batch-id',
-                id,
-                ...(selection.suite ? ['--suite', selection.suite] : []),
-                ...(selection.testId ? ['--test', selection.testId] : []),
-                ...(values.device ? ['--device', values.device] : []),
-                ...(values.flutter ? ['--flutter', values.flutter] : []),
-              ],
-              { detached: true, stdio: 'ignore', windowsHide: true },
-            );
-            child.once('error', () => {
-              if (launching === id) launching = undefined;
-              launchFailure = '独立运行器未启动；核对本机配置与设备。';
-            });
-            child.once('exit', () => {
-              if (launching === id) launching = undefined;
-              void report(id).catch(() => {
-                launchFailure = '独立运行器在生成报告前退出；请从终端检查。';
-              });
-            });
-            child.unref();
-          } catch (error) {
-            launching = undefined;
-            throw error;
-          }
-          return json(res, 202, { id });
+          queue.push({ id, selection, queuedAt: Date.now() });
+          tick();
+          return json(res, 202, { id, status: 'queued' });
         }
       }
       json(res, 404, { error: '入口不可用或已有批次执行中。' });
@@ -472,7 +604,10 @@ async function main() {
       await stopServer(server);
       throw error;
     }
+    const queueTimer = setInterval(tick, 750);
     const stop = async () => {
+      stopping = true;
+      clearInterval(queueTimer);
       if ((await readFile(discovery, 'utf8').catch(() => undefined)) === registration)
         await rm(discovery, { force: true });
       await stopServer(server);
@@ -482,7 +617,7 @@ async function main() {
     console.log(url);
   } else {
     console.log(
-      '用法：npm run pilot-debug -- [list|run|center|status ID|cancel ID|report ID|next ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]',
+      '用法：npm run pilot-debug -- [list|run|center|status ID|cancel ID|report ID|next ID|verify-definition ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]',
     );
   }
 }

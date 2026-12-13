@@ -59,8 +59,13 @@ SDK：Flutter 3.47.8 / Dart 3.13.7。上表业务运行使用 Debug 示例中的
 
 新版测试中心通过浏览器派发 `exio-business`（`6c5f2b4f-5cd5-40cb-8adc-1a72cad17ca9`），专用 iOS 模拟器实跑 3/3、一次冷启动、清理已确认。成交历史、USD 收款指引、挂单各保存 1 张 Flutter PNG，与代次及对应断言关联。浏览器回归同时验证窄窗口、缩略图加载及原图访问。
 
+- 新版逐例 HTML 在当前页面居中显示原图。Playwright 验证键盘关闭、焦点恢复、无新标签页、表单编辑与修订冲突。开发版 VS Code 与独立 Chrome 复验读写同一用例与报告。
+- iOS 示例测试中心验证从 CLI 入队、查询等待项、取消待运行项、FIFO 和已派发批次脱离中心继续执行。FIFO 批次为 `7b0b52c8-d405-4dad-a303-0aa0e84608bd` → `84454ec6-cc69-4a2e-869b-a697f0bcbf89`。Android API 34 示例复验允许权限（`2039cd8f-60d1-49d8-bbaa-0fc4c9642137`），报告包含已安装 APK 指纹；在已经授权的设备上按预期报 `PERMISSION_PRECONDITION`。
+- EXIO 新版正序 `ac66bcd9-bb3a-4c78-b7d3-25675940ad81`、反序 `09dbe6a1-335e-495b-a1a0-d0ca3491c28d` 均为 3/3、冷启动一次；反序报告的 `verify-definition` 匹配冻结定义。EXIO 专用 iOS 模拟器还通过真实首次通知权限（允许 `1e9802ef-001a-4191-bbd7-8c6c78d81a82`，拒绝 `3f61a335-d70e-4176-8994-b4323566be96`），独立监听端复验真实 Dio 漏 Mock（`e5355e37-ec70-43d1-8de5-3826f8468569`）为零连接，报告保留首因且跳过下一例。
+- 最后一次完整验证：Flutter Pilot 类型检查、构建、Vitest 977 项、测试中心 Playwright 和 IDE 联动通过。使用固定 Flutter 3.47.8 路径及 `CI=true FLUTTER_SUPPRESS_ANALYTICS=true`，避免版本检查使 Dart 模板回归超时。
+
 ## 不在上述通过范围内
 
-- EXIO 宿主的业务设备验收只覆盖该 iOS 模拟器的已登记 Dio 与 STOMP 通道。首次系统权限允许／拒绝和独立监听端负例在独立 runner 示例中验证，未在 EXIO 宿主再跑一遍；不包含 EXIO Android/真机、被测试入口禁用的原生 SDK、WebView 或其他后台 isolate。
+- EXIO 宿主的业务设备验收只覆盖 iOS 模拟器上的指定用例和已登记的 Dio 与 STOMP 通道。不包含 EXIO Android/真机、被测试入口禁用的原生 SDK、WebView 或其他后台 isolate。
 - 回环夹具、Dart 阻断和独立监听端只证明测试覆盖的通道。它们不是整个设备的防火墙，不能据此宣称未登记的原生连接或其他 isolate 没有外发。宿主须按实际网络拓扑执行覆盖和外发验收。
 - 异常恢复只读最后持久化报告，断线／失锁不自动重放或清除租约；实际宿主还需要验证断电、后台任务与原生回调的回收策略。

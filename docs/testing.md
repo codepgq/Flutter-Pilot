@@ -226,9 +226,15 @@ npm run pilot-debug -- center --project examples/flutter --device '<精确设备
 
 `systemPermission` 声明 `{id,initial:"not_determined",trigger,choice,timeoutMs,ios?,android?}`。`trigger` 用 `startup` 或 v3 action 步骤 ID。`ios` 的 `{title,allow,deny}` 使用对应语言中的精确标题及按钮；`android` 使用精确标题及系统资源 ID 的尾部，例如 `permission_allow_button` / `permission_deny_button`。宿主提供 `readPermission` 获取 OS 状态；Runner 从指定设备的系统 UI 寻找本 App 唯一对话框、两个按钮及系统归属，先观察再触发，仅点一次。只有弹窗消失、OS 状态匹配、且测试后置业务断言成功才通过。已授权／已拒绝直接报 `PERMISSION_PRECONDITION`，不要清除日常设备的数据或权限。允许与拒绝运行在分别准备的模拟器或权限状态上。示例 `native-notifications-allow`、`native-notifications-deny` 采用 Debug 原生通知桥；iOS 示例配置简体中文，Android 配置英文，其他语言按宿主设备实际弹窗填写。
 
-**报告边界：** 默认省略断言实际值、原始正文、认证头和截图；项目显式设置 `reportAssertionValues:true` 可保留选中断言的有限标量，已知秘密和敏感字段仍脱敏。脱敏定义快照保留引用、步骤形状和哈希，不是包含原始秘密的可执行配置副本。平台实测只证明示例和指定模拟器，不代表真实资金、认证后端或整个设备零外发。
+**报告边界：** 默认省略断言实际值、原始正文、认证头和截图；项目显式设置 `reportAssertionValues:true` 可保留选中断言的有限标量，已知秘密和敏感字段仍脱敏。`definition.json` 保留 Git 基准（若存在）、定义引用和冻结配置哈希，不复制原始夹具或秘密。可在独立 checkout 恢复该 Git 基准和合法的宿主夹具，然后运行 `node dist/pilot-debug.mjs verify-definition <批次 ID> --project <恢复目录> --reports <原报告目录>`。只有 `matches:true` 才说明套件、用例和本次选中的 Scene 与历史报告一致。未提交文件不一定能从 Git 恢复；定义校验不等于 App 源码、编译环境或二进制相同。平台实测只证明示例和指定模拟器，不代表真实资金、认证后端或整个设备零外发。
 
 在 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true` 可保存 Flutter 页面截图。运行器在 UI 断言通过时采集，失败时尝试保存清理前现场。没有保存 UI 检查点截图的通过用例会补拍结束画面。每例最多五个断言截图，另留一个位置记录失败或结束画面。点击 HTML 报告的缩略图可在当前页居中查看原图，逐例 JSON 记录检查点、启动代次和采集结果。截图包含页面上可见的内容，适用于使用合成数据的测试。截图发生在检查点之后，截图结果独立于业务断言。
+
+### 同项目排队
+
+测试中心在线时，浏览器、IDE、独立批次 MCP 入口和终端的 `run --project ... --suite ...` 统一进入该中心的 FIFO 队列。终端先返回 `queued` 和批次 ID，用 `status ID`、`cancel ID` 或 `report ID` 查询与控制；SDK 和报告目录在启动中心时指定，不接受每次提交覆盖。中心离线时，`run` 仍可独立启动并等待终态。已派发的批次独立运行，未派发的队列驻留在中心服务内存中；关浏览器或 IDE 不丢队列，退出中心服务不保留等待项。前批运行或清理未确认时，中心不派发剩余排队项。
+
+一个批次同时产出 `report.html` 和每例独立的 `<位置>.html`；归档时一并保留 PNG。报告可记录已安装 Android APK 组的 SHA-256，以及 iOS 模拟器已安装主程序、App framework 和 Dart kernel 的 SHA-256。这是所列产物的指纹，不是全 App bundle、签名或运行环境的等价证明。
 
 
 ### 验证与接入范围
