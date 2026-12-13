@@ -14,6 +14,16 @@ interface CapabilityRoute {
 /** Task vocabulary shared by initialization, offline discovery and capability prompts. */
 export const capabilityRoutes = [
   {
+    id: 'debugTests',
+    title: '独立 Flutter Debug 测试批次',
+    requests: ['独立测试', 'Flutter 批量回归', '宿主项目测试中心', '逐例热重启'],
+    tools: ['list_debug_tests', 'run_debug_suite', 'get_debug_batch', 'cancel_debug_batch'],
+    prompt: 'run_debug_suite',
+    topics: ['workflow', 'overview'],
+    workflow:
+      'CLI、测试中心和 MCP 共用独立 runner；一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。用 get_debug_batch 查报告，取消不重放。',
+  },
+  {
     id: 'browser',
     title: '托管浏览器运行时',
     requests: ['Web 项目', '浏览器 HTTP Mock', '创建浏览器', '网页导航', '网页截图', '网页操作', 'Web Scene'],
@@ -181,7 +191,7 @@ export const capabilityRoutes = [
     prompt: 'run_test',
     topics: ['workflow'],
     workflow:
-      'list_tests 读取 tests.json v2，复用 Scene action 和本轮 HTTP/WS/UI 断言；run_test 显式运行，get_test_run 查询证据与清理，仅 passed 表示通过。运行使用已有 Debug App，临时环境结束恢复，真实业务不回滚。',
+      'list_tests 读取 tests.json v2/v3，复用 Scene action 和本轮 HTTP/WS/UI 断言；run_test 显式运行，get_test_run 查询证据与清理，仅 passed 表示通过。MCP 运行使用已有 Debug App；关闭 IDE 的 Flutter 批次和 runtime 步骤走 pilot-debug CLI，不自动重放。',
   },
   {
     id: 'help',

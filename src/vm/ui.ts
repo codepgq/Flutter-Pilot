@@ -91,9 +91,12 @@ export class VmUiController {
       : { supported: false, reason: result.message };
   }
 
-  execute(tool: string, args: Record<string, unknown> = {}): Promise<UiResult> {
+  execute(tool: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<UiResult> {
     const generation = this.generation;
+    const cancelled = () => failure('CANCELLED', '截图已取消或超过时限。');
+    const captureSignal = tool === 'take_screenshot' ? signal : undefined;
     const operation = this.queue.then(async () => {
+      if (captureSignal?.aborted) return cancelled();
       if (this.disposed || generation !== this.generation)
         return failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');
       const invalid = this.validate(tool, args);
@@ -102,14 +105,24 @@ export class VmUiController {
         await this.ensureAnchor(generation);
         if (generation !== this.generation || this.disposed)
           return failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');
-        return await this.dispatch(tool, args, generation);
+        if (captureSignal?.aborted) return cancelled();
+        return await this.dispatch(tool, args, generation, captureSignal);
       } catch {
         // VM exceptions may contain expressions, authentication URLs or input text.
         return failure('UI_UNAVAILABLE', '无法执行 Flutter UI 操作，请检查 Debug VM 连接及 Flutter 兼容性。');
       }
     });
     this.queue = operation.catch(() => undefined);
-    return operation;
+    if (!captureSignal) return operation;
+    if (captureSignal.aborted) return Promise.resolve(cancelled());
+    return new Promise((resolve) => {
+      const abort = () => resolve(cancelled());
+      captureSignal.addEventListener('abort', abort, { once: true });
+      void operation.then((result) => {
+        captureSignal.removeEventListener('abort', abort);
+        resolve(result);
+      });
+    });
   }
 
   private validate(tool: string, args: Record<string, unknown>): UiResult | undefined {
@@ -311,7 +324,12 @@ export class VmUiController {
     throw new Error('No supported Flutter UI isolate');
   }
 
-  private async dispatch(tool: string, args: Record<string, unknown>, generation: number): Promise<UiResult> {
+  private async dispatch(
+    tool: string,
+    args: Record<string, unknown>,
+    generation: number,
+    signal?: AbortSignal,
+  ): Promise<UiResult> {
     const anchor = this.anchor!;
     const operationId = randomUUID();
     const timeout =
@@ -326,22 +344,23 @@ export class VmUiController {
       }, timeout);
       this.pending.set(operationId, { resolve, timer });
     });
-    try {
-      await this.evaluate(
-        anchor.isolateId,
-        anchor.libraryId,
-        `state['launch'](${dartLiteral(operationId)}, ${dartLiteral(tool)}, ${dartLiteral(JSON.stringify(args))})`,
-        { state: anchor.stateId },
-      );
-    } catch {
+    const complete = (value: UiResult) => {
       const pending = this.pending.get(operationId);
-      if (pending) {
-        clearTimeout(pending.timer);
-        this.pending.delete(operationId);
-        pending.resolve(failure('UI_UNAVAILABLE', 'Flutter UI 操作未能确认完成。'));
-      }
-    }
-    const value = await result;
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      this.pending.delete(operationId);
+      pending.resolve(value);
+    };
+    const abort = () => complete(failure('CANCELLED', '截图已取消或超过时限。'));
+    signal?.addEventListener('abort', abort, { once: true });
+    const evaluation = this.evaluate(
+      anchor.isolateId,
+      anchor.libraryId,
+      `state['launch'](${dartLiteral(operationId)}, ${dartLiteral(tool)}, ${dartLiteral(JSON.stringify(args))})`,
+      { state: anchor.stateId },
+    ).catch(() => complete(failure('UI_UNAVAILABLE', 'Flutter UI 操作未能确认完成。')));
+    if (!signal) await evaluation;
+    const value = await result.finally(() => signal?.removeEventListener('abort', abort));
     return generation === this.generation || value.code === 'TIMEOUT'
       ? value
       : failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');

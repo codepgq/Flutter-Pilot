@@ -8,6 +8,30 @@
     {
       "id": "example-runner-write",
       "directory": "example-runner-write"
+    },
+    {
+      "id": "debug_boot",
+      "directory": "debug_boot"
+    },
+    {
+      "id": "debug_actions",
+      "directory": "debug_actions"
+    },
+    {
+      "id": "debug_filled",
+      "directory": "debug_filled"
+    },
+    {
+      "id": "debug_pending",
+      "directory": "debug_pending"
+    },
+    {
+      "id": "debug_deposit",
+      "directory": "debug_deposit"
+    },
+    {
+      "id": "debug_delayed_fill",
+      "directory": "debug_delayed_fill"
     }
   ]
 }

@@ -164,13 +164,13 @@ CLI 可用 `--config FILE` 替代 `PILOT_E2E_CONFIG`，`--reports DIR` 指定报
 
 #### 套件配置
 
-| 字段 | 说明 |
-| --- | --- |
-| `version` | 固定为 `1`。 |
-| `projectRoot`, `appDir` | `projectRoot` 以清单文件所在目录为基准；单包可用 `.`。`appDir` 是仓库根下的 Flutter App 相对目录，默认 `.`；工作区根用于读取 `.flutter-pilot/scenes/`。 |
-| `flutterBin`, `device` | Flutter SDK 绝对路径和单一设备 ID。可用上述环境变量覆盖；公开示例不保存机器专用路径。 |
-| `discover`, `suites` | 没有显式套件时默认发现 `integration_test/**/*_test.dart`；显式配置同时想发现其他文件需设 `discover: true`。发现只枚举文件，不解析 Dart。显式套件须有 `id`、`label`、`file`，`mode` 默认为 `runner`。 |
-| `noPub`, `flavor`, `dartDefines` | 可选的构建设置。`dartDefines` 只放非敏感字符串；不得放认证或 Mock 握手凭据。浏览器不能指定命令、文件路径或参数。 |
+| 字段                             | 说明                                                                                                                                                                                                 |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`                        | 固定为 `1`。                                                                                                                                                                                         |
+| `projectRoot`, `appDir`          | `projectRoot` 以清单文件所在目录为基准；单包可用 `.`。`appDir` 是仓库根下的 Flutter App 相对目录，默认 `.`；工作区根用于读取 `.flutter-pilot/scenes/`。                                              |
+| `flutterBin`, `device`           | Flutter SDK 绝对路径和单一设备 ID。可用上述环境变量覆盖；公开示例不保存机器专用路径。                                                                                                                |
+| `discover`, `suites`             | 没有显式套件时默认发现 `integration_test/**/*_test.dart`；显式配置同时想发现其他文件需设 `discover: true`。发现只枚举文件，不解析 Dart。显式套件须有 `id`、`label`、`file`，`mode` 默认为 `runner`。 |
+| `noPub`, `flavor`, `dartDefines` | 可选的构建设置。`dartDefines` 只放非敏感字符串；不得放认证或 Mock 握手凭据。浏览器不能指定命令、文件路径或参数。                                                                                     |
 
 - **`runner`**：对未改造的现有 Dart 测试直接运行，按 Flutter JSON 事件发现用例、报告真实结果，不注入 Pilot，不记录虚构的 reset 或网络证据。只运行可信工作区的测试。
 - **`pilot`**：在同一个 Dart 文件里批跑 2–100 个已有 `testWidgets`。按 Dart 声明顺序映射 `cases`，包括显示名 `name`（与进出边界时用的名称一致）、完整 `runnerName`（含 group 前缀）、`sceneId`、有序 `httpRules`、可选 `httpPath` 和可选的入站替换 `wsRule`。仅运行列出的名称。清单只引用 Scene，Mock 规则和响应正文仍只保存在 `.flutter-pilot/scenes/`。
@@ -179,3 +179,61 @@ CLI 可用 `--config FILE` 替代 `PILOT_E2E_CONFIG`，`--reports DIR` 指定报
 Pilot 在批次开始冻结 Scene，并在每例前开启新的状态机和网络观察窗口；汇总 HTML/JSON 与逐例 JSON（Pilot 模式另含截图）保留各自的 Runner ID、VM PID、Binding、重置/清理、HTTP/WS 证据和失败原因。断言失败且已确认清理后才继续，并在后续用例标注前序失败；Mock 错误或 VM 断开会阻止后续业务步骤。若 VM 已退出，无法确认清理的已放行用例标为「未确认」。VM 恢复后未收到首条用例握手会报环境错误而不是把空批次标为成功；不会自动重试。
 
 **验收边界：** 一个文件是一个 Runner 会话。不同文件会启动不同进程；不汇报为跨文件共享状态。已验证 Flutter 3.47.8、专用 iOS 模拟器、本机 HTTP/WS 与示例页面；没有用 Mock 代替真实认证、准备金、交易、业务持久化、前后台恢复或真机验收。后者需独立的沙箱账号、明确可回滚的业务夹具与指定设备。
+
+## 独立 Debug runner（终端和宿主测试中心）
+
+这条链路与上面的 `flutter test` 实验分开。它不会使用 IDE 的 `start_app`、DAP、Agent 或已有 App。先在宿主执行 `flutter pub get`，连接一台明确的 Flutter Debug 设备；再在 Flutter Pilot 仓库执行：
+
+```bash
+npm run build
+npm run pilot-debug -- list --project examples/flutter
+npm run pilot-debug -- run --project examples/flutter --suite trading --device '<精确设备 ID>' --reports artifacts/debug-runner
+npm run pilot-debug -- run --project examples/flutter --suite reverse --device '<精确设备 ID>' --reports artifacts/debug-runner
+npm run pilot-debug -- run --project examples/flutter --suite transition --test btc_pending_to_filled --device '<精确设备 ID>' --reports artifacts/debug-runner
+npm run pilot-debug -- center --project examples/flutter --device '<精确设备 ID>' --reports artifacts/debug-runner
+```
+
+构建产物也可以直接用 `node dist/pilot-debug.mjs ...`，不要求 npm 或 IDE 进程。`center` 打印专用的本机地址。打开后可单跑、选择下一例、取消、按套件／用例／结果检索报告；表单支持新建、复制、编辑、删除、动作和 Mock 选择、HTTP/WS/UI 与组合 UI 断言、等待锚点、热更新及套件排序。JSON Pointer 和结果分支等高级字段仍可编辑 JSON。删除被引用的用例、Scene 或 action 前会列出引用并阻止写入。保存复用生产 schema、验证引用，并用文件修订号拒绝覆盖并发编辑。IDE 命令 **Flutter Pilot: 打开独立测试中心** 显示项目专用 IDE 标签页；使用同一个本机中心服务。中心启动时派发独立 CLI 子进程，关闭浏览器、IDE 或中心服务都不会取消批次。`status ID`、`cancel ID`、`report ID` 与 `run` 使用相同 `--project` / `--reports`；无法连接运行器时，显示最后持久化的逐例证据，标明批次和清理未确认；不自动接管租约或重跑。测试中心合并项目默认报告和显式 `--reports` 的历史；中心在线时 MCP 也可查询本项目的报告。Ctrl-C 请求取消，不自动重放。默认报告目录是宿主的 `.flutter-pilot/reports/`，请保持忽略；每例有 JSON、JSONL 时间线与网络证据；批次有 `batch.json`、脱敏 `definition.json` 和 `report.html`。不保存 VM 地址、认证头、原始敏感正文和截图。
+
+### 宿主接入
+
+- 在 `.flutter-pilot/suites.json` 声明 `version:1`、项目内 Debug Dart `entry`、可选 `flutterBin`/`device`/`appId`/`androidAppId`、公共启动 Mock 的 `commonScenes`、`suites:[{id,betweenCases:"hot_restart",cases:[...]}]`。`cases` 可写用例 ID 或 `{testId,delayMs?,permissions?}`；`delayMs` 是测试夹具延迟，不是固定等待。`permissions` 为逐例 `granted` / `denied` 值，宿主的测试权限接口按该配置返回；默认不触碰系统权限。
+- Monorepo 可以在根目录保留同一份 Scene、用例及套件目录，`flutterRoot` 指定项目内相对包目录，`entry` 相对于该包；`flavor` 选择 Flutter flavor，`dartDefines` 仅填写非秘密的编译值，首次构建较慢时可调整 `startupTimeoutMs`（默认 240 秒，最长 1200 秒）。请先在宿主解析依赖。浏览器编辑套件顺序不会更改这些启动字段。
+- 复制[薄测试入口](../examples/flutter/lib/pilot_debug_bootstrap.dart)的握手契约，参照[完整示例 App](../examples/flutter/lib/pilot_debug_example.dart)。在 Debug main 中先注册 `ext.flutterPilot.bootstrap`，不提前调用业务入口。Runner 用 machine protocol 持有一次 `flutter run`；冻结配置后，在 VM 上下发用例 ID、启动代次、当前通道及权限夹具。`prepare` 安装传输和数据空间，`adapter_ready` 后 runner 检查实际探针，显式 `start` 才开启正式业务；页面初始化完成后报告 `ready`。iOS 模拟器建议填写 `appId`（Bundle ID），以便用 VM PID 与模拟器进程交叉确认启动归属和最终退出；身份不符不终止其他 App。
+- 让所有必须 Mock 的 Dart 客户端走测试传输，含懒加载客户端。[Dio 示例 adapter](../examples/flutter/lib/pilot_debug_dio.dart) 保留标准 Dio 请求选项、拦截器和状态校验，将转换后的 UTF-8 请求发给夹具；示例启动、下单、惰性 deposit 客户端均复用该工厂。当前 demo adapter 不支持非 UTF-8 上传，超限或不支持的正文直接失败。保留真实业务 URL / method / body 作匹配输入，但桥接器只回复本机夹具，永不代理到目标域名。示例在启动钩子安装 `HttpOverrides`，拒绝该 isolate 中新建的 Dart HttpClient 连接到非夹具 socket；它不是设备防火墙，不覆盖 raw socket、独立 isolate、WebView 和原生 SDK。宿主必须自行禁用或接入这些通道，不能用示例结果证明整个项目零外发。初次启动和例间重启都先装夹具；未命中报 `missing_mock`，附阶段、方法、脱敏路径和候选规则。显式 401 或业务拒绝仍是有命中的夹具响应，另行判断。
+- 项目级 `commonScenes` 应用于所有套件；每个 `suites[]` 的 `commonScenes` 则只在选中该套件时生效。两级公共 Scene 和用例 Scene 一起冻结；选择单例时若套件夹具不同，显式选择套件。组合时使用明确优先级；同优先级多重命中在请求发送前报 `MOCK_CONFLICT`。批次执行中改文件不会影响冻结配置。用例 ID 标识定义，`runId` 标识本次执行，宿主应按 `runId` 分隔数据库、文件和其他测试存储。例内热重启保留同一 `runId` 和夹具状态；例间使用新 `runId`。每次重启换通道凭据和 VM 代次，旧回调不能满足新例断言。例内重启仍在原用例证据窗口内，`count.exactly` 会计入重启后的请求；若只想验证重启后的新请求，用 `restart.ready` 作观察起点。
+- 独立 HTTP Scene 的 JSON 响应可用完整字符串值 `"${fixture.unixSeconds}"` 生成数值型 Unix 秒，例如 `{"ts":"${fixture.unixSeconds}"}`；每例开始冻结，例内热重启不变。用于会被日期筛选的合成记录，不用于断言超时。
+- `network.wsEndpoints` 只放宿主已接入的业务地址。需要模拟 STOMP `CONNECT → CONNECTED` 或心跳时，在 Scene 中给 outbound `replace` 规则固定 ID，并在 `network.wsReplyRules` 引用；其替换帧只回到原发送连接，即使同一地址有多个连接。单个 LF 心跳用 `match.textEquals:"\n"`，不要用 `contains` 匹配所有含换行的业务帧。
+- 首次系统权限对话框不是 Flutter Widget，不能用 `ValueKey` 点击。普通回归用权限夹具；需要验收真实弹窗时，单独准备未授权的明确设备状态，通过已有 Appium 设备通道观察系统 UI，核对实际包名、系统和语言，选择允许或拒绝后再验证业务结果；已经授权不算通过首次弹窗测试。真实模式先运行 `pilot-debug prepare-permissions` 准备私有 Appium，再将 `systemPermission` 配在套件用例项上。
+
+### v3 如何等待与判断成功
+
+完整可运行定义见[示例 tests.json](../examples/flutter/.flutter-pilot/tests.json)；Mock 仍来自[同一个 Scene v2 目录](../examples/flutter/.flutter-pilot/scenes/index.json)。v2 用例继续保持原执行语义。v3 普通用例可用 `action`；编排用例用 `steps`，动作引用可来自不同 Scene。动作保存真实 `source:"flutter"` / `ValueKey<String/int>`，数字与金额使用字符串。独立 runner 不用坐标、文字兜底或重放点击。
+
+- `{"await":"accepted","since":"confirm.dispatch","timeoutMs":10000}` 的预算从 `confirm` 中唯一的实际派发动作开始。若操作既填表又点击，拆成两个动作；填表不占用回执预算。等待依据网络证据与同源时钟，而非固定 sleep。`accepted.passed` 从已验证回执并提取变量后开始。后续 WS 断言仍可用较早的 `confirm.dispatch` 关联提前抵达的推送（仅限已接入 WS 的运行时）。
+- 创建请求必须匹配 `BTC-USDT`、`buy`、`limit`、`20`、`25000`；HTTP 200 之外还要核对业务 `OK` 和本轮订单 ID。`count.exactly:1` 在最后的观察窗口结算，按匹配的原始 method/host/path 计数，另一个 409 请求也算重复。`settleMs` 默认 500 ms，为该断言记录首次匹配后至少观察的时长；它不能证明无限时间内不会有重复请求。
+- `uiGroups` 在当前挂载树中用本轮订单 ID 唯一定位祖先，再在同一次未截断的子树快照内核对可见子项。挂单验证委托数及限价；成交要求同单的累计成交数、成交均价和 `filled`。旧订单、部分成交、挂单消失、不同帧凑齐字段均不算成功。「先挂单后成交」示例等挂单 UI 通过后才查询下一状态。
+- 热更新是步骤，例如 `{"id":"restart","runtime":"hot_restart","timeoutMs":30000}`，之后可用 `{"await":"restoredRow","since":"restart.ready","timeoutMs":10000}`。`hot_reload` 保留原 isolate，`hot_restart` 要求不同 isolate、相同本例 ID、新代次就绪。记录运行确认、等待耗时、关联请求 ID / Mock 规则 / 订单 ID / UI 快照；只以用例终态 `passed` 加已确认清理作为成功。未确认或清理失败会停批次，后续例标为未执行。
+
+### 独立 WS、通道探针与分支
+
+- `network.wsEndpoints` 枚举精确的原始业务 WS URL。宿主 WS 客户端通过 `PilotFixtures.connectWebSocket`（或同协议的测试 adapter）连接本机 peer；请求地址只是匹配元数据，不拨真实端点。Scene WS 规则仍定义替换或丢弃；未声明端点及未命中规则的出站文本都会阻断。服务器方向只接收显式夹具事件，亦经过 Scene 规则；不支持二进制 WS 或真实后台同步。例内重启关闭旧 peer 并撤销凭据，保留本例历史但新检查点只读其后的证据。
+- v3 `events[].after` 可以引用 HTTP 回执，也可以引用 `steps` 中显式等待的 UI 断言。示例 `ws-transition`：查到同一订单的挂单行后，只投递一次 `order.filled`。再按本轮订单 ID 核对 WS、累计成交数量、成交均价和成交 UI。客户端没有处理事件或部分成交，都不通过。
+- `network.channels` 登记额外通道（`client_factory`、`background_isolate`、`native_startup` 或 `webview`）。`install` 回调必须从实际接入通道发出 `probeChannel`，并在返回集合中确认安装；必需通道未达到 `verified`，App 不会收到 `start`。探针仅证明该通道能到达夹具，并不证明任意启动 SDK 或旁路套接字被拦截。宿主测试模式还应禁止未适配通道；按真实启动拓扑准备独立监听端进行漏外发验收。例内热重启前 `quiesce` 关闭旧传输、等待宿主阻断晚任务并保留存储；例末 `finish` 删除本例命名空间。
+- 可选 `outcomes` 用于允许多种业务路径的用例。给 v3 `steps` 增加 `{"id":"result","selectOutcome":true,"since":"accepted.passed","timeoutMs":10000}`（如果状态可早于 HTTP，使用 `confirm.dispatch`）。每项分支含 `{id,when,action?,inputs?,ui?,uiGroups?}`；`when` 是关联本轮业务 ID 的一条 HTTP 或 WS 断言，必须同时提供该分支 UI 断言。仅执行实际选中的分支导航和断言；同一窗口有歧义证据、不匹配 UI 或超时均失败，不回退其它分支。报告的 `outcome.id` 只代表本次覆盖。
+
+### 首次系统权限
+
+`systemPermission` 声明 `{id,initial:"not_determined",trigger,choice,timeoutMs,ios?,android?}`。`trigger` 用 `startup` 或 v3 action 步骤 ID。`ios` 的 `{title,allow,deny}` 使用对应语言中的精确标题及按钮；`android` 使用精确标题及系统资源 ID 的尾部，例如 `permission_allow_button` / `permission_deny_button`。宿主提供 `readPermission` 获取 OS 状态；Runner 从指定设备的系统 UI 寻找本 App 唯一对话框、两个按钮及系统归属，先观察再触发，仅点一次。只有弹窗消失、OS 状态匹配、且测试后置业务断言成功才通过。已授权／已拒绝直接报 `PERMISSION_PRECONDITION`，不要清除日常设备的数据或权限。允许与拒绝运行在分别准备的模拟器或权限状态上。示例 `native-notifications-allow`、`native-notifications-deny` 采用 Debug 原生通知桥；iOS 示例配置简体中文，Android 配置英文，其他语言按宿主设备实际弹窗填写。
+
+**报告边界：** 默认省略断言实际值、原始正文、认证头和截图；项目显式设置 `reportAssertionValues:true` 可保留选中断言的有限标量，已知秘密和敏感字段仍脱敏。脱敏定义快照保留引用、步骤形状和哈希，不是包含原始秘密的可执行配置副本。平台实测只证明示例和指定模拟器，不代表真实资金、认证后端或整个设备零外发。
+
+在 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true` 可保存 Flutter 页面截图。运行器在 UI 断言通过时采集，失败时尝试保存清理前现场。没有保存 UI 检查点截图的通过用例会补拍结束画面。每例最多五个断言截图，另留一个位置记录失败或结束画面。点击 HTML 报告的缩略图可在当前页居中查看原图，逐例 JSON 记录检查点、启动代次和采集结果。截图包含页面上可见的内容，适用于使用合成数据的测试。截图发生在检查点之后，截图结果独立于业务断言。
+
+
+### 验证与接入范围
+
+- `npm run test:ide:center` 用隔离 VS Code 配置验证真正的 Webview、用例编辑和浏览器端共享报告，不修改日常 IDE。
+- `PILOT_E2E_DEVICE=<专用示例模拟器 ID> npm run test:debug:center:device` 验证中心派发、调整下一例、关闭中心后从 CLI 查询并保持一次冷启动，以及中心取消。不要使用日常调试设备。
+- `PILOT_E2E_DEVICE=<专用 iOS 模拟器 ID> npm run test:debug:network:device` 在临时工程故意制造启动、热重启和惰性请求漏 Mock，并用独立监听端验证没有连接。
+- [示例验收与报告索引](debug-runner-validation.md) 分开记录协议测试、模拟器和真实业务宿主验收。

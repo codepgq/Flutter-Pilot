@@ -1,3 +1,4 @@
+import { testActionReferences } from '../testing/model';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
@@ -548,7 +549,7 @@ export class BrowserController extends EventEmitter {
       loadScenes: async (test, resolve) => {
         if (!test) throw new BrowserError('INVALID_TEST', 'Test reference required.');
         return c.store.prepareSnapshot(
-          [test.action, ...(test.setup ?? []).map((s) => s.action)],
+          testActionReferences(test),
           null,
           (doc) => resolve?.(doc) ?? c.scenes.activeSceneId,
         );
@@ -594,6 +595,7 @@ export class BrowserController extends EventEmitter {
       },
       cleanup: (runId) => this.cleanupTest(c, runId),
       baseline: () => c.observer.baseline(),
+      clock: () => this.worker.request('clock'),
       http: (b) => c.observer.http(b),
       ws: (b) => c.observer.ws(b),
       injectWs: async (url, text, signal) => {

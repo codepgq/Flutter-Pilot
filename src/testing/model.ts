@@ -47,8 +47,36 @@ const http = z
     ruleId: z.string().min(1).max(256).optional(),
     extract: z.record(variable, pointer).optional(),
     timeoutMs: duration,
+    count: z
+      .object({
+        exactly: z.number().int().min(0).max(10000).optional(),
+        min: z.number().int().min(0).max(10000).optional(),
+        max: z.number().int().min(0).max(10000).optional(),
+        settleMs: z.number().int().min(100).max(30000).optional(),
+      })
+      .strict()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.count && [v.count.exactly, v.count.min, v.count.max].every((value) => value === undefined))
+      ctx.addIssue({ code: 'custom', message: '请求次数断言至少需要 exactly、min 或 max。' });
+    if (v.count?.exactly !== undefined && (v.count.min !== undefined || v.count.max !== undefined))
+      ctx.addIssue({ code: 'custom', message: '请求次数断言不能同时使用 exactly 与 min/max。' });
+    if (v.count?.min !== undefined && v.count.max !== undefined && v.count.min > v.count.max)
+      ctx.addIssue({ code: 'custom', message: '请求次数 min 不能大于 max。' });
+    if (
+      v.count &&
+      (v.count.exactly ?? v.count.min ?? 0) === 0 &&
+      (v.status !== undefined ||
+        v.responseJson ||
+        v.requestJson ||
+        v.extract ||
+        v.mocked !== undefined ||
+        v.ruleId !== undefined)
+    )
+      ctx.addIssue({ code: 'custom', message: '可能零匹配的请求计数不能同时验证或提取一条回执。' });
+  });
 const ws = z
   .object({
     id: name,
@@ -80,6 +108,39 @@ const ui = z
     if (v.stableForMs !== undefined && v.stableForMs > (v.timeoutMs ?? 30000))
       ctx.addIssue({ code: 'custom', message: '稳定观察时间不能超过断言超时。' });
   });
+const uiGroup = z
+  .object({
+    id: name,
+    ancestor: z
+      .object({
+        source: z.literal('flutter').optional(),
+        key: z.union([z.string().min(1).max(512), z.number().int().safe()]),
+      })
+      .strict(),
+    all: z
+      .array(
+        z
+          .object({
+            key: z.union([z.string().min(1).max(512), z.number().int().safe()]),
+            textEquals: text.optional(),
+            decimalEquals: z
+              .string()
+              .max(512)
+              .refine((value) => /\$\{/.test(value) || /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value))
+              .optional(),
+          })
+          .strict()
+          .refine(
+            (v) => (v.textEquals === undefined) !== (v.decimalEquals === undefined),
+            '每个 UI 条件必须且只能指定一种比较方式。',
+          ),
+      )
+      .min(1)
+      .max(50),
+    timeoutMs: duration,
+    stableForMs: z.number().int().min(100).max(30000).optional(),
+  })
+  .strict();
 const actionReference = z
   .object({
     sceneId: z
@@ -90,11 +151,42 @@ const actionReference = z
     actionId: name,
   })
   .strict();
+const outcome = z
+  .object({
+    id: name,
+    when: z.union([http, ws]),
+    action: actionReference.optional(),
+    inputs: z.record(variable, text).optional(),
+    ui: z.array(ui).max(20).optional(),
+    uiGroups: z.array(uiGroup).max(20).optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      !('count' in value.when || 'extract' in value.when) && !!(value.ui?.length || value.uiGroups?.length),
+    '结果分支需要唯一网络证据及至少一条 UI 断言。',
+  );
 const test = z
   .object({
     id: name,
     name: z.string().trim().min(1).max(256),
-    action: actionReference,
+    action: actionReference.optional(),
+    steps: z
+      .array(
+        z.union([
+          z
+            .object({ id: name, action: actionReference, inputs: z.record(variable, text).optional() })
+            .strict(),
+          z.object({ await: name, since: name.optional(), timeoutMs: duration }).strict(),
+          z.object({ id: name, selectOutcome: z.literal(true), since: name, timeoutMs: duration }).strict(),
+          z
+            .object({ id: name, runtime: z.enum(['hot_reload', 'hot_restart']), timeoutMs: duration })
+            .strict(),
+        ]),
+      )
+      .min(1)
+      .max(200)
+      .optional(),
     inputs: z.record(variable, text).optional(),
     setup: z
       .array(z.object({ action: actionReference, inputs: z.record(variable, text).optional() }).strict())
@@ -113,8 +205,10 @@ const test = z
         http: z.array(http).max(100).optional(),
         ws: z.array(ws).max(100).optional(),
         ui: z.array(ui).max(100).optional(),
+        uiGroups: z.array(uiGroup).max(100).optional(),
       })
       .strict(),
+    outcomes: z.array(outcome).min(2).max(10).optional(),
     events: z
       .array(z.object({ id: name, after: name, url: text, text: z.string().max(256 * 1024) }).strict())
       .max(100)
@@ -124,9 +218,15 @@ const test = z
 export type HttpExpectation = z.infer<typeof http>;
 export type WsExpectation = z.infer<typeof ws>;
 export type UiExpectation = z.infer<typeof ui>;
-export type TestCase = Omit<z.infer<typeof test>, 'mock'> & { mock?: TestMock };
+export type UiGroupExpectation = z.infer<typeof uiGroup>;
+export type ActionReference = z.infer<typeof actionReference>;
+export type TestStep = NonNullable<z.infer<typeof test>['steps']>[number];
+export type TestCase = Omit<z.infer<typeof test>, 'mock' | 'action'> & {
+  action: ActionReference;
+  mock?: TestMock;
+};
 export interface TestDocument {
-  version: 2;
+  version: 2 | 3;
   tests: TestCase[];
 }
 export class TestError extends Error {
@@ -248,27 +348,89 @@ export function validateTestDocument(value: unknown): TestDocument {
         ))
     )
       return invalid(
-        '测试配置仅支持 version: 2；请用 action: { sceneId, actionId } 替换旧 workflowId 引用，setup 使用相同 action 引用。',
+        '旧版测试配置不受支持；version: 2 请使用 action: { sceneId, actionId }，或迁移到支持有序步骤的 version: 3。',
       );
   }
   const parsed = z
-    .object({ version: z.literal(2), tests: z.array(test).max(200) })
+    .object({ version: z.union([z.literal(2), z.literal(3)]), tests: z.array(test).max(200) })
     .strict()
     .safeParse(value);
   if (!parsed.success)
     return invalid(`测试配置格式无效（${parsed.error.issues[0]?.path.join('.') || 'document'}）。`);
+  const { version } = parsed.data;
   const ids = new Set<string>();
   const tests = parsed.data.tests.map((item): TestCase => {
     if (ids.has(item.id)) invalid(`测试 ID 重复：${item.id}`);
     ids.add(item.id);
-    const result: TestCase = {
+    const steps = item.steps;
+    let action = item.action;
+    if (version === 2 && (!action || steps || item.outcomes))
+      invalid('version: 2 必须保留 action 字段，不能包含 version: 3 steps。');
+    if (version === 3 && !steps && !action) invalid('version: 3 需要 action 或 steps。');
+    if (!action && steps) action = steps.find((step) => 'action' in step)?.action;
+    if (!action) invalid('测试至少需要一个 action 步骤。');
+    if (version === 3 && steps && item.action)
+      invalid('version: 3 请在 steps 中声明 action，避免流程顺序不明确。');
+    if (version === 2 && (item.expect.uiGroups || item.expect.http?.some((entry) => entry.count)))
+      invalid('组合 UI 和请求次数断言需要 version: 3。');
+    if ((steps?.filter((step) => 'selectOutcome' in step).length ?? 0) !== (item.outcomes ? 1 : 0))
+      invalid('outcomes 必须有且只有一个 selectOutcome 步骤。');
+    const outcomeIds = item.outcomes?.map(({ id }) => id) ?? [];
+    if (new Set(outcomeIds).size !== outcomeIds.length) invalid('结果分支 ID 重复。');
+    if (steps) {
+      const stepIds = new Set<string>();
+      const checkpoints = new Set<string>();
+      const awaited = new Set<string>();
+      const network = [...(item.expect.http ?? []), ...(item.expect.ws ?? [])].map(({ id }) => id);
+      for (const step of steps) {
+        if ('await' in step) {
+          if (awaited.has(step.await)) invalid(`重复等待同一断言：${step.await}`);
+          if (
+            ![
+              ...network,
+              ...(item.expect.ui ?? []).map(({ id }) => id),
+              ...(item.expect.uiGroups ?? []).map(({ id }) => id),
+            ].includes(step.await)
+          )
+            invalid(`await 引用了不存在的断言：${step.await}`);
+          if (step.since && !checkpoints.has(step.since))
+            invalid(`await since 必须引用此前的检查点：${step.since}`);
+          const netIndex = network.indexOf(step.await);
+          if (netIndex >= 0 && network.slice(0, netIndex).some((id) => !awaited.has(id)))
+            invalid('有序网络断言必须按 HTTP、WS 配置顺序等待。');
+          awaited.add(step.await);
+          checkpoints.add(`${step.await}.passed`);
+          continue;
+        }
+        if (stepIds.has(step.id)) invalid('测试步骤 ID 重复。');
+        stepIds.add(step.id);
+        if ('action' in step) checkpoints.add(`${step.id}.dispatch`);
+        if ('runtime' in step) checkpoints.add(`${step.id}.ready`);
+        if ('selectOutcome' in step && !checkpoints.has(step.since))
+          invalid('selectOutcome 须引用此前的检查点。');
+      }
+    }
+    const result = {
       ...item,
+      action,
       mock: item.mock === undefined ? undefined : validateTestMock(item.mock),
-    };
-    const assertions = [...(item.expect.http ?? []), ...(item.expect.ws ?? []), ...(item.expect.ui ?? [])];
-    if (!assertions.length) invalid('Test Case 至少需要一项业务断言。');
+    } as TestCase;
+    const assertions = [
+      ...(item.expect.http ?? []),
+      ...(item.expect.ws ?? []),
+      ...(item.expect.ui ?? []),
+      ...(item.expect.uiGroups ?? []),
+    ];
+    if (!assertions.length && !item.outcomes?.length) invalid('Test Case 至少需要一项业务断言。');
     const assertionIds = new Set<string>();
-    for (const assertion of assertions) {
+    for (const assertion of [
+      ...assertions,
+      ...(item.outcomes ?? []).flatMap(({ when, ui, uiGroups }) => [
+        when,
+        ...(ui ?? []),
+        ...(uiGroups ?? []),
+      ]),
+    ]) {
       if (assertionIds.has(assertion.id)) invalid('测试断言 ID 重复。');
       assertionIds.add(assertion.id);
     }
@@ -282,11 +444,26 @@ export function validateTestDocument(value: unknown): TestDocument {
     for (const event of item.events ?? []) {
       if (eventIds.has(event.id)) invalid('事件 ID 重复。');
       eventIds.add(event.id);
-      if (!(item.expect.http ?? []).some((entry) => entry.id === event.after))
-        invalid('事件须关联一个 HTTP 断言。');
+      const afterHttp = (item.expect.http ?? []).some(({ id }) => id === event.after);
+      const afterUI =
+        version === 3 &&
+        [...(item.expect.ui ?? []), ...(item.expect.uiGroups ?? [])].some(({ id }) => id === event.after) &&
+        item.steps?.some((step) => 'await' in step && step.await === event.after);
+      if (!afterHttp && !afterUI) invalid('事件须关联 HTTP 断言，或 v3 steps 中显式等待的 UI 检查点。');
       parseJsonTemplate(event.text);
     }
     return result;
   });
-  return { version: 2, tests };
+  return { version, tests };
+}
+
+/** Scene snapshot dependencies, including cross-scene action steps. */
+export function testActionReferences(test: TestCase): ActionReference[] {
+  const refs = [
+    test.action,
+    ...(test.setup ?? []).map(({ action }) => action),
+    ...(test.steps ?? []).flatMap((step) => ('action' in step ? [step.action] : [])),
+    ...(test.outcomes ?? []).flatMap(({ action }) => (action ? [action] : [])),
+  ];
+  return [...new Map(refs.map((ref) => [JSON.stringify([ref.sceneId, ref.actionId]), ref])).values()];
 }

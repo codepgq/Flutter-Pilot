@@ -160,3 +160,26 @@ Admin 默认 `3102` 只提供前端，未进入托管 Context 的登录 POST 对
 
 - 已修复：Dart3.13的IsolateReload成功事件可仅含isolateGroup而无isolate，按单个isolate匹配会误报TIMEOUT。现预读Flutter isolateGroupId并按准确group或isolate确认，补回归测试及真实Flutter验证。
 - 已知边界：无源码变化时Flutter可能跳过VM reload事件；DAP返回也可能掩盖编译失败，因此保持completed=false并提示核对UI或IDE诊断，不声称成功、不自动重试。
+
+## 独立 Debug 批次的 App 停止确认（2026-12-12）
+
+- Flutter 3.47.8 的 iOS 模拟器实际出现逐例业务断言、宿主清理已完成，批末 `app.stop` 却未收到成功响应。机器进程退出和 VM 断开均不能单独证明 App 已停止；失败试验里看见过相同 Bundle ID 的 App 仍在模拟器运行。
+- iOS 专用示例配 `appId`：冷启动后以模拟器 Bundle ID 对应 PID 与本轮 VM `getVM.pid` 交叉确认；退出异常时只定向处理持有的同 PID App，退出后再检查进程状态。PID 变化、设备身份不一致、仍运行或查不清时保留锁和 `uncertain`，不自动复跑/换设备。故障批次留原报告，不改成通过。
+
+### iOS 系统弹窗同名无障碍节点（2026-12-12）
+
+- XCUITest 会同时在 Alert 与其 StaticText 暴露同一标题。按全树标题节点数量拒绝会误报歧义；改为在 SpringBoard 系统所有者校验后按匹配的 Alert 身份去重，并强制弹窗内两个系统按钮各唯一。仍拒绝两个独立 Alert 或重复按钮，不按文字单独点按。允许和拒绝均已在专用模拟器实测。
+- 模拟器并发启动时 `simctl spawn … launchctl list` 曾超过 5 秒，晚于 App 停止检查；在不放松 PID 交叉验证的前提下给独立状态检查 15 秒。App PID 或资源清理无法确认时保留租约与报告，不能按上一轮 PID 清理普通设备。
+
+- 独立外发监听验收使用临时 Flutter 工程时，机器协议以 `--no-pub` 启动，需要先离线执行 `flutter pub get` 生成该工程的 package config，不复用源工程生成的 Xcode 路径。HTTP Mock 的 `match.host` 对照 hostname，已存在的 Test Case HTTP `match.host` 对照 authority（包含非默认端口）；带独立端口的监听端按各自的匹配约定写入临时夹具，不能误把匹配超时解释为漏 Mock。
+
+### EXIO 干净 worktree：已禁用 SwiftPM 但 Xcode 仍解析 Swift 包（2026-12-12）
+
+- CLI 在首次 VM 握手前退出，两例均未执行。独立 `flutter build ios` 证实原生工程还引用 `FlutterGeneratedPluginSwiftPackage`，令 `xcodebuild -list` 尝试解析 SwiftPM。保持项目既定 CocoaPods 模式，清理残留工程引用及 scheme pre-action，在 App 子包执行锁定依赖解析再安装 CocoaPods；没有改全局 SDK 配置或依赖锁定版本。修复后专用模拟器预检通过，原失败证据保留；不据此推断业务 E2E 通过。
+
+
+### EXIO 真实控件与严格 Mock 联调（2026-12-12）
+
+- 页签的 Key 可见不代表其标签对应实际点击目标；新交易表单依赖已核对的默认限价、价格字段及最终 LIMIT 请求，不点击装饰性标签。包装的异步按钮可能只有 `onPressedAsync` 非空；要核验真实已注册的指针识别器，不绕过遮挡或禁用。
+- 一次资源编辑误把子树快照的局部变量用进 `inspect_key_issues` 分支，结果在真实 VM 编译报 `UI_UNAVAILABLE`；修复后用真实 Dart 模板测试、EXIO 上机均成功。关键模板改动不能只跑 TypeScript 测试；测试启动命令也须使用宿主需要的 Dart defines（EXIO `EXIO_ENV=dev`）。
+- EXIO 挂单在严格价格合同下发现 UI 把整串替换误删数字。先核对本轮脱敏故障及源码，修复宿主 formatter；不要扩大 Mock 规则来掩盖错误订单，也不要在结果未确认时自动点击。

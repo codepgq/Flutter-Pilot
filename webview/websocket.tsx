@@ -639,7 +639,12 @@ export function WebSocketPanel({
               </code>
               <p>
                 {rule.match.direction ? directions[rule.match.direction] : '双向消息'} ·{' '}
-                {rule.match.contains ? `包含「${rule.match.contains}」` : '匹配全部文本消息'}
+                {[
+                  rule.match.contains && `包含「${rule.match.contains}」`,
+                  rule.match.textEquals && '完整文本匹配',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || '匹配全部文本消息'}
               </p>
               <div className="ws-rule-actions">
                 <button
@@ -717,6 +722,7 @@ function RuleEditor({
   );
   const [direction, setDirection] = useState(rule.match.direction ?? '');
   const [contains, setContains] = useState(rule.match.contains ?? '');
+  const [textEquals, setTextEquals] = useState(rule.match.textEquals ?? '');
   const [action, setAction] = useState(rule.action.type);
   const [text, setText] = useState(rule.action.text ?? '');
   const [error, setError] = useState('');
@@ -757,6 +763,7 @@ function RuleEditor({
               ...(scope === 'url' ? { url } : { connectionId }),
               ...(direction ? { direction: direction as WsDirection } : {}),
               ...(contains ? { contains } : {}),
+              ...(textEquals ? { textEquals } : {}),
             },
             action: action === 'drop' ? { type: 'drop' } : { type: 'replace', text },
           },
@@ -855,6 +862,14 @@ function RuleEditor({
             value={contains}
             onChange={(e) => setContains(e.target.value)}
             placeholder="留空匹配全部文本消息"
+          />
+        </label>
+        <label>
+          完整文本（可选）
+          <textarea
+            aria-label="WS 完整文本"
+            value={textEquals}
+            onChange={(e) => setTextEquals(e.target.value)}
           />
         </label>
         <label>

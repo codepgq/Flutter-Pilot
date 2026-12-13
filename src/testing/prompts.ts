@@ -1,10 +1,36 @@
 /** Same-name prompts describe test authoring, execution and evidence boundaries. */
 export const testPromptPlans = {
+  list_debug_tests: {
+    topics: ['workflow'],
+    steps: [
+      '确定宿主项目 sessionId，读取已保存的独立测试套件、用例与默认设备。无需接入已有 App；只查定义，不自动重试启动。',
+      'Monorepo 仍以 .flutter-pilot 所在项目为入口，不以启动子包为项目；suites.json 可用 flutterRoot 选择包，entry 相对该包。',
+    ],
+  },
+  run_debug_suite: {
+    topics: ['workflow'],
+    steps: [
+      '先 list_debug_tests；使用已保存的套件/用例，确保指向专用测试设备。查询 get_debug_batch 直到终态，区分环境错误、业务失败和未确认；不自动重试。',
+      '套件可用 commonScenes 冻结公共启动 Mock。需要同连接模拟 WebSocket 回包时，在 network.wsReplyRules 引用明确的 outbound replace 规则；单帧可按 textEquals 精确匹配。',
+    ],
+  },
+  get_debug_batch: {
+    topics: ['workflow'],
+    steps: [
+      '按真实 batchId 查询项目内终态与逐例报告。没有在线运行器时仅有磁盘快照，不把 running 当成功；不自动重试。',
+    ],
+  },
+  cancel_debug_batch: {
+    topics: ['workflow'],
+    steps: [
+      '取消指定项目真实 batchId，随后 get_debug_batch 检查清理完成。取消不回滚已提交操作，不自动重试。',
+    ],
+  },
   list_tests: {
     topics: ['workflow'],
     steps: [
       '调用 list_tests 读取测试 ID、Scene 操作引用及 files.tests 准确路径；list_scene_actions 传入操作所属 sceneId 确认复用操作。缺文件返回空列表，由 Agent 文件工具增量保存，保留其他定义。',
-      '根据实际 API、WS 协议和控件编写测试。Scene 管环境和可复用操作，Test Case 管本轮关联断言；测试使用 version:2 和 action:{sceneId,actionId}，setup 使用同样的 action 引用；格式见 workflow 指南，示例 Key、URL 和字段不能直接当作真实协议。',
+      '根据实际 API、WS 协议和控件编写测试。Scene 管环境和可复用操作，Test Case 管本轮关联断言；version:2 保留 action:{sceneId,actionId}；有序 await、组合 UI、计数使用 version:3；格式见 workflow 指南，示例 Key、URL 和字段不能直接当作真实协议。',
     ],
   },
   run_test: {
@@ -12,6 +38,7 @@ export const testPromptPlans = {
     steps: [
       'Web 测试先 list_browser_pages，固定 target:{runtimeId,generation,pageId}，backend 省略或 auto。复用 Test Case v2 与 Web selectors；setup/主操作/Mock 共用冻结快照，所有步骤预检后再输入。同 Context 锁阻止环境修改；其他 Context 独立。HTTP 可断言 ruleId，响应提取的订单 ID 需同时关联 WS 和最终 UI。',
       '先 list_tests 选择已保存用例，list_scene_actions 传入 action.sceneId 核对操作参数、明确起始页面和登录账号。需要登录时显式配置 setup 操作并验证目标账号，不能把 Mock token 等同 App 已登录。',
+      '独立 Flutter Debug 批次与 v3 runtime 步骤不使用 IDE 或 MCP 的 run_test；构建 Pilot 后使用 npm run pilot-debug -- list/run/center --project DIR，详情见 testing 文档。',
       '调用 run_test 传 testId、字符串 inputs 和可选 backend。运行器在触发主流程前建立网络观察基线，持有操作权；临时 Scene 和有状态 Mock 不写入持久激活状态，结束恢复自身环境。',
       '保存 runId，使用 get_test_run 查询终态。事件必须等待指定本轮 HTTP 断言成功再注入，以同一 orderId 关联响应、WS 和订单行；仅存在 pending 或收到工具成功返回不能算通过。',
       '只有 passed 才报告测试通过，同时说明 Mock/真实后端范围。failed、环境错误、cancelled 或 uncertain 逐项报告证据和清理结果；不修改失败步骤后继续沿用原结论，不自动重试提交、注入或整个测试。',

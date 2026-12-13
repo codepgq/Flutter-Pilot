@@ -1,0 +1,1418 @@
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { z } from 'zod';
+import { AutomationController } from '../automation/controller';
+import { AutomationError } from '../automation/model';
+import { DeviceLease } from '../automation/lease';
+import { AutomationRuntime } from '../automation/runtime';
+import { NativeSession, WebDriverClient } from '../automation/native';
+import {
+  handleSystemPermission,
+  permissionPlanSchema,
+  permissionPackages,
+  matchesPermissionTitle,
+  type PermissionPlan,
+  type PermissionReceipt,
+  type PermissionState,
+} from './system-permission';
+import { SceneStore } from '../scenes';
+import { hash, readText } from '../scene-files';
+import type { SceneDocument } from '../scene-model';
+import { VmServiceClient } from '../vm/client';
+import { VmUiController } from '../vm/ui';
+import { composeScreenshot } from '../screenshot';
+import { renderDebugReport, type DebugScreenshot } from './debug-report';
+import { TestController, type TestRun } from './controller';
+import { FlutterMachine } from './flutter-machine';
+import { TestError, testActionReferences, validateTestDocument } from './model';
+import { compileTestMock } from './mock-model';
+import { TestStore } from './store';
+import { StrictHttp, runnerClock } from './strict-http';
+import { debugWsReplies, debugWsUrl } from './strict-ws';
+
+export { debugReportScriptHash, recoverDebugReport, offlineReportNote } from './debug-report';
+
+const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
+const spec = z
+  .object({
+    version: z.literal(1),
+    entry: z.string().min(1),
+    flutterRoot: z.string().min(1).default('.'),
+    flavor: id.optional(),
+    dartDefines: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(2048)).default({}),
+    startupTimeoutMs: z.number().int().min(1000).max(1200000).default(240000),
+    flutterBin: z.string().min(1).optional(),
+    device: z.string().min(1).max(200).optional(),
+    appId: z
+      .string()
+      .regex(/^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+$/)
+      .optional(),
+    androidAppId: z
+      .string()
+      .regex(/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/)
+      .optional(),
+    bridgeHost: z.enum(['127.0.0.1', '10.0.2.2']).optional(),
+    commonScenes: z.array(id).max(20).default([]),
+    network: z
+      .object({
+        wsEndpoints: z
+          .array(
+            z.string().transform((value, ctx) => {
+              try {
+                return debugWsUrl(value);
+              } catch {
+                ctx.addIssue({ code: 'custom', message: 'WS 夹具必须声明准确业务 URL。' });
+                return z.NEVER;
+              }
+            }),
+          )
+          .max(50)
+          .default([]),
+        wsReplyRules: z.array(id).max(50).default([]),
+        channels: z
+          .array(
+            z
+              .object({
+                id,
+                required: z.boolean().default(true),
+                source: z.enum(['client_factory', 'background_isolate', 'native_startup', 'webview']),
+              })
+              .strict(),
+          )
+          .max(50)
+          .default([]),
+      })
+      .strict()
+      .optional(),
+    reportAssertionValues: z.boolean().default(false),
+    reportScreenshots: z.boolean().default(false),
+    suites: z
+      .array(
+        z
+          .object({
+            id,
+            betweenCases: z.literal('hot_restart'),
+            commonScenes: z.array(id).max(20).default([]),
+            cases: z
+              .array(
+                z.union([
+                  id,
+                  z
+                    .object({
+                      testId: id,
+                      delayMs: z.number().int().min(0).max(5000).default(0),
+                      permissions: z.record(id, z.enum(['granted', 'denied'])).default({}),
+                      systemPermission: permissionPlanSchema.optional(),
+                    })
+                    .strict(),
+                ]),
+              )
+              .min(1)
+              .max(100),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(100),
+  })
+  .strict();
+const safeMessage = (error: unknown) =>
+  error instanceof TestError || error instanceof AutomationError
+    ? error.message
+    : '独立运行环境出错；核对 Flutter SDK、设备及配置。';
+
+type DefinitionFile = 'tests.json' | 'suites.json';
+const limit = 2 * 1024 * 1024;
+const configText = (root: string, file: DefinitionFile) => readText(root, file, limit);
+
+export async function readDebugProject(workspace: string, candidate?: { file: DefinitionFile; raw: string }) {
+  const root = await realpath(workspace),
+    project = join(root, '.flutter-pilot');
+  const manifest =
+    candidate?.file === 'suites.json' ? candidate.raw : await configText(project, 'suites.json');
+  if (!manifest || Buffer.byteLength(manifest) > limit)
+    throw new TestError('INVALID_SUITE', '缺少套件清单，或清单超过 2 MiB。');
+  const config = spec.parse(JSON.parse(manifest));
+  if (new Set(config.suites.map(({ id }) => id)).size !== config.suites.length)
+    throw new TestError('INVALID_SUITE', '套件 ID 重复。');
+  const wsReplyRules = config.network?.wsReplyRules ?? [];
+  if (new Set(wsReplyRules).size !== wsReplyRules.length)
+    throw new TestError('INVALID_SUITE', 'WS 应答规则 ID 重复。');
+  const channels = config.network?.channels ?? [];
+  if (
+    new Set(channels.map(({ id }) => id)).size !== channels.length ||
+    channels.some(({ id }) => ['http', 'ws'].includes(id))
+  )
+    throw new TestError('INVALID_SUITE', '网络通道 ID 重复，http 和 ws 保留给内置探针。');
+  const inside = (parent: string, path: string) => {
+    const local = relative(parent, path);
+    return local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local);
+  };
+  if (isAbsolute(config.flutterRoot) || isAbsolute(config.entry))
+    throw new TestError('INVALID_SUITE', 'Flutter 工作目录和测试入口必须位于项目内。');
+  const flutterRoot = await realpath(resolve(root, config.flutterRoot));
+  if (!inside(root, flutterRoot)) throw new TestError('INVALID_SUITE', 'Flutter 工作目录必须位于项目内。');
+  const entry = await realpath(resolve(flutterRoot, config.entry));
+  if (!inside(flutterRoot, entry) || !entry.endsWith('.dart'))
+    throw new TestError('INVALID_SUITE', '测试入口必须是 Flutter 工作目录内的 Dart 文件。');
+  const local = relative(flutterRoot, entry);
+  const tests =
+    candidate?.file === 'tests.json'
+      ? validateTestDocument(JSON.parse(candidate.raw))
+      : await new TestStore(project).read();
+  for (const suite of config.suites)
+    for (const item of suite.cases) {
+      const test = tests.tests.find(({ id }) => id === (typeof item === 'string' ? item : item.testId));
+      if (!test)
+        throw new TestError(
+          'INVALID_SUITE',
+          `套件 ${suite.id} 引用不存在的用例：${typeof item === 'string' ? item : item.testId}。`,
+        );
+      if (typeof item !== 'string' && item.systemPermission) {
+        const { id, trigger } = item.systemPermission;
+        if (Object.hasOwn(item.permissions, id))
+          throw new TestError('INVALID_SUITE', '同一权限不能同时使用系统交互和模拟夹具。');
+        if (trigger !== 'startup' && !test.steps?.some((step) => 'action' in step && step.id === trigger))
+          throw new TestError('INVALID_SUITE', '系统权限触发点必须是 startup 或已声明的 v3 action 步骤。');
+      }
+    }
+  return { root, project, flutterRoot, config, tests, entry: local };
+}
+
+export async function readDebugDefinitions(workspace: string) {
+  const root = join(await realpath(workspace), '.flutter-pilot');
+  const [tests, suites] = await Promise.all([
+    configText(root, 'tests.json'),
+    configText(root, 'suites.json'),
+  ]);
+  if (!tests || !suites) throw new TestError('INVALID_CONFIG', '需要已存在的套件和用例定义。');
+  const store = new SceneStore(root, join(root, '.debug-center-cache'));
+  await store.load();
+  const scenes = [];
+  for (let offset = 0; ; offset += 200) {
+    const page = store.listScenes({ limit: 200, offset });
+    scenes.push(...page.scenes);
+    if (scenes.length >= page.total) break;
+  }
+  const catalogue = scenes.map(({ id, name }) => ({
+    id,
+    name,
+    actions: store.getScene(id).actions.map(({ id, name }) => ({ id, name })),
+  }));
+  const config = spec.parse(JSON.parse(suites));
+  return {
+    tests: { raw: tests, revision: hash(tests) },
+    suites: { value: config.suites, revision: hash(suites) },
+    catalogue,
+    commonScenes: config.commonScenes,
+  };
+}
+
+/** Writes only project test definitions; browser edits cannot change the launch entry, SDK, or device. */
+export async function updateDebugDefinitions(workspace: string, request: unknown) {
+  const root = join(await realpath(workspace), '.flutter-pilot');
+  const patch = z
+    .discriminatedUnion('file', [
+      z
+        .object({
+          file: z.literal('tests.json'),
+          revision: z.string().regex(/^[a-f0-9]{64}$/),
+          raw: z.string(),
+        })
+        .strict(),
+      z
+        .object({
+          file: z.literal('suites.json'),
+          revision: z.string().regex(/^[a-f0-9]{64}$/),
+          suites: z.unknown(),
+        })
+        .strict(),
+    ])
+    .parse(request);
+  const scenes = new SceneStore(root, join(root, '.debug-center-cache'));
+  if (!(await readText(root, 'scenes/index.json')))
+    throw new TestError('INVALID_SCENE', '缺少 Scene 目录清单。');
+  return scenes.withFreshCatalogue(async () => {
+    const current = await configText(root, patch.file);
+    if (!current || hash(current) !== patch.revision)
+      throw new TestError('EDIT_CONFLICT', '定义已被修改，重新读取后再保存。');
+    const other = patch.file === 'tests.json' ? 'suites.json' : 'tests.json';
+    const otherBefore = await configText(root, other);
+    const raw =
+      patch.file === 'tests.json' ? patch.raw : text({ ...JSON.parse(current), suites: patch.suites });
+    if (Buffer.byteLength(raw) > limit) throw new TestError('INVALID_CONFIG', '定义超过 2 MiB。');
+    const parsed = await readDebugProject(workspace, { file: patch.file, raw });
+    // Reject dangling action or Mock references before the write, but do not load business bodies.
+    for (const id of parsed.config.commonScenes) scenes.getScene(id);
+    for (const test of parsed.tests.tests) {
+      for (const ref of testActionReferences(test)) await scenes.getAction(ref.sceneId, ref.actionId);
+      if (test.sceneId && !test.sceneId.includes('${')) scenes.getScene(test.sceneId);
+    }
+    const file = join(root, patch.file),
+      temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, raw, { mode: 0o600, flag: 'wx' });
+      if ((await configText(root, patch.file)) !== current || (await configText(root, other)) !== otherBefore)
+        throw new TestError('EDIT_CONFLICT', '定义已被修改，重新读取后再保存。');
+      await rename(temporary, file);
+    } finally {
+      await rm(temporary, { force: true });
+    }
+    return { revision: hash(raw) };
+  });
+}
+
+const bootstrap = 'ext.flutterPilot.bootstrap';
+const sdkCommand = promisify(execFile);
+function debugAutomation(resources: string) {
+  return new AutomationRuntime({
+    root: join(homedir(), '.flutter-pilot', 'debug-automation'),
+    resources: join(resources, 'automation'),
+  });
+}
+export async function prepareDebugPermissions(resources: string, signal?: AbortSignal) {
+  const runtime = debugAutomation(resources);
+  try {
+    return await runtime.setup(signal);
+  } finally {
+    await runtime.dispose();
+  }
+}
+async function probeDevice(flutter: string, root: string, device: string, signal: AbortSignal) {
+  const options = { cwd: root, signal, timeout: 30000, maxBuffer: 1024 * 1024 };
+  try {
+    const [available, sdk] = await Promise.all([
+      sdkCommand(flutter, ['devices', '--machine', '--device-timeout=6'], options),
+      sdkCommand(flutter, ['--version', '--machine'], options),
+    ]);
+    const target = JSON.parse(available.stdout).find(
+      (row: { id?: string }) => row.id?.toLowerCase() === device.toLowerCase(),
+    );
+    if (!target?.isSupported || !target.capabilities?.hotRestart)
+      throw new TestError('DEVICE_UNAVAILABLE', '未找到指定的精确设备 ID，或设备不支持 Debug 热重启。');
+    const version = JSON.parse(sdk.stdout);
+    return {
+      sdk: String(version.frameworkVersion ?? ''),
+      dart: String(version.dartSdkVersion ?? ''),
+      platform: String(target.targetPlatform ?? ''),
+      system: String(target.sdk ?? ''),
+      emulator: target.emulator === true,
+      deviceId: String(target.id),
+    };
+  } catch (error) {
+    if (error instanceof TestError) throw error;
+    throw new TestError('SDK_PREFLIGHT_FAILED', 'Flutter SDK 或设备枚举失败；检查 SDK 路径和设备连接。');
+  }
+}
+
+async function simulatorPid(device: string, appId: string) {
+  const { stdout } = await sdkCommand('xcrun', ['simctl', 'spawn', device, 'launchctl', 'list'], {
+    timeout: 15000,
+  });
+  const jobs = stdout
+    .split('\n')
+    .map((row) => row.trim().split(/\s+/))
+    .filter(([, , label]) => label === appId || label?.startsWith(`UIKitApplication:${appId}[`));
+  const pids = jobs
+    .map(([value]) => Number(value))
+    .filter((value) => Number.isSafeInteger(value) && value > 0);
+  if (pids.length > 1) throw new TestError('APP_ID_AMBIGUOUS', '模拟器上运行的 App PID 不唯一。');
+  return pids[0];
+}
+async function confirmSimulatorStop(owner: { device: string; appId: string; pid: number }) {
+  const running = await simulatorPid(owner.device, owner.appId);
+  if (!running) return;
+  if (running !== owner.pid)
+    throw new TestError('APP_OWNERSHIP_LOST', '模拟器上的 App PID 已变化，不终止其他会话。', true);
+  await sdkCommand('xcrun', ['simctl', 'terminate', owner.device, owner.appId], { timeout: 15000 });
+  if (await simulatorPid(owner.device, owner.appId))
+    throw new TestError('APP_STOP_UNCONFIRMED', '模拟器上的 App 停止未确认。', true);
+}
+
+const text = (value: unknown) => JSON.stringify(value, null, 2);
+async function save(file: string, value: string) {
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, value, { mode: 0o600, flag: 'wx' });
+    await rename(tmp, file);
+  } finally {
+    await rm(tmp, { force: true });
+  }
+}
+export interface DebugCaseReport {
+  testId: string;
+  status: TestRun['status'] | 'skipped';
+  generation?: number;
+  occurrence: string;
+  skippedReason?: string;
+  permissionFixture?: Record<string, 'granted' | 'denied'>;
+  systemPermission?: PermissionReceipt;
+  http?: { requests: number; mocked: number; transport: 'loopback-only' };
+  ws?: { connections: number; messages: number; transport: 'loopback-only' };
+  network?: {
+    generation: number;
+    channels: Array<{
+      id: string;
+      source: string;
+      required: boolean;
+      status: 'verified' | 'host_attested' | 'missing';
+    }>;
+    blockedEgress?: number;
+    coverage: 'registered-transports-only';
+  };
+  screenshots?: DebugScreenshot[];
+  skippedScreenshots?: number;
+  run?: TestRun;
+}
+export interface DebugBatchReport {
+  id: string;
+  status: 'running' | 'passed' | 'failed' | 'error' | 'uncertain' | 'cancelled';
+  startedAt: number;
+  suiteId?: string;
+  activeIndex?: number;
+  finishedAt?: number;
+  device: string;
+  coldStarts: number;
+  environment?: Awaited<ReturnType<typeof probeDevice>> & {
+    entryDigest: string;
+    locale?: string;
+    appId?: string;
+    gitCommit?: string;
+  };
+  configHash: string;
+  projectKey: string;
+  cases: DebugCaseReport[];
+  failure?: string;
+  cleanupFailures?: string[];
+  cleanup?: 'machine_confirmed' | 'simulator_confirmed' | 'unconfirmed';
+}
+
+export function debugSelection(
+  config: Awaited<ReturnType<typeof readDebugProject>>['config'],
+  tests: Awaited<ReturnType<typeof readDebugProject>>['tests'],
+  selection: { suite?: string; testId?: string },
+) {
+  const asCase = (item: (typeof config.suites)[number]['cases'][number], commonScenes: string[] = []) => ({
+    ...(typeof item === 'string'
+      ? { testId: item, delayMs: 0, permissions: {}, systemPermission: undefined }
+      : { ...item, systemPermission: item.systemPermission }),
+    commonScenes,
+  });
+  const testId = selection.testId;
+  let suite = config.suites.find(({ id }) => id === selection.suite);
+  if ((selection.suite && !suite) || (testId && !tests.tests.some(({ id }) => id === testId)))
+    throw new TestError('INVALID_SUITE', '指定套件或用例不存在。');
+  if (!testId) {
+    suite ??= config.suites.length === 1 ? config.suites[0] : undefined;
+    if (!suite) throw new TestError('INVALID_SUITE', '请选择一个已保存的测试套件。');
+    const { cases, commonScenes } = suite;
+    return { suite, cases: cases.map((item) => asCase(item, commonScenes)) };
+  }
+  const matches = (suite ? [suite] : config.suites).flatMap(({ cases, commonScenes }) =>
+    cases.map((item) => asCase(item, commonScenes)).filter((item) => item.testId === testId),
+  );
+  if (suite && !matches.length)
+    throw new TestError('INVALID_SUITE', `用例 ${testId} 不在套件 ${suite.id} 内。`);
+  if (matches.some((item) => !isDeepStrictEqual({ ...item }, { ...matches[0] })))
+    throw new TestError('FIXTURE_AMBIGUOUS', `用例 ${testId} 有多个不同环境；请指定含唯一夹具的套件。`);
+  return { suite, cases: [matches[0] ?? asCase(testId)] };
+}
+
+export async function runDebugSuite(options: {
+  workspace: string;
+  suite?: string;
+  testId?: string;
+  reportDir: string;
+  resources: string;
+  signal: AbortSignal;
+  flutterBin?: string;
+  device?: string;
+  onChange?: (report: DebugBatchReport) => void;
+  onControl?: (
+    control: { next(position: number, occurrence?: string): Promise<boolean> } | undefined,
+  ) => void;
+  batchId?: string;
+}) {
+  const { root, project, flutterRoot, config, tests, entry } = await readDebugProject(options.workspace);
+  const { suite, cases } = debugSelection(config, tests, options);
+  const flutter = options.flutterBin ?? config.flutterBin ?? 'flutter';
+  const device = options.device ?? config.device;
+  if (
+    !device ||
+    ['all', 'web-server', 'chrome', 'edge'].includes(device.toLowerCase()) ||
+    device.startsWith('-')
+  )
+    throw new TestError('DEVICE_REQUIRED', '请指定一个支持热重启的 Debug 设备 ID。');
+  const batch: DebugBatchReport = {
+    id: options.batchId ?? randomUUID(),
+    status: 'running',
+    device,
+    startedAt: Date.now(),
+    coldStarts: 0,
+    projectKey: hash(root),
+    suiteId: suite?.id,
+    configHash: createHash('sha256').update(text({ config, tests })).digest('hex'),
+    cases: cases.map(({ testId, permissions }) => ({
+      testId,
+      status: 'skipped',
+      occurrence: randomUUID(),
+      permissionFixture: permissions,
+    })),
+  };
+  const dir = join(options.reportDir, batch.id);
+  await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
+  await mkdir(dir, { mode: 0o700 });
+  let batchWrites = Promise.resolve();
+  const persist = () => {
+    const current = text(batch);
+    const write = batchWrites.then(() => save(join(dir, 'batch.json'), current));
+    batchWrites = write.catch(() => {});
+    return write;
+  };
+  const notify = () => {
+    try {
+      options.onChange?.(structuredClone(batch));
+    } catch {
+      /* detached UI */
+    }
+  };
+  await persist();
+  notify();
+  const leaseId = /^[a-f0-9-]{36}$/i.test(device) ? device.toLowerCase() : device;
+  const deviceLock = new DeviceLease(join(homedir(), '.flutter-pilot', 'automation', 'leases'));
+  const appLock = new DeviceLease(join(homedir(), '.flutter-pilot', 'test-app-leases'));
+  const vm = new VmServiceClient({ timeoutMs: 10000 });
+  const machine = new FlutterMachine(flutterRoot, flutter);
+  const http = new StrictHttp();
+  const ui = new VmUiController(vm, { templatePath: join(options.resources, 'vm', 'ui.dart.txt') });
+  const automationRuntime = debugAutomation(options.resources);
+  let permissionSession: NativeSession | undefined;
+  const automation = new AutomationController(automationRuntime, {
+    vmExecute: (tool, args) => ui.execute(tool, args),
+    vmInvalidate: () => ui.invalidate(),
+    vmConnected: () => !!vm.endpoint,
+    changed: () => {},
+  });
+  let snapshot: SceneDocument,
+    port: number,
+    isolate: string | undefined,
+    generation = 0,
+    readyRun: string | undefined,
+    activeRun: string | undefined;
+  let locksSafe = true,
+    saveError: unknown,
+    writes = Promise.resolve();
+  let index = 0;
+  const assertOwnership = async () => {
+    if (!(await deviceLock.verify()) || !(await appLock.verify())) {
+      locksSafe = false;
+      throw new TestError('DEVICE_LEASE_LOST', '本批次设备或 App 租约已丢失，停止派发。', true);
+    }
+  };
+  let sceneCache: string | undefined;
+  let androidOwner: { device: string; appId: string; pid: number } | undefined;
+  const confirmAndroidStop = async (owner: NonNullable<typeof androidOwner>) => {
+    const running = await automationRuntime.androidAppProcess(owner.device, owner.appId);
+    if (!running.length) return;
+    if (running.length !== 1 || running[0] !== owner.pid)
+      throw new TestError('APP_OWNERSHIP_LOST', 'Android App PID 已变化，不终止其他会话。', true);
+    const sdk =
+      process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? join(homedir(), 'Library/Android/sdk');
+    await sdkCommand(
+      join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb'),
+      ['-s', owner.device, 'shell', 'am', 'force-stop', owner.appId],
+      { timeout: 5000 },
+    );
+    if ((await automationRuntime.androidAppProcess(owner.device, owner.appId)).length)
+      throw new TestError('APP_STOP_UNCONFIRMED', 'Android App 停止未确认。', true);
+  };
+  let simulatorOwner: { device: string; appId: string; pid: number } | undefined;
+  const lastReceipt = new Map<number, string>();
+  let screenshotBytes = 0;
+  let controller: TestController;
+  const signal = options.signal;
+  const stopping = () => {
+    if (activeRun) controller.cancel(activeRun);
+  };
+  signal.addEventListener('abort', stopping);
+  const currentSignal = () => AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+  const isolateWithBootstrap = async (until: AbortSignal, prior?: string) => {
+    while (!until.aborted) {
+      const runtime = await vm.call<{ isolates: { id: string; isSystemIsolate?: boolean }[] }>('getVM');
+      const candidates = [];
+      for (const { id, isSystemIsolate } of runtime.isolates) {
+        if (isSystemIsolate || id === prior) continue;
+        const info = await vm
+          .call<{ extensionRPCs?: string[] }>('getIsolate', { isolateId: id })
+          .catch(() => undefined);
+        if (info?.extensionRPCs?.includes(bootstrap)) candidates.push(id);
+      }
+      if (candidates.length > 1)
+        throw new TestError('AMBIGUOUS_ISOLATE', '多个 isolate 注册了测试启动钩子。');
+      if (candidates[0]) return candidates[0];
+      await delay(50, undefined, { signal: until });
+    }
+    throw until.reason;
+  };
+  const bootstrapCall = (op: string, extra?: Record<string, string>) =>
+    vm.call<{
+      state: string;
+      generation?: string;
+      runId?: string;
+      channels?: string[];
+      blockedEgress?: number;
+      permissionState?: PermissionState;
+      locale?: string;
+    }>(bootstrap, { isolateId: isolate, op, ...extra });
+  const supervisePermission = async (
+    plan: PermissionPlan,
+    trigger: () => Promise<void>,
+    until: AbortSignal,
+  ) => {
+    const session = permissionSession;
+    if (!session)
+      throw new TestError('PERMISSION_UNAVAILABLE', '当前没有附着到本批次 App 的设备自动化会话。');
+    const { platform } = session.binding;
+    const owner = async (signal: AbortSignal): Promise<string> =>
+      platform === 'ios'
+        ? (await session.execute('mobile: activeAppInfo', {}, signal))?.bundleId
+        : await session.call('GET', '/appium/device/current_package', undefined, signal);
+    const windowOwner = (foreground: string, widgets: Array<{ packageName?: string; visible: boolean }>) => {
+      if (platform === 'ios') return foreground;
+      // Activity current_package may report the app under the system overlay.
+      const owners = [
+        ...new Set(
+          widgets.flatMap(({ packageName, visible }) =>
+            visible && packageName && permissionPackages.has(packageName) ? [packageName] : [],
+          ),
+        ),
+      ];
+      return owners.length === 1 ? owners[0] : owners.length > 1 ? '' : foreground;
+    };
+    await handleSystemPermission(
+      plan,
+      {
+        platform,
+        read: async (signal) => {
+          signal.throwIfAborted();
+          const status = (await bootstrapCall('permission', { permission: plan.id })).permissionState;
+          signal.throwIfAborted();
+          return status ?? 'unsupported';
+        },
+        observe: async (signal) => {
+          const first = await owner(signal);
+          const frame = await session.snapshot(signal, true);
+          const last = await owner(signal);
+          const stable = first === last;
+          const expected = plan[platform]!;
+          const confirmed = stable ? windowOwner(first, frame.widgets) : '';
+          const system =
+            platform === 'ios' ? confirmed === 'com.apple.springboard' : permissionPackages.has(confirmed);
+          const label = (node: { text?: string; semantics?: string }, value: string) =>
+            [node.text, node.semantics].includes(value);
+          return {
+            owner: confirmed,
+            nodes: frame.widgets,
+            debug: {
+              owner: stable ? (system ? 'system' : 'other') : 'changed',
+              alerts: frame.widgets.filter(({ type }) => type === 'XCUIElementTypeAlert').length,
+              titleMatched: frame.widgets.some(({ text, semantics }) =>
+                [text, semantics].some((value) => matchesPermissionTitle(value, expected.title, platform)),
+              ),
+              choicesMatched: [expected.allow, expected.deny].filter((choice) =>
+                frame.widgets.some((node) =>
+                  platform === 'ios' ? label(node, choice) : node.resourceId?.endsWith(`:id/${choice}`),
+                ),
+              ).length,
+            },
+          };
+        },
+        click: async (observation, button, signal) => {
+          const frame = await session.snapshot(signal, true);
+          if (
+            !frame.widgets.some(({ ref }) => ref === button.ref) ||
+            windowOwner(await owner(signal), frame.widgets) !== observation.owner
+          )
+            throw new TestError('PERMISSION_DIALOG_CHANGED', '系统弹窗在点击前已变化。');
+          const target = await session.element(button, signal);
+          signal.throwIfAborted();
+          await session.call('POST', `/element/${target}/click`, {}, signal);
+        },
+        update: (receipt) => {
+          batch.cases[index].systemPermission = receipt;
+          changed();
+        },
+      },
+      trigger,
+      until,
+    );
+  };
+  let requiresWs = false;
+  let bridgeHost: '127.0.0.1' | '10.0.2.2' = '127.0.0.1';
+  const initialize = async (runId: string, until: AbortSignal, prior?: string) => {
+    isolate = await isolateWithBootstrap(until, prior);
+    until.throwIfAborted();
+    const targetGeneration = String(++generation);
+    const result = await bootstrapCall('prepare', {
+      runId,
+      generation: targetGeneration,
+      url: `http://${bridgeHost}:${port}/fixture`,
+      token: http.token!,
+      permissions: JSON.stringify(cases[index].permissions),
+      wsEnabled: String(requiresWs),
+    });
+    if (!['preparing', 'adapter_ready'].includes(result.state))
+      throw new TestError('BOOTSTRAP_REFUSED', '测试入口未接受本轮环境。');
+    while (!until.aborted) {
+      const state = await bootstrapCall('status');
+      until.throwIfAborted();
+      if (state.state === 'error') throw new TestError('BOOTSTRAP_FAILED', '宿主 App 初始化失败。');
+      if (['adapter_ready', 'ready'].includes(state.state)) {
+        if (state.generation !== targetGeneration || state.runId !== runId)
+          throw new TestError('BOOTSTRAP_MISMATCH', '启动握手代次或用例 ID 不匹配。');
+        if (batch.environment && state.locale && /^[A-Za-z0-9_.@-]{1,70}$/.test(state.locale))
+          batch.environment.locale = state.locale;
+        const known = new Set(state.channels ?? []);
+        const custom = config.network?.channels ?? [];
+        const network: NonNullable<DebugCaseReport['network']> = {
+          generation,
+          coverage: 'registered-transports-only',
+          blockedEgress: state.blockedEgress,
+          channels: [
+            {
+              id: 'http',
+              source: 'loopback_probe',
+              required: true,
+              status: known.has('http') && http.verified ? 'verified' : 'missing',
+            },
+            ...(requiresWs
+              ? [
+                  {
+                    id: 'ws',
+                    source: 'loopback_probe',
+                    required: true,
+                    status:
+                      known.has('ws') && http.ws.verified ? ('verified' as const) : ('missing' as const),
+                  },
+                ]
+              : []),
+            ...custom.map(({ id, source, required }) => ({
+              id,
+              source,
+              required,
+              status:
+                known.has(id) && http.channelVerified(id)
+                  ? ('verified' as const)
+                  : known.has(id)
+                    ? ('host_attested' as const)
+                    : ('missing' as const),
+            })),
+          ],
+        };
+        batch.cases[index].network = network;
+        const missing = network.channels
+          .filter(({ required, status }) => required && status !== 'verified')
+          .map(({ id }) => id);
+        if (missing.length)
+          throw new TestError('CHANNEL_MISSING', `必需测试通道未就绪：${missing.join(', ')}。`);
+        if (state.state === 'adapter_ready') {
+          const startBusiness = async () => {
+            const started = await bootstrapCall('start', {
+              requiredChannels: JSON.stringify(
+                network.channels.filter(({ required }) => required).map(({ id }) => id),
+              ),
+            });
+            if (!['starting', 'ready'].includes(started.state))
+              throw new TestError('BOOTSTRAP_REFUSED', '宿主拒绝启动业务。');
+          };
+          const plan = cases[index].systemPermission;
+          if (!prior && plan?.trigger === 'startup') await supervisePermission(plan, startBusiness, until);
+          else if (plan?.trigger === 'startup' && !batch.cases[index].systemPermission)
+            await supervisePermission(plan, startBusiness, until);
+          else await startBusiness();
+        } else {
+          http.ready();
+          readyRun = runId;
+          return;
+        }
+      }
+      await delay(50, undefined, { signal: until });
+    }
+    throw until.reason;
+  };
+  const finish = async () => {
+    readyRun = undefined;
+    const records = http.records();
+    if (batch.cases[index])
+      batch.cases[index].http = {
+        requests: records.length,
+        mocked: records.filter(({ mocked }) => mocked).length,
+        transport: 'loopback-only',
+      };
+    batch.cases[index].ws = {
+      connections: http.ws.opened,
+      messages: http.ws.records().length,
+      transport: 'loopback-only',
+    };
+    const wsRecords = http.ws.records();
+    http.finish(); // Revoke transports before awaiting report persistence or draining tasks.
+    const evidence = save(
+      join(dir, `${index + 1}.evidence.json`),
+      text({
+        caseRunId: activeRun ?? controller.snapshot.activeRunId,
+        clock: 'runner_monotonic_ms',
+        http: records.map(
+          ({
+            id,
+            method,
+            generation,
+            sequence,
+            mocked,
+            requestRuleId,
+            response,
+            startedAt,
+            duration,
+            error,
+          }) => ({
+            id,
+            method,
+            generation,
+            sequence,
+            mocked,
+            ruleId: requestRuleId,
+            status: response?.status,
+            startedAt,
+            duration,
+            error,
+          }),
+        ),
+        ws: wsRecords.map(
+          ({ id, generation, sequence, connectionId, direction, outcome, timestamp, ruleId }) => ({
+            id,
+            generation,
+            sequence,
+            connectionId,
+            direction,
+            outcome,
+            timestamp,
+            ruleId,
+          }),
+        ),
+      }),
+    );
+    void evidence.catch(() => {});
+    if (!isolate) return evidence;
+    const result = await bootstrapCall('finish').catch(() => undefined);
+    await evidence;
+    if (result?.state !== 'closed')
+      throw new TestError('TEARDOWN_UNCONFIRMED', '宿主数据空间清理未确认。', true);
+    const coverage = batch.cases[index].network;
+    if (coverage) coverage.blockedEgress = result.blockedEgress;
+    if (typeof result.blockedEgress === 'number' && result.blockedEgress > 0)
+      throw new TestError(
+        'EGRESS_BLOCKED',
+        `发现 ${result.blockedEgress} 次未接入夹具通道的 Dart HTTP 外发尝试，已阻断。`,
+      );
+  };
+  const changed = () => {
+    const id = controller.snapshot.activeRunId ?? activeRun;
+    if (!id) return;
+    const run = controller.get(id).run;
+    const item = batch.cases[index];
+    item.status = run.status;
+    if (generation) item.generation = generation;
+    item.run = run;
+    notify();
+    const file = join(dir, `${index + 1}.json`);
+    const receipt = text(item);
+    if (lastReceipt.get(index) === receipt) return;
+    lastReceipt.set(index, receipt);
+    const timeline = join(dir, `${index + 1}.jsonl`);
+    const event = JSON.stringify({
+      at: Date.now(),
+      runId: run.runId,
+      generation,
+      status: run.status,
+      step: [...run.steps].reverse().find((step) => step.status !== 'pending')?.path,
+      assertions: run.assertions.map(({ id, status }) => ({ id, status })),
+      failure: run.failure?.code,
+      screenshots: item.screenshots?.map(({ file, status }) => ({ file, status })),
+    });
+    writes = writes
+      .then(async () => {
+        await appendFile(timeline, `${event}\n`, { mode: 0o600 });
+        await save(file, receipt);
+      })
+      .catch((error) => {
+        saveError ??= error;
+      });
+  };
+  controller = new TestController({ read: async () => tests } as TestStore, {
+    loadScenes: async () => snapshot,
+    preflight: ({ steps }) => {
+      for (const { args } of steps)
+        for (const sel of [
+          args.selector,
+          args.to && (args.to as { selector?: unknown }).selector,
+          args.targetSelector,
+        ])
+          if (
+            sel &&
+            ((sel as { source?: string }).source !== 'flutter' ||
+              (sel as { key?: unknown }).key === undefined)
+          )
+            throw new TestError(
+              'INVALID_SELECTOR',
+              '独立运行器要求显式 Flutter ValueKey；不使用坐标或文字回退。',
+            );
+      if (steps.some(({ args }) => args.point))
+        throw new TestError('INVALID_SELECTOR', '独立运行器的已保存动作不支持坐标。');
+    },
+    omitUiEvidence: true,
+    reportAssertionValues: config.reportAssertionValues,
+    screenshotEvidence: config.reportScreenshots
+      ? async (run, assertion, caseSignal) => {
+          const item = batch.cases[index];
+          if (
+            !assertion &&
+            run.status === 'passed' &&
+            item.screenshots?.some(({ status }) => status === 'saved')
+          )
+            return;
+          if (signal.aborted) return;
+          item.screenshots ??= [];
+          // Keep the last slot for a failure, even when a case has many UI checkpoints.
+          if (item.screenshots.length >= (assertion ? 5 : 6)) {
+            item.skippedScreenshots = (item.skippedScreenshots ?? 0) + 1;
+            return;
+          }
+          const receipt: DebugScreenshot = {
+            status: 'unavailable',
+            at: Date.now(),
+            generation: generation || undefined,
+            runId: run.runId,
+            checkpoint: assertion ? 'assertion' : run.failure ? 'failure' : 'case_end',
+            assertionId: assertion?.id,
+            snapshotId: assertion?.evidence?.snapshotId,
+            step: run.failure
+              ? [...run.steps].reverse().find(({ status }) => status !== 'pending')?.path
+              : undefined,
+            failureCode: run.failure?.code,
+          };
+          const until = AbortSignal.any([
+            signal,
+            ...(caseSignal ? [caseSignal] : []),
+            AbortSignal.timeout(2500),
+          ]);
+          try {
+            if (
+              readyRun !== run.runId ||
+              !isolate ||
+              !vm.endpoint ||
+              !(await deviceLock.verify()) ||
+              !(await appLock.verify())
+            ) {
+              receipt.reason = 'UI_UNAVAILABLE';
+              return;
+            }
+            if (screenshotBytes >= 64 * 1024 * 1024) {
+              receipt.reason = 'REPORT_LIMIT';
+              return;
+            }
+            const result = await ui.execute('take_screenshot', { mode: 'screen' }, until);
+            until.throwIfAborted();
+            if (!result.ok) {
+              receipt.reason = result.code ?? 'CAPTURE_FAILED';
+              return;
+            }
+            const png = composeScreenshot(result);
+            if (png.length > 2 * 1024 * 1024 || screenshotBytes + png.length > 64 * 1024 * 1024) {
+              receipt.reason = 'REPORT_LIMIT';
+              return;
+            }
+            const file = `${index + 1}.screen-${item.screenshots.length + 1}.png`;
+            await writeFile(join(dir, file), png, { mode: 0o600, flag: 'wx' });
+            screenshotBytes += png.length;
+            Object.assign(receipt, { status: 'saved', file, width: result.width, height: result.height });
+          } catch {
+            receipt.reason = until.aborted ? 'CAPTURE_INTERRUPTED' : 'CAPTURE_FAILED';
+          } finally {
+            item.screenshots.push(receipt);
+            changed();
+          }
+        }
+      : undefined,
+    acquire: async () => {},
+    release: async () => {},
+    changed,
+    prepare: async (runId, sceneId, mock, requirements, _snapshot, caseSignal) => {
+      await assertOwnership();
+      const selected = [
+        ...new Set([...config.commonScenes, ...cases[index].commonScenes, ...(sceneId ? [sceneId] : [])]),
+      ];
+      const layers = selected.map((id) => {
+        const scene = snapshot.scenes.find((scene) => scene.id === id);
+        if (!scene) throw new TestError('INVALID_SCENE', '指定 Mock Scene 不存在。');
+        return scene;
+      });
+      const fail = (failure: TestError) => controller.failActive(failure);
+      http.plan(
+        runId,
+        [
+          ...layers.flatMap(({ httpRules }) => httpRules),
+          ...(mock ? compileTestMock(mock, runId) : []),
+        ].filter(({ enabled }) => enabled),
+        cases[index].delayMs,
+        fail,
+        config.network?.channels.map(({ id }) => id),
+      );
+      const wsRules = layers.flatMap(({ wsRules }) => wsRules).filter(({ enabled }) => enabled);
+      requiresWs = requirements.ws || wsRules.length > 0;
+      if (requiresWs)
+        http.ws.plan(
+          http.token!,
+          config.network?.wsEndpoints ?? [],
+          wsRules,
+          fail,
+          http.sequence,
+          config.network?.wsReplyRules,
+        );
+      const until = AbortSignal.any([currentSignal(), ...(caseSignal ? [caseSignal] : [])]);
+      if (!isolate) {
+        await initialize(runId, until);
+      } else {
+        const previous = isolate;
+        ui.invalidate();
+        try {
+          await machine.restart(true, until);
+          await initialize(runId, until, previous);
+        } catch (error) {
+          if (caseSignal?.aborted) throw caseSignal.reason;
+          throw new TestError('RESTART_UNCONFIRMED', '例间热重启或新代次握手未确认，不运行后续用例。', true);
+        }
+      }
+    },
+    runtime: async (action, actionSignal, timeoutMs) => {
+      await assertOwnership();
+      const until = AbortSignal.any([actionSignal, signal, AbortSignal.timeout(timeoutMs)]);
+      const previous = isolate;
+      const start = performance.now();
+      let acknowledged: number;
+      if (action === 'hot_restart') {
+        readyRun = undefined;
+        const state = await bootstrapCall('quiesce');
+        if (state.state !== 'quiesced')
+          throw new TestError('RESTART_UNCONFIRMED', '旧代次宿主后台任务未确认结束。', true);
+        if (state.blockedEgress)
+          throw new TestError('EGRESS_BLOCKED', '热重启前发现未接入夹具通道的 Dart HTTP 外发尝试，已阻断。');
+        http.rotate();
+        ui.invalidate();
+        await machine.restart(true, until);
+        acknowledged = performance.now();
+        if (!activeRun) throw new TestError('BOOTSTRAP_MISMATCH', '运行代次不存在。');
+        await initialize(activeRun, until, previous);
+      } else {
+        await machine.restart(false, until);
+        acknowledged = performance.now();
+        const state = await bootstrapCall('status');
+        if (state.state !== 'ready' || state.generation !== String(generation))
+          throw new TestError('RELOAD_UNCONFIRMED', '热重载后原 isolate 未确认。');
+        until.throwIfAborted();
+      }
+      return { commandMs: acknowledged - start, readyMs: performance.now() - acknowledged };
+    },
+    cleanup: finish,
+    aroundAction: async (stepId, execute, signal) => {
+      const plan = cases[index].systemPermission;
+      if (plan?.trigger === stepId) await supervisePermission(plan, execute, signal);
+      else await execute();
+    },
+    execute: async (_runId, tool, args, actionSignal) => {
+      await assertOwnership();
+      return automation.execute(tool, { ...args, backend: 'flutter' }, actionSignal);
+    },
+    baseline: async () => ({ at: runnerClock(), httpIds: [], wsIds: [] }),
+    clock: async () => runnerClock(),
+    http: async () => http.records(),
+    ws: async () => http.ws.records(),
+    injectWs: (url, text, signal) => http.ws.inject(url, text, signal),
+  });
+  try {
+    await deviceLock.acquire(leaseId);
+    await appLock.acquire(root);
+    sceneCache = await mkdtemp(join(tmpdir(), 'pilot-debug-scenes-'));
+    const store = new SceneStore(project, sceneCache);
+    await store.load();
+    const selected = tests.tests.filter((item) => cases.some(({ testId }) => testId === item.id));
+    const commonScenes = [
+      ...new Set([...config.commonScenes, ...cases.flatMap((item) => item.commonScenes)]),
+    ];
+    const ids = [
+      ...new Set([
+        ...commonScenes,
+        ...selected.flatMap((test) => [
+          ...testActionReferences(test).map(({ sceneId }) => sceneId),
+          ...(test.sceneId ? [test.sceneId] : []),
+        ]),
+      ]),
+    ];
+    for (const id of ids) {
+      if (id.includes('${'))
+        throw new TestError('INVALID_SCENE', '独立批次的 Scene ID 必须在冻结前确定，不能使用运行时模板。');
+      store.getScene(id);
+    }
+    const frozen = await store.exportPackage(ids);
+    await rm(sceneCache, { recursive: true, force: true });
+    sceneCache = undefined;
+    snapshot = { version: 1, activeSceneId: null, scenes: frozen.scenes };
+    batch.configHash = createHash('sha256').update(batch.configHash).update(text(snapshot)).digest('hex');
+    const fixtureIds = new Set([
+      ...commonScenes,
+      ...selected.flatMap(({ sceneId }) => (sceneId ? [sceneId] : [])),
+    ]);
+    for (const scene of snapshot.scenes.filter(({ id }) => fixtureIds.has(id))) {
+      if (
+        scene.httpRules.some(
+          (rule) =>
+            rule.enabled &&
+            (!rule.mock || rule.dynamic || rule.redirect || rule.request || rule.response || rule.breakpoint),
+        )
+      )
+        throw new TestError(
+          'UNSUPPORTED_FIXTURE',
+          '独立 HTTP 仅支持直接 Mock 响应，不支持外发、重定向或断点。',
+        );
+    }
+    for (const item of selected) {
+      for (const { selector } of [
+        ...(item.expect.ui ?? []),
+        ...(item.outcomes ?? []).flatMap(({ ui }) => ui ?? []),
+      ])
+        if (selector.source !== 'flutter' || selector.key === undefined)
+          throw new TestError('INVALID_SELECTOR', `用例 ${item.id} 的 UI 断言须使用明确的 Flutter Key。`);
+      const used = cases.find(({ testId }) => testId === item.id)!;
+      const layers = [
+        ...new Set([...config.commonScenes, ...used.commonScenes, ...(item.sceneId ? [item.sceneId] : [])]),
+      ];
+      const activeScenes = snapshot.scenes.filter(({ id }) => layers.includes(id));
+      const wsRules = activeScenes.flatMap(({ wsRules }) => wsRules).filter(({ enabled }) => enabled);
+      if (
+        (wsRules.length ||
+          item.expect.ws?.length ||
+          item.events?.length ||
+          item.outcomes?.some(({ when }) => !('match' in when))) &&
+        !config.network?.wsEndpoints.length
+      )
+        throw new TestError(
+          'CHANNEL_MISSING',
+          `用例 ${item.id} 需要在 network.wsEndpoints 声明 WS 业务地址。`,
+        );
+      debugWsReplies(new Set(config.network?.wsEndpoints ?? []), wsRules, config.network?.wsReplyRules ?? []);
+      for (const [index, rule] of wsRules.entries())
+        if (
+          wsRules
+            .slice(index + 1)
+            .some(
+              (candidate) =>
+                candidate.priority === rule.priority && isDeepStrictEqual(candidate.match, rule.match),
+            )
+        )
+          throw new TestError(
+            'MOCK_CONFLICT',
+            `用例 ${item.id} 含相同匹配条件与优先级的 WS 规则：${rule.id}。`,
+          );
+      const rules = activeScenes.flatMap(({ httpRules }) => httpRules).filter(({ enabled }) => enabled);
+      for (const [index, rule] of rules.entries())
+        if (
+          rules
+            .slice(index + 1)
+            .some(
+              (candidate) =>
+                candidate.priority === rule.priority &&
+                isDeepStrictEqual(candidate.match, rule.match) &&
+                !(
+                  candidate.scenario &&
+                  rule.scenario &&
+                  candidate.scenario.id === rule.scenario.id &&
+                  candidate.scenario.when !== rule.scenario.when
+                ),
+            )
+        )
+          throw new TestError(
+            'MOCK_CONFLICT',
+            `用例 ${item.id} 含相同匹配条件与优先级的 HTTP 规则：${rule.id}。`,
+          );
+      await controller.validate(item.id, 'flutter');
+    }
+    const environment = await probeDevice(flutter, flutterRoot, device, signal);
+    const platform =
+      environment.platform === 'ios'
+        ? 'ios'
+        : environment.platform.startsWith('android')
+          ? 'android'
+          : undefined;
+    const appId = platform === 'android' ? (config.androidAppId ?? config.appId) : config.appId;
+    bridgeHost = config.bridgeHost ?? (platform === 'android' ? '10.0.2.2' : '127.0.0.1');
+    if (platform === 'android' && (!environment.emulator || bridgeHost !== '10.0.2.2'))
+      throw new TestError('BRIDGE_UNREACHABLE', 'Android 当前仅支持模拟器回环 10.0.2.2。');
+    if (platform === 'ios' && !environment.emulator)
+      throw new TestError('BRIDGE_UNREACHABLE', 'iOS 真机的独立 Mock 传输尚未接入。');
+    if (platform === 'ios' && appId && (await simulatorPid(environment.deviceId, appId)))
+      throw new TestError('APP_ALREADY_RUNNING', '指定模拟器上已有该 App 会话；独立 runner 不接管。');
+    if (
+      platform === 'android' &&
+      appId &&
+      (await automationRuntime.androidAppProcess(environment.deviceId, appId, signal)).length
+    )
+      throw new TestError('APP_ALREADY_RUNNING', '指定 Android 设备上已有该 App 会话；独立 runner 不接管。');
+    const systemPlans = cases.flatMap(({ systemPermission }) => (systemPermission ? [systemPermission] : []));
+    if (systemPlans.length) {
+      if (!environment.emulator || !appId || !platform || systemPlans.some((plan) => !plan[platform]))
+        throw new TestError(
+          'PERMISSION_PLATFORM',
+          '真实权限用例需要配置 appId、当前 iOS/Android 模拟器及本平台的弹窗选择器。',
+        );
+      if (!(await automationRuntime.inspect(false)).installed)
+        throw new TestError(
+          'PERMISSION_UNAVAILABLE',
+          '请先运行 pilot-debug prepare-permissions 准备私有 Appium 驱动。',
+        );
+      await automationRuntime.checkPlatform(platform);
+    }
+    const gitCommit = await sdkCommand('git', ['rev-parse', '--verify', 'HEAD'], {
+      cwd: root,
+      timeout: 3000,
+      maxBuffer: 4096,
+    }).then(
+      ({ stdout }) => (/^[a-f0-9]{40,64}$/.test(stdout.trim()) ? stdout.trim() : undefined),
+      () => undefined,
+    );
+    batch.environment = {
+      ...environment,
+      gitCommit,
+      appId,
+      entryDigest: createHash('sha256')
+        .update(await readFile(join(flutterRoot, entry)))
+        .digest('hex'),
+    };
+    await save(
+      join(dir, 'definition.json'),
+      text({
+        version: 1,
+        configHash: batch.configHash,
+        testDocumentVersion: tests.version,
+        suiteId: suite?.id,
+        entry: config.entry,
+        commonScenes: config.commonScenes,
+        caseOrder: cases.map(({ testId, delayMs, permissions, systemPermission }) => ({
+          testId,
+          delayMs,
+          permissions,
+          systemPermission: systemPermission && {
+            id: systemPermission.id,
+            choice: systemPermission.choice,
+            trigger: systemPermission.trigger,
+            initial: systemPermission.initial,
+          },
+        })),
+        // Do not serialize launch environment, body fixtures or literal parameter defaults into reports.
+        redaction: 'structure-only: omitted literals, headers and bodies',
+        reportScreenshots: config.reportScreenshots,
+        tests: selected.map((test) => ({
+          id: test.id,
+          sceneId: test.sceneId,
+          actions: testActionReferences(test),
+          steps: test.steps?.map((step) =>
+            'inputs' in step ? { ...step, inputs: Object.keys(step.inputs ?? {}) } : step,
+          ),
+          expectations: Object.fromEntries(
+            Object.entries(test.expect).map(([kind, assertions]) => [kind, assertions.map(({ id }) => id)]),
+          ),
+          outcomes: test.outcomes?.map(({ id }) => id),
+        })),
+        scenes: snapshot.scenes.map(({ id, actions, httpRules, wsRules }) => ({
+          id,
+          digest: hash(text({ actions, httpRules, wsRules })),
+          actions: actions?.map(({ id }) => id),
+          http: httpRules.map(({ id }) => id),
+          ws: wsRules.map(({ id }) => id),
+        })),
+      }),
+    );
+    port = await http.start();
+    signal.throwIfAborted();
+    batch.coldStarts++;
+    await persist();
+    notify();
+    const endpoint = await machine.start(
+      entry,
+      environment.deviceId,
+      AbortSignal.any([signal, AbortSignal.timeout(config.startupTimeoutMs)]),
+      { flavor: config.flavor, dartDefines: config.dartDefines },
+    );
+    await vm.connect(endpoint);
+    await vm.call('streamListen', { streamId: 'Extension' });
+    if (environment.platform === 'ios' && environment.emulator && appId) {
+      const pid = await simulatorPid(environment.deviceId, appId);
+      if (!pid || pid !== (await vm.call<{ pid?: number }>('getVM')).pid)
+        throw new TestError('APP_ID_MISMATCH', '配置的 App Bundle ID 与本轮 VM 进程不一致。');
+      simulatorOwner = { device: environment.deviceId, appId: appId, pid };
+    }
+    if (platform === 'android' && appId) {
+      const pid = (await vm.call<{ pid?: number }>('getVM')).pid;
+      if (
+        !pid ||
+        !(await automationRuntime.androidAppProcess(environment.deviceId, appId, signal)).includes(pid)
+      )
+        throw new TestError('APP_ID_MISMATCH', '配置的 Android App 与本轮 VM 进程不一致。');
+      androidOwner = { device: environment.deviceId, appId, pid };
+    }
+    if (systemPlans.length && platform) {
+      const pid = (await vm.call<{ pid?: number }>('getVM')).pid;
+      try {
+        permissionSession = new NativeSession(
+          { deviceId: environment.deviceId, appId: appId!, platform, kind: 'simulator' },
+          new WebDriverClient(await automationRuntime.start(signal)).request,
+        );
+        await permissionSession.connect(signal);
+        if (!(await permissionSession.foreground(signal, pid)))
+          throw new TestError('APP_NOT_FOREGROUND', '无法确认本批次 App 位于指定设备前台。');
+        if (platform === 'ios')
+          await permissionSession.call(
+            'POST',
+            '/appium/settings',
+            { settings: { respectSystemAlerts: true } },
+            signal,
+          );
+      } catch (error) {
+        if (error instanceof TestError) throw error;
+        throw new TestError('PERMISSION_UNAVAILABLE', '无法附着本批次 App；检查 Appium 及设备自动化诊断。');
+      }
+    }
+    options.onControl?.({
+      next: async (position, occurrence) => {
+        if (
+          signal.aborted ||
+          batch.status !== 'running' ||
+          !Number.isInteger(position) ||
+          position <= index ||
+          position >= cases.length ||
+          (occurrence !== undefined && batch.cases[position]?.occurrence !== occurrence)
+        )
+          return false;
+        const [next] = cases.splice(position, 1);
+        const [report] = batch.cases.splice(position, 1);
+        cases.splice(index + 1, 0, next);
+        batch.cases.splice(index + 1, 0, report);
+        // Persist the same queue snapshot readers use after an interruption.
+        await persist();
+        notify();
+        return true;
+      },
+    });
+    for (index = 0; index < cases.length; index++) {
+      signal.throwIfAborted();
+      batch.activeIndex = index;
+      await persist();
+      const result = await controller.start(cases[index].testId, {}, 'flutter');
+      activeRun = result.runId;
+      if (signal.aborted) stopping();
+      changed();
+      await controller.waitForIdle();
+      changed();
+      activeRun = undefined;
+      await assertOwnership();
+      await writes;
+      if (saveError) throw saveError;
+      const item = batch.cases[index];
+      if (item.status !== 'passed' && !(item.status === 'failed' && item.run?.cleanup.status === 'completed'))
+        break;
+    }
+    const statuses = batch.cases.map(({ status }) => status);
+    batch.status = statuses.includes('uncertain')
+      ? 'uncertain'
+      : signal.aborted
+        ? 'cancelled'
+        : statuses.includes('error') || statuses.includes('skipped')
+          ? 'error'
+          : statuses.includes('failed')
+            ? 'failed'
+            : 'passed';
+  } catch (error) {
+    batch.status =
+      error instanceof TestError && error.uncertain ? 'uncertain' : signal.aborted ? 'cancelled' : 'error';
+    batch.failure = safeMessage(error);
+  } finally {
+    options.onControl?.(undefined);
+    delete batch.activeIndex;
+    signal.removeEventListener('abort', stopping);
+    if (sceneCache) await rm(sceneCache, { recursive: true, force: true }).catch(() => {});
+    const cleanupFailure = (message: string) => {
+      locksSafe = false;
+      batch.status = 'uncertain';
+      batch.cleanup = 'unconfirmed';
+      (batch.cleanupFailures ??= []).push(message);
+      batch.failure ??= message;
+    };
+    const close = async (name: string, operation: () => void | Promise<void>) => {
+      try {
+        await operation();
+      } catch {
+        cleanupFailure(`${name}清理未确认。`);
+      }
+    };
+    // Even if one teardown fails, attempt all remaining owned resources. Do
+    // not release the leases until both the App and the environment are safe.
+    await close('用例控制器', () => controller.dispose());
+    await writes;
+    await close('原生权限会话', () => permissionSession?.disconnect());
+    await close('设备自动化', () => automation.dispose());
+    await close('Flutter UI', () => ui.dispose());
+    try {
+      await machine.stop();
+      if (simulatorOwner) await confirmSimulatorStop(simulatorOwner);
+      if (androidOwner) await confirmAndroidStop(androidOwner);
+      if (batch.coldStarts && batch.cleanup !== 'unconfirmed')
+        batch.cleanup = simulatorOwner || androidOwner ? 'simulator_confirmed' : 'machine_confirmed';
+    } catch (error) {
+      try {
+        if (simulatorOwner) await confirmSimulatorStop(simulatorOwner);
+        else if (androidOwner) await confirmAndroidStop(androidOwner);
+        else throw error;
+        if (batch.cleanup !== 'unconfirmed') batch.cleanup = 'simulator_confirmed';
+      } catch (failure) {
+        cleanupFailure(
+          failure instanceof TestError ? safeMessage(failure) : 'App 停止或设备进程状态未确认。',
+        );
+      }
+    }
+    await close('VM Service', () => vm.dispose());
+    await close('测试网络桥接', () => http.close());
+    if (locksSafe) {
+      await appLock.release();
+      await deviceLock.release();
+    }
+    batch.finishedAt = Date.now();
+    for (const [i, item] of batch.cases.entries()) {
+      if (item.status !== 'skipped') continue;
+      item.skippedReason =
+        batch.failure ??
+        (batch.status === 'cancelled' ? '批次已取消。' : '此前的运行或清理未确认，不执行后续项。');
+      await save(join(dir, `${i + 1}.json`), text(item));
+      await appendFile(
+        join(dir, `${i + 1}.jsonl`),
+        `${JSON.stringify({ at: batch.finishedAt, status: 'skipped', reason: item.skippedReason })}\n`,
+        { mode: 0o600 },
+      );
+    }
+    await save(join(dir, 'report.html'), renderDebugReport(batch));
+    await persist();
+    notify();
+  }
+  return batch;
+}

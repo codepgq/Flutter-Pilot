@@ -49,6 +49,7 @@
       if (match['connectionId'] != null && match['connectionId'] != record['id']) continue;
       if (match['url'] != null && (record['url'] == null || !RegExp(rule['_urlRegex']).hasMatch(record['url']))) continue;
       if (match['contains'] != null && !text.contains(match['contains'])) continue;
+      if (match['textEquals'] != null && text != match['textEquals']) continue;
       return rule;
     }
     return null;

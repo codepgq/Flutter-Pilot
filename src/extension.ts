@@ -1,3 +1,7 @@
+import { debugBatch, findDebugCenter, launchDebugProcess, startDebugBatch } from './testing/debug-client';
+import { readDebugProject } from './testing/debug-runner';
+import { setTimeout as wait } from 'node:timers/promises';
+import { testActionReferences } from './testing/model';
 import { AutomationController } from './automation/controller';
 import { AutomationRuntime } from './automation/runtime';
 import { automationTools } from './automation/model';
@@ -5,7 +9,7 @@ import { WorkflowController } from './workflows/controller';
 import { sceneActionMcpTools } from './workflows/tools';
 import { TestController } from './testing/controller';
 import { TestStore } from './testing/store';
-import { testMcpTools } from './testing/tools';
+import { debugTestMcpTools, testMcpTools } from './testing/tools';
 import { compileTestMock, type TestMock } from './testing/mock-model';
 import { TestNetworkObserver } from './testing/network';
 import { readVmClock } from './testing/vm-clock';
@@ -74,6 +78,7 @@ let lifecycle = 0;
 let vmDiscovery: VmDiscovery | undefined;
 const sessions = new Map<string, Workbench>();
 const previewDocuments = new Map<string, string>();
+const debugPanels = new Map<string, vscode.WebviewPanel>();
 function updateStatus() {
   if (!status) return;
   const list = [...sessions.values()];
@@ -175,6 +180,120 @@ export async function activate(context: vscode.ExtensionContext) {
       ),
     );
   command('flutterPilot.open', open);
+  command('flutterPilot.openTestCenter', async () => {
+    if (!vscode.workspace.isTrusted || vscode.env.remoteName)
+      throw new Error('测试中心只支持受信任的本机工作区。');
+    const folders = vscode.workspace.workspaceFolders?.filter(({ uri }) => uri.scheme === 'file') ?? [];
+    const folder =
+      folders.length === 1
+        ? folders[0]
+        : (
+            await vscode.window.showQuickPick(
+              folders.map((folder) => ({ label: folder.name, folder })),
+              { title: '选择测试中心所在工作区' },
+            )
+          )?.folder;
+    if (!folder) return;
+    const workspace = folder.uri.fsPath;
+    const existing = debugPanels.get(workspace);
+    if (existing) {
+      existing.reveal();
+      return;
+    }
+    let url = await findDebugCenter(workspace);
+    if (!url) {
+      const node = await detectNodeRuntime();
+      if (!node) throw new Error('找不到受支持的 Node.js，请先准备命令行环境。');
+      const child = await launchDebugProcess(
+        { workspace, node, entry: join(context.extensionPath, 'dist', 'pilot-debug.mjs') },
+        ['center'],
+      );
+      for (let i = 0; !url && i < 30 && child.exitCode === null; i++) {
+        await wait(100);
+        url = await findDebugCenter(workspace);
+      }
+      if (!url) throw new Error('无法连接此工作区测试中心。请从终端运行 pilot-debug center 并查看诊断。');
+    }
+    const base = url;
+    const resource = vscode.Uri.joinPath(context.extensionUri, 'resources', 'testing');
+    const panel = vscode.window.createWebviewPanel(
+      'flutterPilotTestCenter',
+      `测试中心 · ${folder.name}`,
+      vscode.ViewColumn.One,
+      {
+        enableScripts: true,
+        localResourceRoots: [resource],
+      },
+    );
+    debugPanels.set(workspace, panel);
+    const nonce = randomBytes(24).toString('base64');
+    const js = (file: string) => panel.webview.asWebviewUri(vscode.Uri.joinPath(resource, file)).toString();
+    const html = await readFile(join(resource.fsPath, 'debug-center.html'), 'utf8');
+    panel.webview.html = html
+      .replace(
+        '<head>',
+        `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline';">`,
+      )
+      .replace(
+        '<script type="module" src="center.mjs"></script>',
+        `<script nonce="${nonce}" src="${js('debug-center-ide.js')}"></script><script nonce="${nonce}" type="module" src="${js('debug-center.mjs')}"></script>`,
+      );
+    let disposed = false;
+    panel.onDidDispose(() => {
+      disposed = true;
+      debugPanels.delete(workspace);
+    });
+    panel.webview.onDidReceiveMessage(async (message) => {
+      if (disposed || typeof message?.path !== 'string') return;
+      const path = message.path;
+      if (
+        message.type === 'pilot.center.openReport' &&
+        /^[a-f0-9-]{36}\/(?:report\.html|batch\.json)$/.test(path)
+      ) {
+        await vscode.env.openExternal(vscode.Uri.parse(`${base}${path}`));
+        return;
+      }
+      if (message.type !== 'pilot.center.request' || !Number.isSafeInteger(message.id)) return;
+      const { method, body, id } = message;
+      const read =
+        method === 'GET' && /^(api|definitions|[a-f0-9-]{36}\/(?:batch|[1-9]\d{0,2})\.json)$/.test(path);
+      const write =
+        method === 'POST' &&
+        /^(definitions|(?:suite|test|cancel|next)\/[A-Za-z0-9_.-]{1,128}(?:\?suite=[A-Za-z0-9_.-]{1,128})?)$/.test(
+          path,
+        ) &&
+        (body === undefined || (typeof body === 'string' && Buffer.byteLength(body) <= 4 * 1024 * 1024));
+      if (!read && !write) return;
+      let status = 503,
+        result = JSON.stringify({ error: '此项目测试中心已断开。' });
+      try {
+        const response = await fetch(`${base}${path}`, {
+          method,
+          body,
+          headers: {
+            'x-pilot-center': '1',
+            'content-type': 'application/json',
+            ...(Number.isInteger(message.next) && message.next > 0 && message.next < 100
+              ? {
+                  'x-pilot-next': String(message.next),
+                  ...(typeof message.occurrence === 'string' && /^[a-f0-9-]{36}$/.test(message.occurrence)
+                    ? { 'x-pilot-occurrence': message.occurrence }
+                    : {}),
+                }
+              : {}),
+          },
+          redirect: 'error',
+          signal: AbortSignal.timeout(7000),
+        });
+        result = await response.text();
+        status = response.status;
+      } catch {
+        /* Read-only display of the connection error. */
+      }
+      if (!disposed)
+        void panel.webview.postMessage({ type: 'pilot.center.response', id, status, body: result });
+    });
+  });
   command('flutterPilot.localBrowserMock', async () => {
     const session = await open();
     await session?.configureLocalBrowserMock();
@@ -749,7 +868,7 @@ class Workbench {
       loadScenes: async (test, resolveMock) => {
         if (!test) throw new Error('测试快照需要明确操作引用');
         return (this.testLaunch?.store ?? this.store).prepareSnapshot(
-          [test.action, ...(test.setup ?? []).map((s) => s.action)],
+          testActionReferences(test),
           null,
           (actions) => resolveMock?.(actions) ?? this.sceneControllers.vm.activeSceneId,
         );
@@ -769,6 +888,7 @@ class Workbench {
         this.assertRuntimeCurrent(target);
         return { connectionId };
       },
+      clock: () => readVmClock(this.vm.client),
     });
     for (const mode of ['vm', 'proxy'] as const) {
       const scenes = this.sceneControllers[mode];
@@ -2027,6 +2147,53 @@ class Workbench {
       throw new McpToolError('TEST_CLEANUP_FAILED', '测试临时环境未能完整恢复，请检查连接与场景状态。');
     this.testEnvironments.delete(runId);
   }
+  private async executeDebugTestTool(tool: string, args: Record<string, unknown>, signal: AbortSignal) {
+    if (!vscode.workspace.isTrusted || vscode.env.remoteName)
+      throw new McpToolError('DEBUG_LOCAL_ONLY', '独立测试只支持受信任的本机 Flutter 项目。');
+    const workspace = this.folder.uri.fsPath;
+    try {
+      if (tool === 'list_debug_tests') {
+        const { config, tests } = await readDebugProject(workspace);
+        return {
+          suites: config.suites.map(({ id, cases }) => ({
+            id,
+            cases: cases.map((item) => (typeof item === 'string' ? item : item.testId)),
+          })),
+          tests: tests.tests.map(({ id, name }) => ({ id, name })),
+          device: config.device,
+        };
+      }
+      if (tool === 'run_debug_suite') {
+        this.ensureAppLaunchIdle();
+        if (this.tests.snapshot.activeRunId || this.workflowOwner || this.vm.state.status === 'connected')
+          throw new McpToolError(
+            'PROJECT_BUSY',
+            '先结束或断开此项目已有的运行会话；独立批次不接管已有会话。',
+          );
+        const node = await detectNodeRuntime(this.mcpState.nodePath);
+        if (!node) throw new McpToolError('NODE_UNAVAILABLE', '找不到运行独立测试所需的 Node.js。');
+        return await startDebugBatch(
+          { workspace, node, entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs') },
+          {
+            suiteId: args.suiteId as string | undefined,
+            testId: args.testId as string | undefined,
+            deviceId: args.deviceId as string | undefined,
+          },
+          signal,
+        );
+      }
+      return await debugBatch(
+        workspace,
+        args.batchId as string,
+        tool === 'cancel_debug_batch' ? 'cancel' : 'status',
+      );
+    } catch (error) {
+      if (error instanceof McpToolError) throw error;
+      if (error instanceof Error && typeof (error as { code?: unknown }).code === 'string')
+        throw new McpToolError((error as Error & { code: string }).code, error.message);
+      throw new McpToolError('DEBUG_UNAVAILABLE', '无法访问本项目独立测试；核对 suites.json、运行器和报告。');
+    }
+  }
   private async executeTestTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
     try {
       if (tool === 'list_tests') {
@@ -2521,6 +2688,7 @@ class Workbench {
               appLaunch: this.mcpAppLaunch.status(),
               sceneActions: { supported: true, file: this.store.file, running: !!this.workflowOwner },
               tests: {
+                debugBatch: true,
                 supported: true,
                 file: this.testStore.file,
                 running: !!this.tests.snapshot.activeRunId,
@@ -2535,6 +2703,8 @@ class Workbench {
               !this.mcpState.enabled
             )
               return { ok: false, code: 'SESSION_INVALIDATED', message: 'MCP 会话已关闭，操作未执行。' };
+            if (Object.hasOwn(debugTestMcpTools, tool))
+              return this.executeDebugTestTool(tool, args, context.signal);
             if (tool === 'get_automation_status') return this.automation.execute(tool, args, context.signal);
             const isNetwork = [
               'get_network_status',

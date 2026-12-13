@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "reportAssertionValues": true,
+  "entry": "lib/pilot_debug_example.dart",
+  "commonScenes": ["debug_boot"],
+  "suites": [
+    {
+      "id": "trading",
+      "betweenCases": "hot_restart",
+      "cases": [
+        {
+          "testId": "btc_filled",
+          "delayMs": 500
+        },
+        "deposit",
+        "btc_pending"
+      ]
+    },
+    {
+      "id": "reverse",
+      "betweenCases": "hot_restart",
+      "cases": [
+        "btc_pending",
+        "deposit",
+        {
+          "testId": "btc_filled",
+          "delayMs": 500
+        }
+      ]
+    },
+    {
+      "id": "transition",
+      "betweenCases": "hot_restart",
+      "cases": ["btc_pending_to_filled"]
+    },
+    {
+      "id": "permission-fixtures",
+      "betweenCases": "hot_restart",
+      "cases": [
+        {
+          "testId": "deposit_denied",
+          "permissions": {
+            "deposit": "denied"
+          }
+        },
+        {
+          "testId": "deposit",
+          "permissions": {
+            "deposit": "granted"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-transition",
+      "betweenCases": "hot_restart",
+      "cases": ["btc_pending_to_ws_filled"]
+    },
+    {
+      "id": "native-notifications-allow",
+      "betweenCases": "hot_restart",
+      "cases": [
+        {
+          "testId": "native_notifications_allow",
+          "systemPermission": {
+            "id": "notifications",
+            "initial": "not_determined",
+            "choice": "allow",
+            "trigger": "ask",
+            "timeoutMs": 30000,
+            "ios": {
+              "title": "“Flutter Pilot Example” 想给你发送通知",
+              "allow": "允许",
+              "deny": "不允许"
+            },
+            "android": {
+              "title": "Allow Flutter Pilot Example to send you notifications?",
+              "allow": "permission_allow_button",
+              "deny": "permission_deny_button"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "native-notifications-deny",
+      "betweenCases": "hot_restart",
+      "cases": [
+        {
+          "testId": "native_notifications_deny",
+          "systemPermission": {
+            "id": "notifications",
+            "initial": "not_determined",
+            "choice": "deny",
+            "trigger": "ask",
+            "timeoutMs": 30000,
+            "ios": {
+              "title": "“Flutter Pilot Example” 想给你发送通知",
+              "allow": "允许",
+              "deny": "不允许"
+            },
+            "android": {
+              "title": "Allow Flutter Pilot Example to send you notifications?",
+              "allow": "permission_allow_button",
+              "deny": "permission_deny_button"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "androidAppId": "dev.flutterpilot.flutter_pilot_example",
+  "appId": "dev.flutterpilot.flutterPilotExample",
+  "network": {
+    "wsEndpoints": ["wss://api.example.test/orders"]
+  }
+}

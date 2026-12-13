@@ -1,0 +1,18 @@
+{
+  "id": "debug-session",
+  "name": "debug-session",
+  "enabled": true,
+  "priority": 10,
+  "match": {
+    "method": "GET",
+    "host": "api.example.test",
+    "path": "/v1/session"
+  },
+  "mock": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"code\":\"OK\"}"
+  }
+}

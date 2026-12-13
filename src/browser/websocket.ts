@@ -61,7 +61,8 @@ export class BrowserSockets {
                     (r.match.connectionId
                       ? r.match.connectionId === id
                       : wsUrlMatches(r.match.url!, info.url)) &&
-                    (r.match.contains === undefined || message.includes(r.match.contains)),
+                    (r.match.contains === undefined || message.includes(r.match.contains)) &&
+                    (r.match.textEquals === undefined || message === r.match.textEquals),
                 )
                 .sort((a, b) => b.priority - a.priority)[0]
             : undefined;

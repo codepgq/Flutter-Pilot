@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { guideTopics } from './guide';
 import { automationMcpTools } from '../automation/tools';
 import { sceneActionMcpTools } from '../workflows/tools';
-import { testMcpTools } from '../testing/tools';
+import { debugTestMcpTools, testMcpTools } from '../testing/tools';
 import { RuntimeTargetError } from '../runtime/targets';
 import { browserMcpTools, BrowserError } from '../browser/protocol';
 import { webUiTools } from '../browser/ui-schema';
@@ -83,6 +83,7 @@ export const mcpTools = {
   ...automationMcpTools,
   ...sceneActionMcpTools,
   ...testMcpTools,
+  ...debugTestMcpTools,
   ...Object.fromEntries(
     Object.entries(webUiTools).map(([name, definition]) => [
       name,

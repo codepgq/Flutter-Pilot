@@ -1,0 +1,12 @@
+{
+  "id": "debug_pending",
+  "name": "保持挂单",
+  "http": [
+    {
+      "id": "create-pending",
+      "file": "create-pending.json"
+    }
+  ],
+  "ws": [],
+  "actions": []
+}

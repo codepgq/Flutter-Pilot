@@ -118,6 +118,7 @@ export class AutomationRuntime extends EventEmitter {
     root?: string,
     signal?: AbortSignal,
     timeout = 15000,
+    allowEmptyExit = false,
   ): Promise<string> {
     checkCancelled(signal);
     return new Promise((resolvePromise, reject) => {
@@ -175,7 +176,7 @@ export class AutomationRuntime extends EventEmitter {
       child.once('close', (code) =>
         finish(
           stopped ??
-            (code === 0
+            (code === 0 || (allowEmptyExit && code === 1 && !output.trim())
               ? undefined
               : new AutomationError(
                   'AUTOMATION_SETUP_FAILED',
@@ -293,8 +294,14 @@ export class AutomationRuntime extends EventEmitter {
       ['-s', deviceId, 'shell', 'pidof', appId],
       undefined,
       signal,
+      15000,
+      true,
     );
-    return output.trim().split(/\s+/).map(Number).filter(Number.isSafeInteger);
+    return output
+      .trim()
+      .split(/\s+/)
+      .map(Number)
+      .filter((pid) => Number.isSafeInteger(pid) && pid > 0);
   }
   async setup(signal?: AbortSignal) {
     if (this.installTask) return this.installTask;

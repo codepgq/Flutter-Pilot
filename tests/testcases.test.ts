@@ -302,6 +302,7 @@ describe('test case execution and network correlation', () => {
         ws: true,
       },
       expect.objectContaining({ scenes: expect.any(Array) }),
+      expect.any(AbortSignal),
     );
     expect(run.steps.every((step) => step.sceneId === 'common')).toBe(true);
   });
@@ -317,6 +318,7 @@ describe('test case execution and network correlation', () => {
       undefined,
       { http: true, ws: true },
       expect.objectContaining({ scenes: expect.any(Array) }),
+      expect.any(AbortSignal),
     );
     expect(run.sceneId).toBeUndefined();
   });
@@ -743,6 +745,24 @@ describe('test cancellation, failures and cleanup', () => {
     expect((run.evidence!.ui[0].text as string).length).toBe(512);
     expect(JSON.stringify(run)).not.toContain('private-value');
     expect(run.evidence!.ui[0]).not.toHaveProperty('screenshot');
+    expect(run.cleanup.status).toBe('completed');
+  });
+  it('requests a failure screenshot before cleanup and preserves the primary assertion error', async () => {
+    const { controller, host, requests } = await fixture();
+    vi.mocked(host.http).mockImplementation(async () =>
+      requests.map((entry) => ({
+        ...entry,
+        originalRequest: { ...entry.originalRequest, body: '{"price":"wrong"}' },
+      })),
+    );
+    const capture = vi.fn(async () => {
+      throw new Error('capture unavailable');
+    });
+    host.screenshotEvidence = capture;
+    const run = await terminal(controller, (await controller.start('pending')).runId);
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledBefore(vi.mocked(host.cleanup));
+    expect(run.failure?.code).toBe('ASSERTION_FAILED');
     expect(run.cleanup.status).toBe('completed');
   });
   it('can cancel before preparation dispatches any workflow operation', async () => {

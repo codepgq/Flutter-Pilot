@@ -21,12 +21,12 @@ const inputs = z
 export const testMcpTools = {
   list_tests: {
     description:
-      '读取项目 Test Case、关联 Scene 操作及 files.tests 路径；离线也可查询定义。测试组合 Scene 操作、临时 Mock 和本轮 HTTP/WS/UI 断言；保存或重连不会执行 UI。',
+      '读取项目 v2/v3 Test Case、关联 Scene 操作及 files.tests 路径；离线也可查询定义。测试组合 Scene 操作、临时 Mock 和本轮 HTTP/WS/UI 断言；保存或重连不会执行 UI。',
     schema: z.object(session).strict(),
   },
   run_test: {
     description:
-      '校验并显式启动保存的 Test Case，立即返回 runId。后台准备临时环境、建立本轮网络基线、执行 Scene 操作并验证关联断言；用 get_test_run 查询，只有 passed 表示测试通过。超时不自动重放提交或事件。',
+      '在已接入目标校验并启动保存的 Test Case，立即返回 runId；独立批次及 runtime 热更新步骤使用 pilot-debug CLI。后台准备临时环境、建立本轮网络基线、执行 Scene 操作并验证关联断言；用 get_test_run 查询，只有 passed 表示测试通过。超时不自动重放提交或事件。',
     schema: z
       .object({
         ...session,
@@ -48,4 +48,40 @@ export const testMcpTools = {
   },
 } as const;
 
-export const testToolNames = new Set(Object.keys(testMcpTools));
+const debugSession = { sessionId: session.sessionId };
+const savedId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
+const batch = z.object({ ...debugSession, batchId: z.string().uuid() }).strict();
+export const debugTestMcpTools = {
+  list_debug_tests: {
+    description:
+      '读取项目独立 Flutter Debug 测试套件、用例及设备设置；不需要连接 Flutter VM，不执行 App 或用例。',
+    schema: z.object(debugSession).strict(),
+  },
+  run_debug_suite: {
+    description:
+      '显式在当前本机项目启动独立 Debug 批次。只选择保存的 suiteId 或 testId，使用明确配置的设备。运行器最多冷启动一次，关闭 IDE 或 MCP 不停止已派发批次；使用 batchId 查询，不自动重试。',
+    schema: z
+      .object({
+        ...debugSession,
+        suiteId: savedId.optional(),
+        testId: savedId.optional(),
+        deviceId: z
+          .string()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/)
+          .optional(),
+      })
+      .strict()
+      .refine((v) => !!(v.suiteId || v.testId)),
+  },
+  get_debug_batch: {
+    description:
+      '查询独立 Debug 批次状态、用例证据和本地报告；也可查询 CLI 或测试中心发起的同项目批次，只读，不启动设备。',
+    schema: batch,
+  },
+  cancel_debug_batch: {
+    description:
+      '请求同项目的独立 Debug 批次安全退出，不回滚已发生的业务，不重放；随后查询 get_debug_batch 确认实际终态。',
+    schema: batch,
+  },
+} as const;
+export const testToolNames = new Set([...Object.keys(testMcpTools), ...Object.keys(debugTestMcpTools)]);

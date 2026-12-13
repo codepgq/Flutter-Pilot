@@ -1,0 +1,11 @@
+{
+  "id": "deposit",
+  "name": "打开 Deposit",
+  "steps": [
+    {
+      "id": "tap",
+      "type": "tap",
+      "target": "deposit"
+    }
+  ]
+}

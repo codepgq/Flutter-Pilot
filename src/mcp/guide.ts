@@ -82,7 +82,7 @@ export const sceneStorageGuide = {
   bodies: { 'bodies/response.txt': '{"data":[]}' },
   rules: [
     'list_scenes 使用 offset/limit/search；默认50、最多200。返回目录、清单路径、数量和健康状态，不读取正文。list_scene_actions 返回 targets 和 action 概要、准确文件路径，不加载 Mock 正文。',
-    'scene.json 清单只保存 ID/文件映射和顺序；每条 HTTP/WS 规则及 action 独立文件。名称、文件名与业务 ID 解耦，默认 UUID 文件名。tests.json 仍为独立 v2。',
+    'scene.json 清单只保存 ID/文件映射和顺序；每条 HTTP/WS 规则及 action 独立文件。名称、文件名与业务 ID 解耦，默认 UUID 文件名。tests.json 独立于 Scene，支持 v2 与 v3。',
     'HTTP request/response/mock 的 bodyFile 与 body 互斥；WS action.textFile 与 text 互斥。引用只能为所属 Scene 的 bodies/<普通文件名>，UTF-8 原文，不允许越界和符号链接。空字符串允许内联。',
     '编辑后 reload_rules。保存冲突需重新读取，不覆盖外部修改；坏 Scene 禁止新激活和运行，依赖动作阻塞，其余 Scene 可用。当前快照损坏保留最后有效运行状态并标记 stale，根清单损坏保留上版目录。',
     '激活状态位于按工作区隔离的 IDE 私有存储；切换不会修改 Git 文件。摘要缓存也在私有目录，可删除重建。运行前收集所需操作、递归 call、targets 与 Mock 为不可变快照。',
@@ -498,10 +498,14 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     },
     testing: {
       title: '复用 Scene 操作的 Test Case 与本轮关联断言',
+      independentFlutter:
+        '关闭 IDE 使用 pilot-debug list/run/center；在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。保留已有目标的 run_test，两类执行入口不混用。',
+      independentFlutterLaunch:
+        'Monorepo 在项目根保留 .flutter-pilot 目录；suites.json 可用 flutterRoot 选子包、entry 选子包内 Debug 入口，另可设置 flavor、非秘密 dartDefines 和 startupTimeoutMs；项目与套件级 commonScenes 共同冻结，network.wsReplyRules 引用需要原连接应答的 outbound replace 规则。',
       files: { tests: '.flutter-pilot/tests.json', scenes: '.flutter-pilot/scenes/index.json' },
       exampleDocument: testExample,
       authoring: [
-        '先 list_tests 获取 files.tests 准确路径，list_scene_actions(sceneId) 确认 actionId。Agent 增量保存严格 JSON {version:2,tests:[...]}；缺文件返回空列表，读取不创建文件，保存后无需 reload_rules。',
+        '先 list_tests 获取 files.tests 准确路径，list_scene_actions(sceneId) 确认 actionId。增量保存严格 JSON {version:2,tests:[...]} 或 {version:3,tests:[...]}；有序 await 及 .dispatch/.passed 检查点、请求次数、同一快照组合 UI 只属于 v3。缺文件返回空列表，读取不创建文件，保存后无需 reload_rules。',
         '用例包含 id/name/action:{sceneId,actionId}、字符串 inputs、可选 setup 子流程、sceneId 或 mock、timeoutMs、expect 和 events。每次运行校验文件并冻结定义；示例协议、URL 和 Key 为占位，必须替换为实际已验证内容。',
         'setup 显式准备登录和页面，每项 {action:{sceneId,actionId},inputs?}，登录流程必须核对账号。主流程应只提交操作，不绑定成功结果；成功、拒绝和确认取消使用各自断言。',
       ],

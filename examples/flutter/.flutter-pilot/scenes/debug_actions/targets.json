@@ -1,0 +1,26 @@
+{
+  "qty": {
+    "source": "flutter",
+    "key": "order.qty"
+  },
+  "price": {
+    "source": "flutter",
+    "key": "order.price"
+  },
+  "submit": {
+    "source": "flutter",
+    "key": "order.submit"
+  },
+  "deposit": {
+    "source": "flutter",
+    "key": "deposit.open"
+  },
+  "settle": {
+    "source": "flutter",
+    "key": "order.settle"
+  },
+  "notifications": {
+    "source": "flutter",
+    "key": "permission.notifications"
+  }
+}

@@ -135,6 +135,34 @@ describe('directory Scene repository', () => {
     controller.dispose();
   });
 
+  it('lists test, action and shared fixture references before removing Scene resources', async () => {
+    await fixture();
+    await writeFile(
+      join(directory, 'tests.json'),
+      json({
+        version: 2,
+        tests: [
+          {
+            id: 'ordered',
+            name: '用例',
+            action: { sceneId: 'unrelated', actionId: 'idle' },
+            expect: {
+              ui: [{ id: 'ready', selector: { source: 'flutter', key: 'ready' }, state: 'visible' }],
+            },
+          },
+        ],
+      }),
+    );
+    await writeFile(join(directory, 'suites.json'), json({ commonScenes: ['common'] }));
+    const idle = await store.getAction('unrelated', 'idle');
+    await expect(store.deleteResource(idle.address, idle.hash)).rejects.toThrow('用例 ordered');
+    const common = store.getScene('common');
+    await expect(store.deleteScene(common.id, common.hash!)).rejects.toThrow(
+      /动作 .*\/start.*套件公共 Scene/,
+    );
+    expect((await store.getAction('unrelated', 'idle')).hash).toBe(idle.hash);
+  });
+
   it('preserves unused targets and whitespace in names through migration and export', async () => {
     await rm(join(directory, 'scenes'), { recursive: true });
     const source = {

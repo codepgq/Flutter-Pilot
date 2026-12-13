@@ -52,3 +52,17 @@ npm run test:dashboard
 ```
 
 `pilot-e2e.example.json` 只引用 `scenes/` 中的两个测试夹具，不会激活 IDE 中的场景。通过报告检查两条用例是否共用同一 PID 和 Binding，以及各自的 HTTP、WS 和清理证据。接入其他项目见 [测试文档](../../docs/testing.md)。
+
+## 独立 Debug 业务回归
+
+`lib/pilot_debug_example.dart` 是测试专用入口，正式 `main.dart` 不受影响。启动会话、BTC 下单和首次访问 deposit 的惰性客户端都走同一个 `PilotDioAdapter` 工厂。启动前由 runner 装配夹具；每例清理时关闭客户端、移除本例存储。普通业务回归通过权限夹具运行，真实通知对话框通过单独套件验证。
+
+先在本项目执行 `flutter pub get`。回到仓库根目录运行：
+
+```bash
+npm run build
+node dist/pilot-debug.mjs run --project examples/flutter --suite trading --device <专用模拟器ID>
+node dist/pilot-debug.mjs center --project examples/flutter --device <专用模拟器ID>
+```
+
+[独立 runner 接入与用例格式](../../docs/testing.md#独立-debug-runner终端和宿主测试中心) · [示例验收](../../docs/debug-runner-validation.md)

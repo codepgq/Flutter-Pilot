@@ -1,0 +1,17 @@
+{
+  "id": "confirm",
+  "name": "提交一次",
+  "steps": [
+    {
+      "id": "wait",
+      "type": "wait_for_widget",
+      "target": "submit",
+      "state": "actionable"
+    },
+    {
+      "id": "submit",
+      "type": "tap",
+      "target": "submit"
+    }
+  ]
+}

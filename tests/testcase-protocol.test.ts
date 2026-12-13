@@ -164,9 +164,9 @@ describe('Test Case MCP contracts', () => {
       }),
     );
     const { tools } = await client.listTools();
-    for (const name of ['list_tests', 'get_test_run'])
+    for (const name of ['list_tests', 'get_test_run', 'list_debug_tests', 'get_debug_batch'])
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(true);
-    for (const name of ['run_test', 'cancel_test_run'])
+    for (const name of ['run_test', 'cancel_test_run', 'run_debug_suite', 'cancel_debug_batch'])
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(false);
     const { prompts } = await client.listPrompts();
     for (const name of testToolNames) expect(prompts.some((prompt) => prompt.name === name)).toBe(true);
@@ -185,6 +185,14 @@ describe('Test Case MCP contracts', () => {
       name: 'cancel_test_run',
       arguments: { sessionId: 'project', runId: 'test-run' },
     });
+    const batchId = '98c28461-c7f2-47bb-af78-718040eb1a91';
+    await client.callTool({ name: 'list_debug_tests', arguments: { sessionId: 'project' } });
+    await client.callTool({
+      name: 'run_debug_suite',
+      arguments: { sessionId: 'project', suiteId: 'trading', deviceId: 'emulator-5562' },
+    });
+    for (const name of ['get_debug_batch', 'cancel_debug_batch'])
+      await client.callTool({ name, arguments: { sessionId: 'project', batchId } });
     expect(calls).toEqual([
       {
         tool: 'run_test',
@@ -193,6 +201,13 @@ describe('Test Case MCP contracts', () => {
       { tool: 'list_tests', args: { sessionId: 'project' } },
       { tool: 'get_test_run', args: { sessionId: 'project', runId: 'test-run' } },
       { tool: 'cancel_test_run', args: { sessionId: 'project', runId: 'test-run' } },
+      { tool: 'list_debug_tests', args: { sessionId: 'project' } },
+      {
+        tool: 'run_debug_suite',
+        args: { sessionId: 'project', suiteId: 'trading', deviceId: 'emulator-5562' },
+      },
+      { tool: 'get_debug_batch', args: { sessionId: 'project', batchId } },
+      { tool: 'cancel_debug_batch', args: { sessionId: 'project', batchId } },
     ]);
   });
 });

@@ -1,0 +1,11 @@
+{
+  "id": "settle",
+  "name": "查询最新订单状态",
+  "steps": [
+    {
+      "id": "tap",
+      "type": "tap",
+      "target": "settle"
+    }
+  ]
+}

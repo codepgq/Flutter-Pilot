@@ -1,5 +1,9 @@
 # 实现与验证结论
 
+## 独立运行器的截图报告
+
+- 宿主在套件文件显式启用 `reportScreenshots`。截图绑定本轮已就绪的用例与代次，保存时限和文件体积有界。失败截图在清理前尝试，采集异常保留为独立记录。HTML 与 PNG 同目录归档。
+
 ## 0.0.32 发布 Web Scene 工作台修复（2026-12-01）
 
 - 发布前远端 main 和最新标签为 0.0.31，本地 Cursor 安装 0.0.30；合并远端启动器修复后补丁递增至 0.0.32，同步清单、lockfile、README、CHANGELOG 和 VSIX 路径。
@@ -644,3 +648,26 @@
 - 本地 HTML 和 `npm run e2e-session` 共用 `createFlutterBatch`。`PILOT_E2E_CONFIG` 从可信磁盘配置加载项目和设备；页面只传套件 ID。原生套件仅消费 Flutter JSON reporter；联跑套件冻结 v2 Scene 并核对独立 HTTP/WS 观察窗口；不通过当前 IDE 或持久激活场景。
 - 用例 ID 与 Dart 的完整名称匹配；Loader、全局夹具事件不计为正常业务用例。CLI 和看板跨进程锁同一设备与 App 目录；结果未确认、Mock 错误或进程丢失时不重放。复用进程的边界是一个 Flutter 测试文件；真正的页面与持久状态要由业务测试显式重置。
 - 执行和归档见 `docs/testing.md` 和 `docs/roadmap/long-lifecycle-e2e/README.md`。本轮证据只覆盖专用 iOS 模拟器上的本机夹具。
+
+## 独立 Flutter Debug runner MVP（2026-12-12）
+
+- `pilot-debug list/run/status/cancel/report/center` 与测试中心复用 `runDebugSuite`。可信项目登记 `.flutter-pilot/suites.json`，冻结 Scene 快照，先连 VM 启动扩展，再安装公共和用例 HTTP 规则，严格回环、不转发。用例内重启轮换通道凭据、保留 case ID 及 Mock 状态；例间换 ID、规则、状态和证据窗口。逐例 JSON/JSONL、批次 JSON/HTML 可离线读取。IDE 命令打开同一浏览器页面，不接管批次。
+- iOS 27.2 专用模拟器 / Flutter 3.47.8 / Dart 3.13.7 验证：正序 `9d6fec31-2b80-4d63-96b6-f01a8501f9d0` 3/3（500 ms 延迟回执、成交后 reload/restart、Deposit、挂单），反序 `0bcc7aa2-11c6-4334-ad60-e785a5fba917` 3/3；先挂单后成交 `a8c700be-33c5-4894-84ea-9fd78e5e15f5` 1/1；模拟权限拒绝→允许 `84d51770-1ee8-4505-872b-2341bd2e64d8` 2/2。每个批次一次冷启动，报告保存在本机 `artifacts/debug-runner/`。本轮不把本机示例的沙箱订单/资金夹具声称为业务项目真实验收。操作与边界见 `docs/testing.md`。
+- 构建产物最终正序复跑 `1dc7396d-b40b-46e2-a24f-9cba588df617`：3/3、一次冷启动、`simulator_confirmed`。Chrome 测试中心点击发起状态转换批次 `2e1d0b76-0b8d-480e-a9dc-81f008fc49a2`，1/1、一次启动，另开 Chrome 页面读取同一报告。952 项 Vitest、114 项 Playwright、类型/格式/构建及新增 Dart 文件分析通过；未安装或发布。
+
+### 独立 Debug runner：系统权限和控制端验证（2026-12-12）
+
+- 协议测试不能替代设备：示例 iOS 正序、反序和单跑均已通过；独立 WS 用例先验证挂单 UI 再单次推送并关联同订单。四个首次权限用例分别在 iOS 27.2 简体中文、Android 14 `en_US` 专用模拟器通过。另验证已授权不触发真实权限动作。批次 ID 和验证范围见 [验收索引](../../docs/debug-runner-validation.md)。
+- 浏览器或 IDE 的启动请求只派发独立 CLI 子进程；中心退出不取消。队列调整按实际用例 occurrence 核对，不凭位置跨例操作；持久化失败或恢复时不推断终态。隔离 VS Code 实测从 IDE 创建、独立浏览器读取同一用例和报告，未改日常 IDE。
+- 首次权限、批次运行和清理证据均区分模拟与真实系统；真实业务宿主需明确仓库、专用设备与授权，示例通过不能替代该阶段。
+
+### EXIO 宿主预检与 monorepo 启动（2026-12-12）
+
+- EXIO 的 `.flutter-pilot/` 位于 Git 根，而 Flutter app 位于 `apps/exio_app`。独立运行器以根目录冻结 Scene/用例、报告和项目锁；`flutterRoot` 仅改变 Flutter 子进程 cwd，`entry` 相对该子包。`flavor` 与非秘密 `dartDefines` 分开传 argv，不开放通用启动参数或网页编辑。解析真实路径后拒绝逃逸项目和包的 symlink。
+- 独立 EXIO worktree 的正式 Dio 工厂预检通过：`76674804-f27c-4438-aad1-159d7e7974a9`，一次冷启动、两例跨代次通过、两次本轮 Mock、模拟器退出确认。此入口不是业务 `main`，不证明 EXIO 认证、WS、持久化或原生后台隔离。报告索引见 `docs/debug-runner-validation.md`。
+
+
+### EXIO 独立业务回归
+
+- 套件可独立叠加 `commonScenes`；依赖闭包包含项目及所选套件公共 Scene。`network.wsReplyRules` 只对列出的 outbound replace 规则在原连接回包；`textEquals` 支持 LF 精确匹配。独立 HTTP JSON body 的完整字符串 token `${fixture.unixSeconds}` 在逐例开始绑定为 Unix 秒数值，例内热重启保持不变。
+- v3 组合 UI 断言通过唯一祖先 Key 获取同帧子树，不因复杂页面的无关 Widget 数量大而截断。VM 对有异步按压回调的包装控件要求唯一已挂载指针识别器，仍做禁用、遮挡和命中检查；不直接调用回调。真实 EXIO 正序、反序和各单例报告见 `docs/debug-runner-validation.md`。

@@ -38,6 +38,15 @@ export class DeviceLease {
       );
     }
   }
+  async verify() {
+    if (!this.owned) return false;
+    try {
+      const owner = JSON.parse(await readFile(join(this.owned.directory, 'owner.json'), 'utf8'));
+      return owner.token === this.owned.token && owner.pid === process.pid;
+    } catch {
+      return false;
+    }
+  }
   async release() {
     const owned = this.owned;
     this.owned = undefined;

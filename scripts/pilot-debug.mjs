@@ -1,0 +1,495 @@
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, lstat, realpath, readdir, mkdir, writeFile, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { createRequire } from 'node:module';
+
+const here = fileURLToPath(new URL('../', import.meta.url));
+const api = () => createRequire(import.meta.url)('../dist/debug-runner.cjs');
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const casesafe = /^(?:[1-9]\d?|100)(?:\.jsonl?|\.evidence\.json|\.screen-[1-6]\.png)$/;
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    project: { type: 'string' },
+    'batch-id': { type: 'string' },
+    position: { type: 'string' },
+    reports: { type: 'string' },
+    suite: { type: 'string' },
+    test: { type: 'string' },
+    device: { type: 'string' },
+    flutter: { type: 'string' },
+  },
+});
+const [command, batchId] = positionals;
+const workspace = resolve(values.project ?? process.cwd());
+const reportDir = resolve(values.reports ?? join(workspace, '.flutter-pilot', 'reports'));
+const json = (res, status, data) =>
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(data));
+const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
+const report = (id) => readJson(join(reportDir, id, 'batch.json'));
+async function callOwner(id, method = 'GET', next, occurrence, directory = reportDir) {
+  const owner = await readJson(join(directory, id, 'runner.json')).catch(() => undefined);
+  if (!owner || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(owner.base) || !uuid.test(owner.token)) return;
+  const path = owner.path ?? `/${id}`;
+  if (path !== `/${id}` && !new RegExp(`^/[a-f0-9-]{36}/control/${id}$`).test(path)) return;
+  const res = await fetch(`${owner.base}${path}`, {
+    method,
+    redirect: 'error',
+    headers: {
+      authorization: `Bearer ${owner.token}`,
+      ...(next === undefined ? {} : { 'x-pilot-next': String(next) }),
+      ...(occurrence === undefined ? {} : { 'x-pilot-occurrence': occurrence }),
+    },
+    signal: AbortSignal.timeout(2000),
+  }).catch(() => undefined);
+  return res?.ok ? res.json() : undefined;
+}
+const expose = async (handle) => {
+  const server = createServer((req, res) => {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    res.setHeader('cache-control', 'no-store');
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'no-referrer');
+    res.setHeader(
+      'content-security-policy',
+      "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    );
+    if (req.headers.host !== new URL(base).host || (req.headers.origin && req.headers.origin !== base)) {
+      json(res, 403, { error: '只允许本机同源访问。' });
+      return;
+    }
+    Promise.resolve(handle(req, res, base)).catch(() => {
+      if (!res.headersSent) json(res, 400, { error: '操作失败；检查配置、运行状态或报告文件。' });
+      else res.end();
+    });
+  });
+  await new Promise((ok, fail) => {
+    server.once('error', fail);
+    server.listen(0, '127.0.0.1', ok);
+  });
+  return { server, base: `http://127.0.0.1:${server.address().port}` };
+};
+const stopServer = async (server) => {
+  server.closeAllConnections();
+  await new Promise((done) => server.close(done));
+};
+const launch = (id, signal, onChange, selection = { suite: values.suite, testId: values.test }, onControl) =>
+  api().runDebugSuite({
+    workspace,
+    ...selection,
+    batchId: id,
+    reportDir,
+    resources: join(here, 'resources'),
+    device: values.device ?? process.env.PILOT_E2E_DEVICE,
+    flutterBin: values.flutter,
+    signal,
+    onChange,
+    onControl,
+  });
+
+async function main() {
+  if (command === 'list') {
+    const { config, tests } = await api().readDebugProject(workspace);
+    console.log(
+      JSON.stringify(
+        { suites: config.suites, tests: tests.tests.map(({ id, name }) => ({ id, name })) },
+        null,
+        2,
+      ),
+    );
+  } else if (['status', 'cancel', 'report', 'next'].includes(command)) {
+    if (!uuid.test(batchId ?? '')) throw new Error('需要有效的批次 ID。');
+    const next = command === 'next' ? Number(values.position) : undefined;
+    if (command === 'next' && (!Number.isInteger(next) || next < 1 || next > 99))
+      throw new Error('下一例位置无效（零基批次位置）。');
+    const last = await report(batchId);
+    if (
+      last.projectKey !==
+      createHash('sha256')
+        .update(await realpath(workspace))
+        .digest('hex')
+    )
+      throw new Error('批次不属于当前项目。');
+    const occurrence = command === 'next' ? (await callOwner(batchId))?.cases?.[next]?.occurrence : undefined;
+    if (command === 'next' && !occurrence) throw new Error('未找到可移动的用例。');
+    const live =
+      command === 'report'
+        ? undefined
+        : await callOwner(batchId, ['cancel', 'next'].includes(command) ? 'POST' : 'GET', next, occurrence);
+    if (live) {
+      console.log(JSON.stringify(live, null, 2));
+      return;
+    }
+    if (command === 'cancel' || command === 'next') throw new Error('无法确认运行器在线，未确认请求。');
+    const dir = join(reportDir, batchId);
+    if (command === 'report')
+      console.log(join(dir, last.status === 'running' ? 'batch.json' : 'report.html'));
+    const result = await api().recoverDebugReport(dir, last);
+    console.log(
+      JSON.stringify(
+        last.status === 'running' ? { ...result, note: api().offlineReportNote } : result,
+        null,
+        2,
+      ),
+    );
+  } else if (command === 'prepare-permissions') {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    try {
+      await api().prepareDebugPermissions(join(here, 'resources'), controller.signal);
+      console.log('私有 Appium 驱动已准备；未附着设备或变更权限。');
+    } finally {
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+    }
+  } else if (command === 'run') {
+    const id = values['batch-id'] ?? randomUUID(),
+      token = randomUUID(),
+      controller = new AbortController();
+    if (!uuid.test(id)) throw new Error('批次 ID 无效。');
+    let state = { id, status: 'running' },
+      control;
+    const { server, base } = await expose(async (req, res) => {
+      if (req.url !== `/${id}` || req.headers.authorization !== `Bearer ${token}`) return json(res, 403, {});
+      if (req.method === 'POST') {
+        const next = req.headers['x-pilot-next'];
+        if (next === undefined) controller.abort();
+        else if (!(await control?.next(Number(next), req.headers['x-pilot-occurrence'])))
+          return json(res, 409, { error: '目标用例已开始或不可移动。' });
+      }
+      json(res, 200, state);
+    });
+    const stop = () => controller.abort();
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    let owner;
+    try {
+      const task = launch(
+        id,
+        controller.signal,
+        (report) => {
+          state = report;
+          owner ??= writeFile(join(reportDir, id, 'runner.json'), JSON.stringify({ base, token }), {
+            mode: 0o600,
+          });
+          void owner.catch(() => {});
+        },
+        undefined,
+        (value) => {
+          control = value;
+        },
+      );
+      console.error(`批次：${id}`);
+      const result = await task;
+      process.exitCode = { passed: 0, failed: 1, cancelled: 130 }[result.status] ?? 2;
+      console.log(
+        JSON.stringify(
+          {
+            id,
+            status: result.status,
+            coldStarts: result.coldStarts,
+            failure: result.failure,
+            cases: result.cases.map(({ testId, status, run }) => ({ testId, status, failure: run?.failure })),
+            report: join(reportDir, id, 'report.html'),
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await owner?.catch(() => {});
+      await rm(join(reportDir, id, 'runner.json'), { force: true });
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+      await stopServer(server);
+    }
+  } else if (command === 'center') {
+    const project = await api().readDebugProject(workspace);
+    const projectKey = createHash('sha256').update(project.root).digest('hex');
+    const directories = [...new Set([reportDir, join(project.project, 'reports')])];
+    const locateReport = async (id) => {
+      for (const directory of directories) {
+        const folder = await lstat(join(directory, id)).catch(() => undefined);
+        if (!folder?.isDirectory()) continue;
+        const report = await readJson(join(directory, id, 'batch.json')).catch(() => undefined);
+        if (report?.projectKey === projectKey && report.id === id) return { directory, report };
+      }
+    };
+    const knownReports = async () => {
+      const ids = new Set(
+        (await Promise.all(directories.map((dir) => readdir(dir).catch(() => []))))
+          .flat()
+          .filter((id) => uuid.test(id)),
+      );
+      return (await Promise.all([...ids].map(locateReport))).filter(Boolean);
+    };
+    const controlReport = async (id, method, next, occurrence) => {
+      const location = uuid.test(id) && (await locateReport(id));
+      if (location?.report.status === 'running')
+        return callOwner(id, method, next, occurrence, location.directory);
+    };
+    await mkdir(reportDir, { recursive: true, mode: 0o700 });
+    const token = randomUUID();
+    let launching, launchFailure;
+    const { server, base } = await expose(async (req, res) => {
+      const path = req.url ?? '';
+      if (!path.startsWith(`/${token}/`)) return json(res, 404, {});
+      const route = path.slice(token.length + 2);
+      if (req.method === 'GET') {
+        if (route === '' || route === 'center.mjs') {
+          const file = route === '' ? 'debug-center.html' : 'debug-center.mjs';
+          return res
+            .writeHead(200, {
+              'content-type': route ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8',
+            })
+            .end(await readFile(join(here, 'resources', 'testing', file)));
+        }
+        if (route === 'definitions') return json(res, 200, await api().readDebugDefinitions(workspace));
+        if (route === 'api') {
+          const { config, tests } = await api().readDebugProject(workspace);
+          const history = (await knownReports())
+            .map(({ report: { id, status, startedAt, suiteId, coldStarts, cases } }) => ({
+              id,
+              status,
+              startedAt,
+              suiteId,
+              coldStarts,
+              tests: cases.map(({ testId, status }) => ({ testId, status })),
+              screenshots: cases.reduce(
+                (total, item) =>
+                  total + (item.screenshots?.filter(({ status }) => status === 'saved').length ?? 0),
+                0,
+              ),
+            }))
+            .sort((a, b) => b.startedAt - a.startedAt)
+            .slice(0, 100);
+          let current;
+          if (launching && history.some(({ id, status }) => id === launching && status !== 'running'))
+            launching = undefined;
+          const pending = history.filter(({ status }) => status === 'running').slice(0, 3);
+          let interrupted;
+          if (!current) {
+            for (const { id } of pending) {
+              if ((current = await controlReport(id, 'GET'))) {
+                if (launching === id) launching = undefined;
+                break;
+              }
+            }
+            if (!current && pending.length) {
+              const location = await locateReport(pending[0].id);
+              if (location?.report.status === 'running')
+                interrupted = {
+                  report: await api().recoverDebugReport(
+                    join(location.directory, location.report.id),
+                    location.report,
+                  ),
+                  note: api().offlineReportNote,
+                };
+            }
+          }
+          return json(res, 200, {
+            projectKey,
+            suites: config.suites,
+            tests: tests.tests.map(({ id, name }) => ({ id, name })),
+            active: current ?? (launching ? { id: launching, status: 'launching' } : undefined),
+            launchFailure,
+            interrupted,
+            history,
+          });
+        }
+        const [id, file, rest] = route.split('/');
+        if (!rest && id === 'batch' && uuid.test(file)) {
+          const location = await locateReport(file);
+          if (!location) return json(res, 404, { error: '当前项目没有此批次。' });
+          const { directory, report } = location;
+          if (report.status === 'running') {
+            const live = await callOwner(file, 'GET', undefined, undefined, directory);
+            return json(
+              res,
+              200,
+              live
+                ? { live: true, report: live }
+                : {
+                    live: false,
+                    report: await api().recoverDebugReport(join(directory, file), report),
+                    note: api().offlineReportNote,
+                  },
+            );
+          }
+          return json(res, 200, { live: false, report, reportPath: join(directory, file, 'report.html') });
+        }
+        if (
+          !rest &&
+          uuid.test(id) &&
+          (['batch.json', 'report.html', 'definition.json'].includes(file) || casesafe.test(file))
+        ) {
+          const location = await locateReport(id);
+          if (!location) return json(res, 404, { error: '当前项目没有此报告。' });
+          const asset = join(location.directory, id, file);
+          const info = await lstat(asset).catch(() => undefined);
+          if (!info?.isFile() || info.size > (file.endsWith('.png') ? 2 : 32) * 1024 * 1024)
+            return json(res, 404, { error: '报告文件不存在或超过查看上限。' });
+          const contents = await readFile(asset);
+          if (file === 'report.html') {
+            res.setHeader(
+              'content-security-policy',
+              `default-src 'none'; script-src ${api().debugReportScriptHash}; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'`,
+            );
+          }
+          return res
+            .writeHead(200, {
+              'content-type': file.endsWith('.png')
+                ? 'image/png'
+                : `${file.endsWith('.html') ? 'text/html' : file.endsWith('.jsonl') ? 'text/plain' : 'application/json'}; charset=utf-8`,
+            })
+            .end(contents);
+        }
+      } else if (req.method === 'POST' && req.headers['x-pilot-center'] === '1') {
+        if (route === 'definitions') {
+          const chunks = [];
+          let size = 0;
+          for await (const chunk of req) {
+            size += chunk.length;
+            if (size > 4 * 1024 * 1024) return json(res, 413, { error: '定义超过容量上限。' });
+            chunks.push(chunk);
+          }
+          try {
+            return json(
+              res,
+              200,
+              await api().updateDebugDefinitions(
+                workspace,
+                JSON.parse(Buffer.concat(chunks).toString('utf8')),
+              ),
+            );
+          } catch (error) {
+            return json(res, error.code === 'EDIT_CONFLICT' ? 409 : 400, {
+              error: ['EDIT_CONFLICT', 'INVALID_TEST', 'INVALID_SUITE', 'INVALID_CONFIG'].includes(error.code)
+                ? error.message
+                : '定义保存失败；检查格式与 Scene 引用。',
+            });
+          }
+        }
+        if (route.startsWith('cancel/') && uuid.test(route.slice(7))) {
+          const result = await controlReport(route.slice(7), 'POST');
+          return json(res, result ? 202 : 409, result ?? { error: '未确认运行器在线，未发出取消。' });
+        }
+        if (route.startsWith('next/') && uuid.test(route.slice(5))) {
+          const next = Number(req.headers['x-pilot-next']);
+          const occurrence = req.headers['x-pilot-occurrence'];
+          const result =
+            Number.isInteger(next) && typeof occurrence === 'string' && uuid.test(occurrence)
+              ? await controlReport(route.slice(5), 'POST', next, occurrence)
+              : undefined;
+          return json(res, result ? 202 : 409, result ?? { error: '目标用例已开始或运行器不可用。' });
+        }
+        const match =
+          /^(suite|test)\/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:\?suite=([A-Za-z0-9][A-Za-z0-9_.-]{0,127}))?$/.exec(
+            route,
+          );
+        if (match) {
+          const selection =
+            match[1] === 'suite'
+              ? { suite: match[2] }
+              : { testId: match[2], suite: match[3] ?? values.suite };
+          try {
+            const { config, tests } = await api().readDebugProject(workspace);
+            api().debugSelection(config, tests, selection);
+            if (!(values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device))
+              return json(res, 400, { error: '请在项目清单或启动参数指定测试设备 ID。' });
+          } catch (error) {
+            return json(res, 400, {
+              error:
+                typeof error?.code === 'string' && /^[A-Z_]+$/.test(error.code)
+                  ? error.message
+                  : '套件或用例配置无效。',
+            });
+          }
+          if (launching) return json(res, 409, { error: '已有批次正在启动。' });
+          const id = randomUUID();
+          launching = id;
+          launchFailure = undefined;
+          try {
+            for (const { directory, report } of await knownReports()) {
+              if (
+                report.status === 'running' &&
+                (await callOwner(report.id, 'GET', undefined, undefined, directory))
+              ) {
+                launching = undefined;
+                return json(res, 409, { error: '已有批次执行中。' });
+              }
+            }
+            const child = spawn(
+              process.execPath,
+              [
+                fileURLToPath(import.meta.url),
+                'run',
+                '--project',
+                workspace,
+                '--reports',
+                reportDir,
+                '--batch-id',
+                id,
+                ...(selection.suite ? ['--suite', selection.suite] : []),
+                ...(selection.testId ? ['--test', selection.testId] : []),
+                ...(values.device ? ['--device', values.device] : []),
+                ...(values.flutter ? ['--flutter', values.flutter] : []),
+              ],
+              { detached: true, stdio: 'ignore', windowsHide: true },
+            );
+            child.once('error', () => {
+              if (launching === id) launching = undefined;
+              launchFailure = '独立运行器未启动；核对本机配置与设备。';
+            });
+            child.once('exit', () => {
+              if (launching === id) launching = undefined;
+              void report(id).catch(() => {
+                launchFailure = '独立运行器在生成报告前退出；请从终端检查。';
+              });
+            });
+            child.unref();
+          } catch (error) {
+            launching = undefined;
+            throw error;
+          }
+          return json(res, 202, { id });
+        }
+      }
+      json(res, 404, { error: '入口不可用或已有批次执行中。' });
+    });
+    const url = `${base}/${token}/`;
+    const discovery = join(project.project, 'test-center.local.json');
+    const registration = JSON.stringify({ url, pid: process.pid });
+    try {
+      await writeFile(discovery, registration, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      await stopServer(server);
+      throw error;
+    }
+    const stop = async () => {
+      if ((await readFile(discovery, 'utf8').catch(() => undefined)) === registration)
+        await rm(discovery, { force: true });
+      await stopServer(server);
+    };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    console.log(url);
+  } else {
+    console.log(
+      '用法：npm run pilot-debug -- [list|run|center|status ID|cancel ID|report ID|next ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]',
+    );
+  }
+}
+
+main().catch((error) => {
+  console.error(
+    error.code ? `操作失败（${error.code}）。` : '操作失败。请检查命令、构建产物、项目配置和设备。',
+  );
+  process.exitCode = 2;
+});

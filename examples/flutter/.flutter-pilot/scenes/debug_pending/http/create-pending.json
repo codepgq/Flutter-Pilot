@@ -1,0 +1,18 @@
+{
+  "id": "create-pending",
+  "name": "create-pending",
+  "enabled": true,
+  "priority": 10,
+  "match": {
+    "method": "POST",
+    "host": "api.example.test",
+    "path": "/v1/orders"
+  },
+  "mock": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"code\":\"OK\",\"data\":{\"orderId\":\"${run.id}\",\"symbol\":\"BTC-USDT\",\"quantity\":\"20\",\"price\":\"25000\",\"status\":\"pending\"}}"
+  }
+}

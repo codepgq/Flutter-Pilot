@@ -1,0 +1,352 @@
+import { createHash } from 'node:crypto';
+import { lstat, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { DebugBatchReport, DebugCaseReport } from './debug-runner';
+
+export const debugBatchId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+export const offlineReportNote =
+  '无法确认运行器在线。这里只显示最后已持久化的证据；批次和清理结果未确认，不自动重跑。';
+
+export async function readDebugReportFile<T>(path: string, max = 8 * 1024 * 1024): Promise<T> {
+  const info = await lstat(path);
+  if (!info.isFile() || info.size > max) throw new Error('Invalid local state file');
+  return JSON.parse(await readFile(path, 'utf8')) as T;
+}
+
+/** Never resume or rewrite a batch from disk. Queue positions may have changed before the interruption. */
+export async function recoverDebugReport(dir: string, report: DebugBatchReport): Promise<DebugBatchReport> {
+  if (report.status !== 'running') return report;
+  return {
+    ...report,
+    cases: await Promise.all(
+      report.cases.map(async (item, index) => {
+        const saved = await readDebugReportFile<DebugCaseReport>(join(dir, `${index + 1}.json`)).catch(
+          () => undefined,
+        );
+        return saved?.occurrence && saved.occurrence === item.occurrence && saved.testId === item.testId
+          ? saved
+          : item;
+      }),
+    ),
+  };
+}
+
+export interface DebugScreenshot {
+  status: 'saved' | 'unavailable';
+  checkpoint: 'assertion' | 'failure' | 'case_end';
+  runId: string;
+  at: number;
+  generation?: number;
+  assertionId?: string;
+  snapshotId?: string;
+  step?: string;
+  failureCode?: string;
+  file?: string;
+  width?: number;
+  height?: number;
+  reason?: string;
+}
+
+const escaped = (value: string) =>
+  value.replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
+  );
+
+const statusText: Record<string, string> = {
+  running: '运行中',
+  passed: '通过',
+  failed: '未通过',
+  error: '运行错误',
+  uncertain: '结果待确认',
+  cancelled: '已取消',
+  skipped: '未执行',
+};
+const statusBadge = (status: string) =>
+  `<span class="badge ${escaped(status)}">${escaped(statusText[status] ?? status)}</span>`;
+
+function evidenceCard(screenshot: DebugScreenshot, caseNumber: number) {
+  const label = screenshot.assertionId ?? (screenshot.checkpoint === 'failure' ? '失败现场' : '用例结束');
+  const detail = [
+    screenshot.generation && `代次 ${screenshot.generation}`,
+    screenshot.step,
+    screenshot.failureCode,
+    new Date(screenshot.at).toLocaleTimeString('zh-CN'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const title = escaped(label);
+  const caption = `<figcaption><strong>${title}</strong><small>${escaped(detail)}</small></figcaption>`;
+  if (
+    screenshot.status === 'saved' &&
+    screenshot.file &&
+    new RegExp(`^${caseNumber}\\.screen-[1-6]\\.png$`).test(screenshot.file)
+  ) {
+    const file = screenshot.file;
+    return `<figure><button type="button" class="photo" data-image="${file}" aria-haspopup="dialog" aria-label="查看原图 · ${title}"><img alt="${title} · Flutter 截图" src="${file}" loading="lazy" /><span>查看原图</span></button>${caption}</figure>`;
+  }
+  return `<figure class="unavailable">${caption}<p>截图未保存 · ${escaped(screenshot.reason ?? 'CAPTURE_FAILED')}</p></figure>`;
+}
+
+const previewScript = `
+  const dialog = document.querySelector('#image-preview');
+  const image = dialog.querySelector('img');
+  for (const button of document.querySelectorAll('button[data-image]')) {
+    button.addEventListener('click', () => {
+      image.alt = button.querySelector('img').alt;
+      image.src = button.dataset.image;
+      dialog.showModal();
+    });
+  }
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener('close', () => image.removeAttribute('src'));
+`;
+export const debugReportScriptHash = `'sha256-${createHash('sha256').update(previewScript).digest('base64')}'`;
+
+/** The same standalone report works on disk and from the project-specific local server. */
+export function renderDebugReport(batch: DebugBatchReport) {
+  const cleanup = batch.cleanup === 'unconfirmed' ? '待确认' : batch.cleanup ? '已确认' : '—';
+  const passed = batch.cases.filter(({ status }) => status === 'passed').length;
+  const screenshots = batch.cases.reduce(
+    (total, item) => total + (item.screenshots?.filter(({ status }) => status === 'saved').length ?? 0),
+    0,
+  );
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot · 批次报告</title><style>
+  :root {
+    color-scheme: light;
+    --ink: #191929;
+    --muted: #56586b;
+    --border: #dedee8;
+    --accent: #4e37b9;
+    --surface: #fff;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: #f5f5fa;
+    color: var(--ink);
+    font: 15px/1.55 Inter,system-ui,sans-serif;
+  }
+  main {
+    max-width: 1120px;
+    margin: auto;
+    padding: clamp(16px,4vw,48px);
+  }
+  header {
+    background: #211941;
+    color: #fff;
+    padding: clamp(20px,4vw,42px);
+    border-radius: 20px;
+  }
+  header p {
+    margin: 0;
+    color: #dfd8fa;
+  }
+  h1 {
+    font-size: clamp(24px,4vw,40px);
+    line-height: 1.15;
+    margin: 10px 0;
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    margin: 0;
+    font-size: 19px;
+    overflow-wrap: anywhere;
+  }
+  h3 {
+    font-size: 14px;
+    margin: 20px 0 10px;
+  }
+  .brand,.label {
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: .05em;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3,1fr);
+    gap: 10px;
+    margin: 20px 0;
+  }
+  .stat,article {
+    padding: clamp(12px,3vw,24px);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+  }
+  .stat strong {
+    display: block;
+    font-size: clamp(20px,3vw,32px);
+  }
+  .stat span,small {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .links {
+    gap: 12px;
+    margin: 12px 0 0;
+  }
+  .cases {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr));
+    gap: 14px;
+    margin-top: 16px;
+    align-items: start;
+  }
+  article {
+    min-width: 0;
+  }
+  .badge {
+    display: inline-flex;
+    font-size: 12px;
+    font-weight: 680;
+    border-radius: 999px;
+    padding: 3px 9px;
+    color: #583510;
+    background: #fff0cf;
+    white-space: nowrap;
+  }
+  .passed {
+    background: #def7ec;
+    color: #0d6247;
+  }
+  .failed,.error {
+    background: #fde7ea;
+    color: #993140;
+  }
+  .skipped,.cancelled {
+    background: #eeedf5;
+    color: #4e4e66;
+  }
+  a {
+    color: var(--accent);
+    text-underline-offset: 3px;
+  }
+  a:focus-visible,summary:focus-visible {
+    outline: 2px solid #7051df;
+    outline-offset: 4px;
+  }
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),230px));
+    gap: 12px;
+  }
+  figure {
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  figure p {
+    padding: 0 12px;
+    color: var(--muted);
+  }
+  .photo {
+    display: grid;
+    gap: 6px;
+    justify-items: center;
+    width: 100%;
+    padding: 12px;
+    border: 0;
+    color: var(--accent);
+    background: #efedf7;
+    cursor: zoom-in;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .photo:focus-visible, #image-preview button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+  }
+  .photo img {
+    display: block;
+    max-width: 100%;
+    height: 260px;
+    object-fit: contain;
+    border-radius: 8px;
+  }
+  #image-preview {
+    max-width: min(96vw, 1200px);
+    max-height: 94dvh;
+    margin: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    color: var(--ink);
+    background: var(--surface);
+  }
+  #image-preview::backdrop { background: #171523bf; }
+  #image-preview form {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 10px;
+  }
+  #image-preview button {
+    justify-self: end;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  #image-preview img { display: block; max-width: 100%; max-height: calc(94dvh - 68px); object-fit: contain; }
+  html:has(#image-preview[open]) { overflow: hidden; }
+  figcaption {
+    display: grid;
+    gap: 4px;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+  }
+  .unavailable {
+    background: #faf9f6;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-weight: 650;
+  }
+  details {
+    margin-top: 14px;
+  }
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 12px;
+    background: #f5f5fa;
+    border-radius: 10px;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  </style></head><body><main><header><p class="brand">FLUTTER PILOT / 批次报告</p><h1>${escaped(batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 清理${cleanup}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
+  <div class="stats"><div class="stat"><strong>${passed}/${batch.cases.length}</strong><span>用例通过</span></div><div class="stat"><strong>${batch.coldStarts}</strong><span>App 冷启动</span></div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
+  <nav class="row links" aria-label="批次文件"><a href="batch.json">批次 JSON</a><a href="definition.json">脱敏定义快照</a></nav>
+  <div class="cases">${batch.cases
+    .map((item, index) => {
+      const number = index + 1;
+      const gallery = item.screenshots?.map((screenshot) => evidenceCard(screenshot, number)).join('') ?? '';
+      return `<article><div class="row"><h2>${escaped(item.run?.name ?? item.testId)}</h2>${statusBadge(item.status)}</div>
+    ${item.run?.failure ? `<p>${escaped(item.run.failure.code)} · ${escaped(item.run.failure.message)}</p>` : ''}
+    <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : '<p class="muted">本例没有保存截图。</p>'}
+    ${item.skippedScreenshots ? `<p class="muted">超过单例截图上限，省略 ${item.skippedScreenshots} 个检查点。</p>` : ''}
+    ${item.run || item.skippedReason ? `<nav class="row links" aria-label="逐例文件"><a href="${number}.json">逐例 JSON</a><a href="${number}.jsonl">日志</a>${item.http ? `<a href="${number}.evidence.json">网络证据</a>` : ''}</nav>` : ''}
+    <details><summary>逐例记录</summary><pre>${escaped(JSON.stringify(item, null, 2))}</pre></details></article>`;
+    })
+    .join('')}</div>
+  </main>${screenshots ? `<dialog id="image-preview" aria-label="截图预览"><form method="dialog"><button type="submit" autofocus aria-label="关闭预览" title="关闭预览">×</button><img alt="" /></form></dialog><script>${previewScript}</script>` : ''}</body></html>`;
+}

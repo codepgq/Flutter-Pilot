@@ -1,7 +1,8 @@
 import * as esbuild from 'esbuild';
-import { mkdir } from 'node:fs/promises';
+import { copyFile, mkdir } from 'node:fs/promises';
 import { jsoncParserEsm } from './esbuild-jsonc.mjs';
 await mkdir('dist', { recursive: true });
+await copyFile('scripts/pilot-debug.mjs', 'dist/pilot-debug.mjs');
 const nodeBundle = {
   bundle: true,
   platform: 'node',
@@ -10,6 +11,7 @@ const nodeBundle = {
   plugins: [jsoncParserEsm],
 };
 const options = [
+  { entryPoints: ['src/testing/debug-runner.ts'], outfile: 'dist/debug-runner.cjs', ...nodeBundle },
   {
     entryPoints: ['src/browser/test-context.ts'],
     outfile: 'dist/browser-test-context.cjs',

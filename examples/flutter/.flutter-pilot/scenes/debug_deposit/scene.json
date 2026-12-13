@@ -1,0 +1,12 @@
+{
+  "id": "debug_deposit",
+  "name": "Deposit",
+  "http": [
+    {
+      "id": "get-deposit",
+      "file": "get-deposit.json"
+    }
+  ],
+  "ws": [],
+  "actions": []
+}

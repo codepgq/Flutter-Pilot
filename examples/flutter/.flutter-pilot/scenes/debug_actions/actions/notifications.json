@@ -1,0 +1,11 @@
+{
+  "id": "notifications",
+  "name": "请求系统通知权限",
+  "steps": [
+    {
+      "id": "tap",
+      "type": "tap",
+      "target": "notifications"
+    }
+  ]
+}

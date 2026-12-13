@@ -22,11 +22,14 @@ import {
   bindTestMock,
   parseJsonTemplate,
   validateTemplates,
+  testActionReferences,
   type JsonValue,
   type TestCase,
   type HttpExpectation,
   type WsExpectation,
   type UiExpectation,
+  type UiGroupExpectation,
+  type TestStep,
 } from './model';
 import type { TestMock } from './mock-model';
 
@@ -37,6 +40,9 @@ export interface NetworkBaseline {
 }
 export interface TestHost extends WorkflowHost {
   uiSource?: 'web';
+  omitUiEvidence?: boolean;
+  screenshotEvidence?(run: TestRun, assertion?: TestAssertionResult, signal?: AbortSignal): Promise<void>;
+  reportAssertionValues?: boolean;
   loadScenes(
     test?: TestCase,
     resolveMock?: (actions: SceneDocument) => string | undefined,
@@ -47,21 +53,41 @@ export interface TestHost extends WorkflowHost {
     mock: TestMock | undefined,
     requirements: { http: boolean; ws: boolean },
     snapshot?: SceneDocument,
+    signal?: AbortSignal,
   ): Promise<void>;
   /** Resolve connections created by setup before the main observation window. */
   ready?(runId: string, signal: AbortSignal): Promise<void>;
   cleanup(runId: string): Promise<void>;
+  aroundAction?(stepId: string, execute: () => Promise<void>, signal: AbortSignal): Promise<void>;
   baseline(): Promise<NetworkBaseline>;
   http(baseline: NetworkBaseline): Promise<HistoryEntry[]>;
   ws(baseline: NetworkBaseline): Promise<Array<WsMessage & { url?: string }>>;
   injectWs(url: string, text: string, signal: AbortSignal): Promise<{ connectionId: string }>;
+  clock?(): Promise<number>;
+  runtime?(
+    action: 'hot_reload' | 'hot_restart',
+    signal: AbortSignal,
+    timeoutMs: number,
+  ): Promise<void | { commandMs: number; readyMs: number }>;
 }
 export interface TestAssertionResult {
   id: string;
-  kind: 'http' | 'ws' | 'ui';
+  kind: 'http' | 'ws' | 'ui' | 'uiGroup';
   status: 'pending' | 'passed' | 'failed';
   message?: string;
-  evidence?: { httpId?: string; wsId?: string; connectionId?: string; ruleId?: string; mocked?: boolean };
+  observation?: { comparison: string; expected: string; actual: string };
+  evidence?: {
+    httpId?: string;
+    wsId?: string;
+    connectionId?: string;
+    ruleId?: string;
+    mocked?: boolean;
+    snapshotId?: string;
+    widgets?: Array<{ key: string | number }>;
+    count?: number;
+    durationMs?: number;
+    ancestorKey?: string | number;
+  };
 }
 export interface TestRun {
   kind: 'test';
@@ -76,9 +102,10 @@ export interface TestRun {
   assertions: TestAssertionResult[];
   events: Array<{
     id: string;
-    status: 'pending' | 'dispatching' | 'sent' | 'uncertain' | 'skipped';
+    status: 'pending' | 'dispatching' | 'sent' | 'failed' | 'uncertain' | 'skipped';
     connectionId?: string;
   }>;
+  outcome?: { id: string; evidence: TestAssertionResult['evidence'] };
   inputs: Record<string, string>;
   vars: Record<string, JsonValue>;
   definitionHash: string;
@@ -99,6 +126,7 @@ interface Prepared {
   mock?: TestMock;
   backend: Backend;
   hash: string;
+  awaitByAssertion: Map<string, Extract<TestStep, { await: string }>>;
 }
 interface Active {
   run: TestRun;
@@ -109,6 +137,10 @@ interface Active {
   actionUncertain: boolean;
   flowFinished: boolean;
   assertionsFinished: boolean;
+  baseline?: NetworkBaseline;
+  checkpoints: Map<string, { monotonic: number; source?: number }>;
+  assertionDeadlines: Map<string, number>;
+  countStarted: Map<string, number>;
   vars: Record<string, JsonValue>;
   clean: (value: string) => string;
 }
@@ -197,6 +229,27 @@ function assertJson(actual: unknown, expected: Record<string, JsonValue> | undef
     if (!isDeepStrictEqual(pointer(actual, path), value))
       throw new TestError('ASSERTION_FAILED', `${label} JSON 字段 ${path || '/'} 不符合预期。`);
 }
+function decimalEquals(actual: unknown, expected: string): boolean {
+  const parse = (value: unknown) => {
+    if (typeof value !== 'string' && typeof value !== 'number') return;
+    const raw = String(value).trim();
+    if (raw.length > 1024 || (raw.includes(',') && !/^-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(raw)))
+      return;
+    const text = raw.replaceAll(',', '');
+    const match = /^(-?)(0|[1-9]\d*)(?:\.(\d+))?$/.exec(text);
+    if (!match) return;
+    const fraction = match[3] ?? '';
+    const digits = BigInt(`${match[2]}${fraction}`) * (match[1] ? -1n : 1n);
+    return { digits, scale: fraction.length };
+  };
+  const left = parse(actual),
+    right = parse(expected);
+  if (!left || !right) return false;
+  const scale = Math.max(left.scale, right.scale);
+  return (
+    left.digits * 10n ** BigInt(scale - left.scale) === right.digits * 10n ** BigInt(scale - right.scale)
+  );
+}
 function matchesHttp(entry: HistoryEntry, expectation: HttpExpectation) {
   let url: URL;
   try {
@@ -276,13 +329,18 @@ export class TestController {
     return {
       ok: true,
       files: { tests: this.store.file },
+      version: doc.version,
       tests: doc.tests.map((test) => ({
         id: test.id,
         name: test.name,
         action: structuredClone(test.action),
+        ...(test.steps ? { actions: testActionReferences(test) } : {}),
         sceneId: test.sceneId,
         assertionCount:
-          (test.expect.http?.length ?? 0) + (test.expect.ws?.length ?? 0) + (test.expect.ui?.length ?? 0),
+          (test.expect.http?.length ?? 0) +
+          (test.expect.ws?.length ?? 0) +
+          (test.expect.ui?.length ?? 0) +
+          (test.expect.uiGroups?.length ?? 0),
       })),
       ...this.snapshot,
     };
@@ -364,10 +422,49 @@ export class TestController {
     this.host.preflight?.(main);
     const inputs = main.inputs,
       secrets = [...main.secrets];
+    const actionSteps = (test.steps ?? []).filter(
+      (step): step is Extract<TestStep, { action: ActionReference }> => 'action' in step,
+    );
+    for (const step of actionSteps) {
+      validateTemplates(step.inputs, new Set(Object.keys(inputs)), new Set(), false);
+      const compiled = compileSceneAction(
+        scenes,
+        step.action.sceneId,
+        step.action.actionId,
+        step.action.sceneId === test.action.sceneId &&
+          step.action.actionId === test.action.actionId &&
+          !step.inputs
+          ? inputs
+          : bindTemplates(step.inputs ?? {}, inputs, runId),
+        backend,
+      );
+      secrets.push(...compiled.secrets);
+      if (
+        test.steps?.some((candidate) => 'await' in candidate && candidate.since === `${step.id}.dispatch`) &&
+        compiled.steps.filter(({ tool }) => tool !== 'wait_for_widget').length !== 1
+      )
+        throw new TestError('INVALID_TEST', '作为 .dispatch 起点的操作必须恰好派发一个非等待动作。');
+      this.host.preflight?.(compiled);
+    }
+    const awaitByAssertion = new Map<string, Extract<TestStep, { await: string }>>();
+    for (const step of test.steps ?? [])
+      if ('await' in step) {
+        awaitByAssertion.set(step.await, step);
+        if (
+          step.since &&
+          !this.host.clock &&
+          [...(test.expect.http ?? []), ...(test.expect.ws ?? [])].some(({ id }) => id === step.await)
+        )
+          throw new TestError('INVALID_TEST', '当前环境不能为有序网络断言读取同源时钟。');
+      }
+    for (const step of test.steps ?? [])
+      if ('runtime' in step && !this.host.runtime)
+        throw new TestError('INVALID_TEST', '当前测试运行环境不支持独立的 Flutter 热更新控制。');
     for (const [key, value] of Object.entries(inputs)) if (sensitive(key) && value) secrets.push(value);
     const availableInputs = new Set(Object.keys(inputs));
     const vars = new Set<string>();
     validateTemplates(test.setup, availableInputs, vars, false);
+    validateTemplates(test.steps, availableInputs, vars, false);
     validateTemplates(test.sceneId, availableInputs, vars, false);
     validateTemplates(test.mock, availableInputs, vars, false);
     for (const setup of test.setup ?? []) {
@@ -384,36 +481,77 @@ export class TestController {
     for (const expectation of test.expect.http ?? []) {
       validateTemplates(expectation, availableInputs, vars);
       for (const key of Object.keys(expectation.extract ?? {})) vars.add(key);
-      for (const event of test.events ?? [])
-        if (event.after === expectation.id) {
-          validateTemplates(event.url, availableInputs, vars);
-          validateTemplates(parseJsonTemplate(event.text), availableInputs, vars);
-          const url = bindTemplates(
-            event.url,
-            inputs,
-            runId,
-            Object.fromEntries([...vars].map((key) => [key, 'preflight'])),
-          );
-          let parsed: URL;
-          try {
-            parsed = new URL(url);
-          } catch {
-            throw new TestError('INVALID_TEST', '测试事件需要有效 WS URL。');
-          }
-          if (
-            !['ws:', 'wss:'].includes(parsed.protocol) ||
-            /\s/.test(url) ||
-            parsed.username ||
-            parsed.password ||
-            parsed.hash
-          )
-            throw new TestError('INVALID_TEST', '测试事件需要有效 WS URL。');
+    }
+    for (const event of test.events ?? []) {
+      // HTTP events fire in assertion order. UI events can only use values
+      // whose await step has explicitly preceded their own checkpoint.
+      const afterHttp = (test.expect.http ?? []).findIndex(({ id }) => id === event.after);
+      const available = new Set<string>();
+      if (afterHttp >= 0) {
+        for (const expectation of test.expect.http!.slice(0, afterHttp + 1))
+          for (const key of Object.keys(expectation.extract ?? {})) available.add(key);
+      } else {
+        for (const step of test.steps ?? []) {
+          if (!('await' in step)) continue;
+          if (step.await === event.after) break;
+          for (const key of Object.keys(test.expect.http?.find(({ id }) => id === step.await)?.extract ?? {}))
+            available.add(key);
         }
+      }
+      validateTemplates(event.url, availableInputs, available);
+      validateTemplates(parseJsonTemplate(event.text), availableInputs, available);
+      const url = bindTemplates(
+        event.url,
+        inputs,
+        runId,
+        Object.fromEntries([...available].map((key) => [key, 'preflight'])),
+      );
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new TestError('INVALID_TEST', '测试事件需要有效 WS URL。');
+      }
+      if (
+        !['ws:', 'wss:'].includes(parsed.protocol) ||
+        /\s/.test(url) ||
+        parsed.username ||
+        parsed.password ||
+        parsed.hash
+      )
+        throw new TestError('INVALID_TEST', '测试事件需要有效 WS URL。');
     }
     validateTemplates(test.expect.ws, availableInputs, vars);
     validateTemplates(test.expect.ui, availableInputs, vars);
+    const beforeOutcome = new Set<string>();
+    for (const step of test.steps ?? []) {
+      if ('selectOutcome' in step) break;
+      if ('await' in step)
+        for (const key of Object.keys(test.expect.http?.find(({ id }) => id === step.await)?.extract ?? {}))
+          beforeOutcome.add(key);
+    }
+    for (const branch of test.outcomes ?? []) {
+      if (!this.host.clock) throw new TestError('INVALID_TEST', '结果分支要求网络证据源时钟。');
+      validateTemplates(branch, availableInputs, beforeOutcome);
+      validateTemplates(branch.inputs, availableInputs, beforeOutcome, false);
+      if (branch.action) {
+        const child = compileSceneAction(
+          scenes,
+          branch.action.sceneId,
+          branch.action.actionId,
+          bindTemplates(branch.inputs ?? {}, inputs, runId),
+          backend,
+        );
+        this.host.preflight?.(child);
+        secrets.push(...child.secrets);
+      }
+    }
+    validateTemplates(test.expect.uiGroups, availableInputs, vars);
     const dummyVars = Object.fromEntries([...vars].map((key) => [key, 'preflight']));
-    for (const assertion of test.expect.ui ?? []) {
+    for (const assertion of [
+      ...(test.expect.ui ?? []),
+      ...(test.outcomes ?? []).flatMap(({ ui }) => ui ?? []),
+    ]) {
       const value = bindTemplates(assertion, inputs, runId, dummyVars);
       if (
         !(value.selector.source === 'web' ? webUiTools : automationMcpTools).wait_for_widget.schema.safeParse(
@@ -431,6 +569,28 @@ export class TestController {
         ).success
       )
         throw new TestError('INVALID_TEST', 'UI 断言选择器与后端不兼容。');
+    }
+    for (const group of [
+      ...(test.expect.uiGroups ?? []),
+      ...(test.outcomes ?? []).flatMap(({ uiGroups }) => uiGroups ?? []),
+    ]) {
+      const bound = bindTemplates(
+        group,
+        inputs,
+        runId,
+        Object.fromEntries([...vars].map((key) => [key, 'preflight'])),
+      );
+      if (
+        !automationMcpTools.get_ui_snapshot.schema.safeParse({
+          sessionId: 'test',
+          source: 'flutter',
+          maxNodes: 1000,
+        }).success ||
+        bound.ancestor.key === undefined ||
+        bound.ancestor.key === '' ||
+        this.host.uiSource === 'web'
+      )
+        throw new TestError('INVALID_TEST', '组合 UI 断言配置无效。');
     }
     let mock: TestMock | undefined;
     try {
@@ -450,7 +610,14 @@ export class TestController {
       mock,
       backend,
       hash: createHash('sha256').update(JSON.stringify({ test, scenes })).digest('hex'),
+      awaitByAssertion,
     };
+  }
+  async validate(testId: string, backend: Backend = 'auto') {
+    await this.preflight(testId, {}, randomUUID(), backend);
+  }
+  failActive(error: TestError) {
+    if (this.active) this.abort(this.active, error);
   }
   async start(testId: string, overrides: Record<string, string> = {}, backend: Backend = 'auto') {
     if (this.disposed) throw new TestError('SESSION_INVALIDATED', '测试会话已关闭。');
@@ -492,6 +659,11 @@ export class TestController {
             kind: 'ui' as const,
             status: 'pending' as const,
           })),
+          ...(test.expect.uiGroups ?? []).map(({ id }) => ({
+            id,
+            kind: 'uiGroup' as const,
+            status: 'pending' as const,
+          })),
         ],
         events: (test.events ?? []).map((v) => ({ id: v.id, status: 'pending' })),
         inputs: Object.fromEntries(
@@ -512,6 +684,9 @@ export class TestController {
         actionUncertain: false,
         flowFinished: false,
         assertionsFinished: false,
+        checkpoints: new Map(),
+        assertionDeadlines: new Map(),
+        countStarted: new Map(),
         vars: Object.create(null),
         clean,
       };
@@ -546,6 +721,25 @@ export class TestController {
         acquire: async () => {},
         release: async () => {},
         mockSceneId: () => active.run.mockSceneId,
+        onDispatch: async (item) => {
+          if (
+            item.tool === 'wait_for_widget' ||
+            ![
+              ...prepared.awaitByAssertion.values(),
+              ...(prepared.test.steps ?? []).filter((step) => 'selectOutcome' in step),
+            ].some(({ since }) => since === `${prefix}.dispatch`)
+          )
+            return;
+          const checkpoint = `${prefix}.dispatch`;
+          if (!active.checkpoints.has(checkpoint)) {
+            const source = await this.host.clock?.();
+            active.checkpoints.set(checkpoint, {
+              monotonic: performance.now(),
+              ...(source === undefined ? {} : { source }),
+            });
+            this.changed();
+          }
+        },
         execute: async (_owner, tool, args, signal) => {
           check(active);
           if (tool !== 'wait_for_widget') active.mutationDispatched = true;
@@ -603,13 +797,86 @@ export class TestController {
   private assertion(active: Active, id: string) {
     return active.run.assertions.find((item) => item.id === id)!;
   }
-  private async observe(active: Active, prepared: Prepared, baseline: NetworkBaseline) {
+  private compare(
+    record: TestAssertionResult,
+    active: Active,
+    comparison: string,
+    expected: unknown,
+    actual: unknown,
+    sensitiveField = false,
+  ) {
+    const printable = (value: unknown) => {
+      if (sensitiveField) return '[REDACTED]';
+      if (value === undefined) return '未观测';
+      if (!this.host.reportAssertionValues) return '已省略';
+      if (value !== null && typeof value === 'object') return '结构化值已省略';
+      return active.clean(String(value)).slice(0, 192);
+    };
+    record.observation = {
+      comparison: active.clean(comparison),
+      expected: printable(expected),
+      actual: printable(actual),
+    };
+  }
+  private compareJson(
+    record: TestAssertionResult,
+    active: Active,
+    actual: unknown,
+    expected: Record<string, JsonValue> | undefined,
+    label: string,
+  ) {
+    for (const [path, value] of Object.entries(expected ?? {})) {
+      const observed = pointer(actual, path);
+      this.compare(
+        record,
+        active,
+        `${label} ${path || '/'}`,
+        value,
+        observed,
+        sensitive(path) || path === '',
+      );
+      if (!isDeepStrictEqual(observed, value))
+        throw new TestError('ASSERTION_FAILED', `${label} JSON 字段 ${path || '/'} 不符合预期。`);
+    }
+  }
+  private async dispatchEvents(active: Active, prepared: Prepared, after: string) {
+    for (const event of prepared.test.events ?? []) {
+      if (event.after !== after) continue;
+      check(active);
+      const result = active.run.events.find(({ id }) => id === event.id)!;
+      if (result.status !== 'pending') continue;
+      const url = bindTemplates(event.url, prepared.inputs, active.run.runId, active.vars);
+      const text = bindJsonTemplate(event.text, prepared.inputs, active.run.runId, active.vars);
+      result.status = 'dispatching';
+      active.mutationDispatched = true;
+      this.changed();
+      try {
+        const { connectionId } = await this.host.injectWs(url, text, active.controller.signal);
+        check(active);
+        result.status = 'sent';
+        result.connectionId = active.clean(connectionId);
+      } catch (error) {
+        if (error instanceof TestError && !error.uncertain) {
+          result.status = 'failed';
+          throw error;
+        }
+        result.status = 'uncertain';
+        throw new TestError('WS_INJECTION_UNCONFIRMED', 'WS 事件投递结果未确认，不自动重试。', true);
+      } finally {
+        this.changed();
+      }
+    }
+  }
+
+  private async observe(active: Active, prepared: Prepared, getBaseline: () => NetworkBaseline) {
     const { test, inputs } = prepared;
-    const httpIds = new Set(baseline.httpIds),
-      wsIds = new Set(baseline.wsIds);
-    const started = Date.now();
+    let baseline = getBaseline();
+    const started = performance.now();
     const httpSeen = new Map<string, string>();
     for (;;) {
+      baseline = getBaseline();
+      const httpIds = new Set(baseline.httpIds),
+        wsIds = new Set(baseline.wsIds);
       check(active);
       const [http, ws] = await Promise.all([
         test.expect.http?.length ? this.host.http(baseline) : [],
@@ -622,38 +889,87 @@ export class TestController {
       for (const raw of test.expect.http ?? []) {
         if (!previousDone) break;
         const expectation = bindTemplates(raw, inputs, active.run.runId, active.vars);
+        const awaited = prepared.awaitByAssertion.get(raw.id);
+        if (awaited && !active.assertionDeadlines.has(raw.id)) {
+          previousDone = false;
+          break;
+        }
+        const checkpoint = awaited?.since ? active.checkpoints.get(awaited.since) : undefined;
+        const candidates =
+          checkpoint?.source === undefined
+            ? freshHttp
+            : freshHttp.filter((entry) => entry.startedAt >= checkpoint.source!);
         const record = this.assertion(active, raw.id),
-          matches = freshHttp.filter((entry) => matchesHttp(entry, expectation));
+          matches = candidates.filter((entry) => matchesHttp(entry, expectation));
         try {
-          if (matches.length > 1)
+          if (matches.length > 1 && !expectation.count)
             throw new TestError('AMBIGUOUS_HTTP', '本轮有多个请求符合 HTTP 观察条件，请缩小匹配范围。');
           if (record.status === 'passed') {
-            if (matches.length && matches[0].id !== httpSeen.get(raw.id))
+            if (!expectation.count && matches.length && matches[0].id !== httpSeen.get(raw.id))
               throw new TestError('AMBIGUOUS_HTTP', 'HTTP 观察记录发生歧义。');
+            continue;
+          }
+          if (
+            raw.count &&
+            (raw.count.exactly ?? raw.count.min ?? 0) === 0 &&
+            !raw.extract &&
+            raw.status === undefined &&
+            raw.mocked === undefined &&
+            raw.ruleId === undefined &&
+            !raw.requestJson &&
+            !raw.responseJson
+          ) {
+            active.countStarted.set(raw.id, performance.now());
+            record.status = 'passed';
             continue;
           }
           const entry = matches[0];
           if (!entry) {
-            if (Date.now() - started >= (raw.timeoutMs ?? 30000))
+            if (
+              performance.now() >=
+              (active.assertionDeadlines.get(raw.id) ?? started + (raw.timeoutMs ?? 30000))
+            )
               throw new TestError('ASSERTION_TIMEOUT', '未在超时前观察到本轮 HTTP 请求。');
+            this.compare(record, active, 'HTTP 请求', '本轮请求', undefined);
             previousDone = false;
             break;
           }
+          if (raw.count && !active.countStarted.has(raw.id))
+            active.countStarted.set(raw.id, performance.now());
           record.evidence = {
             httpId: active.clean(entry.id),
             ruleId: active.clean(entry.requestRuleId ?? entry.responseRuleId ?? ''),
             mocked: entry.mocked,
           };
-          assertJson(body(entry.originalRequest), expectation.requestJson, '原始请求');
+          this.compareJson(record, active, body(entry.originalRequest), expectation.requestJson, '原始请求');
           if (!entry.response) {
             if (entry.error) throw new TestError('ASSERTION_FAILED', '本轮 HTTP 请求未取得响应。');
-            if (Date.now() - started >= (raw.timeoutMs ?? 30000))
-              throw new TestError('ASSERTION_TIMEOUT', '本轮 HTTP 响应未确认。');
+            if (
+              performance.now() >=
+              (active.assertionDeadlines.get(raw.id) ?? started + (raw.timeoutMs ?? 30000))
+            )
+              throw new TestError(
+                'ASSERTION_TIMEOUT',
+                '本轮 HTTP 响应未确认。',
+                active.mutationDispatched &&
+                  !['GET', 'HEAD', 'OPTIONS'].includes(entry.originalRequest.method),
+              );
+            this.compare(record, active, 'HTTP 回执', '响应已完成', undefined);
             previousDone = false;
             break;
           }
-          if (expectation.status !== undefined && entry.response.status !== expectation.status)
-            throw new TestError('ASSERTION_FAILED', 'HTTP 响应状态码不符合预期。');
+          const deadline = active.assertionDeadlines.get(raw.id);
+          if (
+            deadline !== undefined &&
+            checkpoint?.source !== undefined &&
+            entry.startedAt + entry.duration > checkpoint.source + deadline - checkpoint.monotonic
+          )
+            throw new TestError('ASSERTION_TIMEOUT', 'HTTP 回执在观察窗口截止后到达。');
+          if (expectation.status !== undefined) {
+            this.compare(record, active, 'HTTP status', expectation.status, entry.response.status);
+            if (entry.response.status !== expectation.status)
+              throw new TestError('ASSERTION_FAILED', 'HTTP 响应状态码不符合预期。');
+          }
           if (expectation.mocked !== undefined && entry.mocked !== expectation.mocked)
             throw new TestError('ASSERTION_FAILED', 'HTTP Mock 来源不符合预期。');
           if (
@@ -661,7 +977,7 @@ export class TestController {
             ![entry.requestRuleId, entry.responseRuleId].includes(expectation.ruleId)
           )
             throw new TestError('ASSERTION_FAILED', 'HTTP ruleId mismatch');
-          assertJson(body(entry.response), expectation.responseJson, '响应');
+          this.compareJson(record, active, body(entry.response), expectation.responseJson, '响应');
           const unified = {
             request: { ...entry.originalRequest, body: body(entry.originalRequest) },
             response: { status: entry.response.status, body: body(entry.response) },
@@ -688,28 +1004,11 @@ export class TestController {
             httpId: active.clean(entry.id),
             ruleId: active.clean(entry.requestRuleId ?? entry.responseRuleId ?? ''),
             mocked: entry.mocked,
+            durationMs: entry.duration,
           };
+          record.evidence.durationMs = entry.duration;
           httpSeen.set(raw.id, entry.id);
-          for (const event of test.events ?? [])
-            if (event.after === raw.id) {
-              check(active);
-              const eventRecord = active.run.events.find((item) => item.id === event.id)!;
-              if (eventRecord.status !== 'pending') continue;
-              const url = bindTemplates(event.url, inputs, active.run.runId, active.vars);
-              const text = bindJsonTemplate(event.text, inputs, active.run.runId, active.vars);
-              eventRecord.status = 'dispatching';
-              active.mutationDispatched = true;
-              this.changed();
-              try {
-                const result = await this.host.injectWs(url, text, active.controller.signal);
-                check(active);
-                eventRecord.status = 'sent';
-                eventRecord.connectionId = active.clean(result.connectionId);
-              } catch (error) {
-                eventRecord.status = 'uncertain';
-                throw new TestError('WS_INJECTION_UNCONFIRMED', 'WS 事件投递结果未确认，不自动重试。', true);
-              }
-            }
+          await this.dispatchEvents(active, prepared, raw.id);
           this.changed();
         } catch (error) {
           record.status = 'failed';
@@ -720,8 +1019,22 @@ export class TestController {
       if (previousDone) {
         for (const raw of test.expect.ws ?? []) {
           const record = this.assertion(active, raw.id);
+          const awaited = prepared.awaitByAssertion.get(raw.id);
+          if (awaited && !active.assertionDeadlines.has(raw.id)) {
+            previousDone = false;
+            break;
+          }
           const expectation = bindTemplates(raw, inputs, active.run.runId, active.vars);
-          const matches = freshWs.filter((entry) => matchesWs(entry, expectation));
+          const checkpoint = awaited?.since ? active.checkpoints.get(awaited.since) : undefined;
+          const deadline = active.assertionDeadlines.get(raw.id);
+          const matches = freshWs.filter(
+            (entry) =>
+              (checkpoint?.source === undefined ||
+                (entry.timestamp >= checkpoint.source &&
+                  (deadline === undefined ||
+                    entry.timestamp <= checkpoint.source + deadline - checkpoint.monotonic))) &&
+              matchesWs(entry, expectation),
+          );
           if (matches.length > 1) {
             record.status = 'failed';
             throw new TestError('AMBIGUOUS_WS', '本轮有多条 WS 消息符合条件，请关联唯一订单标识。');
@@ -734,29 +1047,168 @@ export class TestController {
               connectionId: active.clean(matches[0].connectionId),
             };
             this.changed();
-          } else if (Date.now() - started >= (raw.timeoutMs ?? 30000)) {
+          } else if (
+            performance.now() >= (active.assertionDeadlines.get(raw.id) ?? started + (raw.timeoutMs ?? 30000))
+          ) {
             record.status = 'failed';
             throw new TestError('ASSERTION_TIMEOUT', '未观察到本轮关联的 WS 消息。');
+          }
+        }
+      }
+      let countsSettled = true;
+      if (active.flowFinished && active.assertionsFinished) {
+        for (const raw of test.expect.http ?? []) {
+          if (!raw.count) continue;
+          const expectation = bindTemplates(raw, inputs, active.run.runId, active.vars);
+          const awaited = prepared.awaitByAssertion.get(raw.id);
+          const checkpoint = awaited?.since ? active.checkpoints.get(awaited.since) : undefined;
+          const candidates =
+            checkpoint?.source === undefined
+              ? freshHttp
+              : freshHttp.filter((entry) => entry.startedAt >= checkpoint.source!);
+          const matches = candidates.filter((entry) => matchesHttp(entry, expectation));
+          const countStarted =
+            active.countStarted.get(raw.id) ?? (matches.length ? performance.now() : undefined);
+          if (countStarted !== undefined && !active.countStarted.has(raw.id))
+            active.countStarted.set(raw.id, countStarted);
+          if (countStarted === undefined || performance.now() - countStarted < (raw.count.settleMs ?? 500)) {
+            countsSettled = false;
+            continue;
+          }
+          const count = matches.length;
+          const valid =
+            raw.count.exactly !== undefined
+              ? count === raw.count.exactly
+              : (raw.count.min === undefined || count >= raw.count.min) &&
+                (raw.count.max === undefined || count <= raw.count.max);
+          const record = this.assertion(active, raw.id);
+          record.evidence = { ...record.evidence, count };
+          if (!valid) {
+            record.status = 'failed';
+            record.message = `HTTP 请求次数不符合预期（实际 ${count}）。`;
+            throw new TestError('ASSERTION_FAILED', record.message);
           }
         }
       }
       if (
         active.flowFinished &&
         active.assertionsFinished &&
-        active.run.assertions.filter((item) => item.kind !== 'ui').every((item) => item.status === 'passed')
+        countsSettled &&
+        active.run.assertions
+          .filter((item) => item.kind === 'http' || item.kind === 'ws')
+          .every((item) => item.status === 'passed')
       )
         return;
       await sleep(40, active.controller.signal);
     }
   }
+  private async selectOutcome(
+    active: Active,
+    prepared: Prepared,
+    step: Extract<TestStep, { selectOutcome: true }>,
+  ) {
+    const checkpoint = active.checkpoints.get(step.since),
+      baseline = active.baseline;
+    if (!checkpoint || checkpoint.source === undefined || !baseline)
+      throw new TestError('CHECKPOINT_MISSING', `缺少分支证据观察点：${step.since}`);
+    const timeout = step.timeoutMs ?? 30000;
+    const deadline = checkpoint.monotonic + timeout,
+      startAt = checkpoint.source,
+      endAt = startAt + timeout;
+    const candidates = bindTemplates(prepared.test.outcomes!, prepared.inputs, active.run.runId, active.vars);
+    const probe = async () => {
+      const [http, ws] = await Promise.all([this.host.http(baseline), this.host.ws(baseline)]);
+      const results: Array<{
+        branch: (typeof candidates)[number];
+        evidence: NonNullable<TestAssertionResult['evidence']>;
+      }> = [];
+      for (const branch of candidates) {
+        const when = branch.when;
+        if ('match' in when) {
+          const records = http.filter(
+            (entry) =>
+              !baseline.httpIds.includes(entry.id) &&
+              entry.startedAt >= startAt &&
+              entry.duration !== undefined &&
+              entry.startedAt + entry.duration <= endAt &&
+              matchesHttp(entry, when),
+          );
+          for (const record of records) {
+            if (
+              !record.response ||
+              record.originalRequest.truncated ||
+              record.response.truncated ||
+              (when.status !== undefined && when.status !== record.response.status) ||
+              (when.mocked !== undefined && when.mocked !== record.mocked) ||
+              (when.ruleId !== undefined &&
+                ![record.requestRuleId, record.responseRuleId].includes(when.ruleId))
+            )
+              continue;
+            try {
+              assertJson(body(record.originalRequest), when.requestJson, '请求');
+              assertJson(body(record.response), when.responseJson, '响应');
+            } catch {
+              continue;
+            }
+            results.push({
+              branch,
+              evidence: {
+                httpId: active.clean(record.id),
+                ruleId: active.clean(record.requestRuleId ?? record.responseRuleId ?? ''),
+                mocked: record.mocked,
+                durationMs: record.duration,
+              },
+            });
+          }
+        } else
+          for (const record of ws)
+            if (
+              !baseline.wsIds.includes(record.id) &&
+              record.timestamp >= startAt &&
+              record.timestamp <= endAt &&
+              matchesWs(record, when)
+            )
+              results.push({
+                branch,
+                evidence: { wsId: active.clean(record.id), connectionId: active.clean(record.connectionId) },
+              });
+      }
+      if (results.length > 1) throw new TestError('AMBIGUOUS_OUTCOME', '观察窗口内的结果分支或证据不唯一。');
+      return results[0];
+    };
+    let selected;
+    do {
+      check(active);
+      selected = await probe();
+      if (selected || performance.now() >= deadline) break;
+      await sleep(Math.max(1, Math.min(40, deadline - performance.now())), active.controller.signal);
+    } while (true);
+    check(active);
+    if (!selected) throw new TestError('ASSERTION_TIMEOUT', '未观测到本轮任何允许的业务结果。');
+    const { branch, evidence } = selected;
+    const original = prepared.test.outcomes!.find(({ id }) => id === branch.id)!;
+    active.run.outcome = { id: branch.id, evidence };
+    for (const [kind, definitions] of [
+      ['ui', original.ui ?? []],
+      ['uiGroup', original.uiGroups ?? []],
+    ] as const)
+      for (const { id } of definitions) active.run.assertions.push({ id, kind, status: 'pending' });
+    this.changed();
+    if (original.action)
+      await this.workflow(active, prepared, original.action, branch.inputs ?? {}, `outcome/${branch.id}`);
+    for (const assertion of original.ui ?? []) await this.ui(active, prepared, assertion);
+    for (const assertion of original.uiGroups ?? []) await this.uiGroup(active, prepared, assertion);
+    await probe(); // Reject a second incompatible result already captured while navigating/verifying.
+  }
   private async ui(active: Active, prepared: Prepared, raw: UiExpectation) {
     const record = this.assertion(active, raw.id);
     const expectation = bindTemplates(raw, prepared.inputs, active.run.runId, active.vars);
-    const deadline = Date.now() + (expectation.timeoutMs ?? 30000);
+    const deadline =
+      active.assertionDeadlines.get(raw.id) ?? performance.now() + (expectation.timeoutMs ?? 30000);
     const stable = expectation.stableForMs ?? (expectation.state === 'absent' ? 500 : 0);
     let stableSince: number | undefined;
     try {
-      do {
+      while (performance.now() < deadline) {
         check(active);
         const result = await this.host.execute(
           active.run.runId,
@@ -766,16 +1218,19 @@ export class TestController {
             state: expectation.state,
             text: expectation.text,
             backend: prepared.backend,
-            timeoutMs: Math.max(100, Math.min(stable ? 250 : 30000, deadline - Date.now())),
+            timeoutMs: Math.max(100, Math.min(stable ? 250 : 30000, deadline - performance.now())),
           },
           active.controller.signal,
         );
         check(active);
+        if (performance.now() >= deadline) break;
+        this.compare(record, active, 'UI 状态', expectation.state, result.ok ? expectation.state : undefined);
         if (result.ok) {
-          stableSince ??= Date.now();
-          if (Date.now() - stableSince >= stable) {
+          stableSince ??= performance.now();
+          if (performance.now() - stableSince >= stable) {
             record.status = 'passed';
             this.changed();
+            await this.screenshotEvidence(active.run, record, active.controller.signal);
             return;
           }
         } else {
@@ -783,8 +1238,8 @@ export class TestController {
           if (result.code !== 'TIMEOUT' && result.code !== 'WAIT_TIMEOUT')
             throw new TestError('ASSERTION_FAILED', 'UI 断言定位失败或目标不唯一。');
         }
-        await sleep(Math.min(50, Math.max(1, deadline - Date.now())), active.controller.signal);
-      } while (Date.now() < deadline);
+        await sleep(Math.min(50, Math.max(1, deadline - performance.now())), active.controller.signal);
+      }
       throw new TestError('ASSERTION_TIMEOUT', 'UI 状态未在观察窗口内满足预期。');
     } catch (error) {
       record.status = 'failed';
@@ -792,8 +1247,124 @@ export class TestController {
       throw error;
     }
   }
+  private async uiGroup(active: Active, prepared: Prepared, raw: UiGroupExpectation) {
+    const record = this.assertion(active, raw.id);
+    const expectation = bindTemplates(raw, prepared.inputs, active.run.runId, active.vars);
+    const deadline =
+      active.assertionDeadlines.get(raw.id) ?? performance.now() + (expectation.timeoutMs ?? 30000);
+    const stableForMs = expectation.stableForMs ?? 0;
+    let stableSince: number | undefined;
+    let lastObservation = '尚未读取 Flutter Widget 树';
+    try {
+      while (performance.now() < deadline) {
+        check(active);
+        const result = await this.host.execute(
+          active.run.runId,
+          'get_ui_snapshot',
+          // Internal scope, evaluated atomically on the current Flutter tree.
+          { source: 'flutter', maxNodes: 1000, scopeKey: expectation.ancestor.key },
+          active.controller.signal,
+        );
+        check(active);
+        if (!result.ok)
+          throw new TestError(result.code ?? 'UI_SNAPSHOT_FAILED', result.message ?? '无法读取 Flutter UI。');
+        const widgets = Array.isArray(result.widgets) ? (result.widgets as Array<Record<string, any>>) : [];
+        if (result.truncated === true)
+          throw new TestError('UI_SNAPSHOT_TRUNCATED', 'Flutter Widget 快照已截断，无法证明组合断言完整。');
+        const keyValue = (value: unknown) =>
+          value && typeof value === 'object' ? (value as { value?: unknown }).value : undefined;
+        const ancestors = widgets.filter((widget) => keyValue(widget.key) === expectation.ancestor.key);
+        if (ancestors.length > 1)
+          throw new TestError('AMBIGUOUS_SELECTOR', '组合 UI 断言的祖先 Key 不唯一。');
+        const ancestor = ancestors[0];
+        let matched: Array<{ key: string | number }> = [];
+        if (ancestor) {
+          const descendants = widgets.filter((widget) => {
+            const keys = Array.isArray(widget.ancestorKeys) ? widget.ancestorKeys.map(keyValue) : [];
+            return widget === ancestor || keys.includes(expectation.ancestor.key);
+          });
+          const values: Array<{ key: string | number }> = [];
+          let valid = true;
+          for (const condition of expectation.all) {
+            const candidates = descendants.filter((widget) => keyValue(widget.key) === condition.key);
+            if (candidates.length > 1)
+              throw new TestError('AMBIGUOUS_SELECTOR', `订单行内 Key 不唯一：${condition.key}`);
+            const candidate = candidates[0];
+            if (!candidate || candidate.visible !== true || candidate.obscured === true) {
+              this.compare(
+                record,
+                active,
+                `UI ${condition.key}`,
+                '可见字段',
+                candidate ? '不可见或遮挡' : undefined,
+              );
+              valid = false;
+              break;
+            }
+            const observed = typeof candidate.text === 'string' ? candidate.text : undefined;
+            this.compare(
+              record,
+              active,
+              `UI ${condition.key}`,
+              condition.textEquals ?? condition.decimalEquals,
+              observed,
+              sensitive(String(condition.key)),
+            );
+            if (condition.textEquals !== undefined && observed !== condition.textEquals) {
+              valid = false;
+              break;
+            }
+            if (condition.decimalEquals !== undefined && !decimalEquals(observed, condition.decimalEquals)) {
+              valid = false;
+              break;
+            }
+            values.push({
+              key: typeof condition.key === 'string' ? active.clean(condition.key) : condition.key,
+            });
+          }
+          if (valid) matched = values;
+        }
+        if (!ancestor) this.compare(record, active, 'UI 祖先', expectation.ancestor.key, undefined);
+        lastObservation = ancestor
+          ? matched.length
+            ? '订单行字段均满足'
+            : '订单行存在，但字段尚未同时满足'
+          : '尚未找到本轮订单行';
+        if (performance.now() < deadline && matched.length === expectation.all.length) {
+          stableSince ??= performance.now();
+          if (performance.now() - stableSince >= stableForMs) {
+            record.status = 'passed';
+            record.evidence = {
+              snapshotId: active.clean(String(result.snapshotId ?? '')),
+              ancestorKey:
+                typeof expectation.ancestor.key === 'string'
+                  ? active.clean(expectation.ancestor.key)
+                  : expectation.ancestor.key,
+              widgets: matched,
+            };
+            this.changed();
+            await this.screenshotEvidence(active.run, record, active.controller.signal);
+            return;
+          }
+        } else stableSince = undefined;
+        await sleep(Math.min(100, Math.max(1, deadline - performance.now())), active.controller.signal);
+      }
+      throw new TestError('ASSERTION_TIMEOUT', `组合 UI 断言超时；最后状态：${lastObservation}。`);
+    } catch (error) {
+      record.status = 'failed';
+      record.message = active.clean(errorMessage(error)).slice(0, 1024);
+      throw error;
+    }
+  }
+  private async screenshotEvidence(run: TestRun, assertion?: TestAssertionResult, signal?: AbortSignal) {
+    try {
+      await this.host.screenshotEvidence?.(run, assertion, signal);
+    } catch {
+      // Diagnostics must never replace an assertion or its original failure.
+    }
+  }
   private async captureFailure(active: Active, prepared: Prepared) {
-    if (!active.run.steps.length) return;
+    if (!active.run.steps.length || this.host.omitUiEvidence) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2000);
     try {
@@ -859,9 +1430,14 @@ export class TestController {
         prepared.mock,
         {
           http: !!prepared.test.expect.http?.length,
-          ws: !!(prepared.test.expect.ws?.length || prepared.test.events?.length),
+          ws: !!(
+            prepared.test.expect.ws?.length ||
+            prepared.test.events?.length ||
+            prepared.test.outcomes?.some(({ when }) => !('match' in when))
+          ),
         },
         prepared.scenes,
+        active.controller.signal,
       );
       run.mockSceneId =
         this.host.mockSceneId?.() ?? bindTemplates(prepared.test.sceneId, prepared.inputs, run.runId) ?? null;
@@ -878,21 +1454,171 @@ export class TestController {
       await this.host.ready?.(run.runId, active.controller.signal);
       check(active);
       const baseline = structuredClone(await this.host.baseline());
+      active.baseline = baseline;
       check(active);
-      observation = this.observe(active, prepared, baseline).then(
+      observation = this.observe(active, prepared, () => baseline).then(
         () => undefined,
         (error: unknown) => {
           this.abort(active, error);
           return error;
         },
       );
-      await this.workflow(active, prepared, prepared.test.action, prepared.inputs, 'main');
+      if (prepared.test.steps) {
+        for (const step of prepared.test.steps) {
+          check(active);
+          if ('action' in step) {
+            const execute = () =>
+              this.workflow(
+                active,
+                prepared,
+                step.action,
+                step.action.sceneId === prepared.test.action.sceneId &&
+                  step.action.actionId === prepared.test.action.actionId &&
+                  !step.inputs
+                  ? prepared.inputs
+                  : bindTemplates(step.inputs ?? {}, prepared.inputs, run.runId),
+                step.id,
+              );
+            if (this.host.aroundAction)
+              await this.host.aroundAction(step.id, execute, active.controller.signal);
+            else await execute();
+          } else if ('selectOutcome' in step) {
+            await this.selectOutcome(active, prepared, step);
+          } else if ('runtime' in step) {
+            if (!this.host.runtime)
+              throw new TestError('RUNTIME_UNAVAILABLE', '此运行器无法控制 Flutter 热更新。');
+            const timeoutMs = step.timeoutMs ?? 30000;
+            const startedAt = Date.now();
+            const checkpointStep: WorkflowStepResult = {
+              id: step.id,
+              path: step.id,
+              sceneId: prepared.test.action.sceneId,
+              actionId: prepared.test.action.actionId,
+              tool: step.runtime,
+              status: 'running',
+              startedAt,
+            };
+            run.steps.push(checkpointStep);
+            this.changed();
+            try {
+              const timings = await this.host.runtime(step.runtime, active.controller.signal, timeoutMs);
+              if (timings) checkpointStep.timings = timings;
+              checkpointStep.status = 'completed';
+            } catch (error) {
+              checkpointStep.status = 'uncertain';
+              throw new TestError('RUNTIME_UNCONFIRMED', active.clean(errorMessage(error)), true);
+            } finally {
+              checkpointStep.finishedAt = Date.now();
+              checkpointStep.durationMs = checkpointStep.finishedAt - startedAt;
+              this.changed();
+            }
+            const source = await this.host.clock?.();
+            active.checkpoints.set(`${step.id}.ready`, {
+              monotonic: performance.now(),
+              ...(source === undefined ? {} : { source }),
+            });
+          } else {
+            const checkpoint = step.since ? active.checkpoints.get(step.since) : undefined;
+            if (step.since && !checkpoint)
+              throw new TestError('CHECKPOINT_MISSING', `等待步骤的起点尚未发生：${step.since}`);
+            const expectation = [
+              ...(prepared.test.expect.http ?? []),
+              ...(prepared.test.expect.ws ?? []),
+              ...(prepared.test.expect.ui ?? []),
+              ...(prepared.test.expect.uiGroups ?? []),
+            ].find(({ id }) => id === step.await)!;
+            const timeoutMs =
+              step.timeoutMs ?? ('timeoutMs' in expectation ? expectation.timeoutMs : undefined) ?? 30000;
+            active.assertionDeadlines.set(
+              step.await,
+              (checkpoint?.monotonic ?? performance.now()) + timeoutMs,
+            );
+            const waiting: WorkflowStepResult = {
+              id: step.await,
+              path: `await/${step.await}${step.since ? ` <- ${step.since}` : ''}`,
+              sceneId: prepared.test.action.sceneId,
+              actionId: prepared.test.action.actionId,
+              tool: 'await',
+              status: 'running',
+              startedAt: Date.now(),
+              wait: {
+                since: step.since,
+                budgetMs: timeoutMs,
+                remainingAtStartMs: Math.max(
+                  0,
+                  (active.assertionDeadlines.get(step.await) ?? 0) - performance.now(),
+                ),
+              },
+            };
+            run.steps.push(waiting);
+            this.changed();
+            try {
+              if (expectation && (prepared.test.expect.ui ?? []).some(({ id }) => id === step.await))
+                await this.ui(active, prepared, expectation as UiExpectation);
+              else if ((prepared.test.expect.uiGroups ?? []).some(({ id }) => id === step.await))
+                await this.uiGroup(
+                  active,
+                  prepared,
+                  (prepared.test.expect.uiGroups ?? []).find(({ id }) => id === step.await)!,
+                );
+              else {
+                let observation = '',
+                  publishAt = 0;
+                while (this.assertion(active, step.await).status === 'pending') {
+                  check(active);
+                  if (performance.now() >= publishAt) {
+                    const current = JSON.stringify(this.assertion(active, step.await).observation);
+                    if (current && current !== observation) {
+                      observation = current;
+                      this.changed();
+                    }
+                    publishAt = performance.now() + 250;
+                  }
+                  await sleep(20, active.controller.signal);
+                }
+                check(active);
+                if (this.assertion(active, step.await).status !== 'passed')
+                  throw new TestError('ASSERTION_FAILED', `等待断言失败：${step.await}`);
+              }
+              active.checkpoints.set(`${step.await}.passed`, {
+                monotonic: performance.now(),
+                source: await this.host.clock?.(),
+              });
+              if (
+                [...(prepared.test.expect.ui ?? []), ...(prepared.test.expect.uiGroups ?? [])].some(
+                  ({ id }) => id === step.await,
+                )
+              )
+                await this.dispatchEvents(active, prepared, step.await);
+              waiting.status = 'completed';
+            } catch (error) {
+              waiting.status = 'failed';
+              throw error;
+            } finally {
+              waiting.finishedAt = Date.now();
+              waiting.durationMs = waiting.finishedAt - waiting.startedAt!;
+              this.changed();
+            }
+          }
+        }
+      } else {
+        await this.workflow(active, prepared, prepared.test.action, prepared.inputs, 'main');
+      }
       active.flowFinished = true;
-      while (!run.assertions.filter((item) => item.kind !== 'ui').every((item) => item.status === 'passed')) {
+      while (
+        !run.assertions
+          .filter((item) => item.kind === 'http' || item.kind === 'ws')
+          .every((item) => item.status === 'passed')
+      ) {
         check(active);
         await sleep(40, active.controller.signal);
       }
-      for (const expectation of prepared.test.expect.ui ?? []) await this.ui(active, prepared, expectation);
+      for (const expectation of prepared.test.expect.ui ?? [])
+        if (this.assertion(active, expectation.id).status !== 'passed')
+          await this.ui(active, prepared, expectation);
+      for (const expectation of prepared.test.expect.uiGroups ?? [])
+        if (this.assertion(active, expectation.id).status !== 'passed')
+          await this.uiGroup(active, prepared, expectation);
       active.assertionsFinished = true;
       const error = await observation;
       if (error) throw error;
@@ -929,19 +1655,24 @@ export class TestController {
       if (run.status === 'passed') await this.captureFailure(active, prepared);
       let terminal = run.status;
       run.status = 'running';
+      if (preparedAttempted && this.host.screenshotEvidence)
+        await this.screenshotEvidence({ ...run, status: terminal });
       for (const event of run.events) if (event.status === 'pending') event.status = 'skipped';
       try {
         if (preparedAttempted) {
           await this.host.cleanup(run.runId);
           run.cleanup.status = 'completed';
         } else run.cleanup.status = 'skipped';
-      } catch {
-        run.cleanup = { status: 'failed', message: '测试临时 Mock 状态清理失败。' };
-        terminal = terminal === 'uncertain' ? 'uncertain' : 'error';
+      } catch (error) {
+        const detail =
+          error instanceof TestError ? active.clean(error.message) : '测试临时 Mock 状态清理失败。';
+        run.cleanup = { status: 'failed', message: detail };
+        terminal =
+          terminal === 'uncertain' || (error instanceof TestError && error.uncertain) ? 'uncertain' : 'error';
         run.failure ??= {
-          code: 'TEST_CLEANUP_FAILED',
-          message: '测试临时 Mock 状态清理失败，请检查连接。',
-          uncertain: false,
+          code: error instanceof TestError ? error.code : 'TEST_CLEANUP_FAILED',
+          message: detail,
+          uncertain: terminal === 'uncertain',
         };
         if (run.failure.code !== 'TEST_CLEANUP_FAILED') run.failure.message += '；临时 Mock 清理失败。';
       }

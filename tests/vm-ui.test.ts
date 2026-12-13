@@ -152,6 +152,21 @@ describe('Flutter VM UI controller', () => {
     rpc.complete();
     await ui.dispose();
   });
+  it('drops a cancelled screenshot response and keeps the next UI operation usable', async () => {
+    const rpc = new UiRpc();
+    rpc.autoComplete = false;
+    const ui = new VmUiController(rpc);
+    const controller = new AbortController();
+    const capture = ui.execute('take_screenshot', { mode: 'screen' }, controller.signal);
+    await vi.waitFor(() => expect(rpc.events).toHaveLength(1));
+    controller.abort();
+    expect((await capture).code).toBe('CANCELLED');
+    rpc.autoComplete = true;
+    expect((await ui.probe()).supported).toBe(true);
+    rpc.complete(rpc.events[0]);
+    expect(rpc.calls.filter((call) => call.method === 'createIdZone')).toHaveLength(1);
+    await ui.dispose();
+  });
   it('automatically drops an exited isolate and probes its replacement', async () => {
     const rpc = new UiRpc();
     const ui = new VmUiController(rpc);

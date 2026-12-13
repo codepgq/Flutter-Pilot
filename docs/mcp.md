@@ -377,3 +377,5 @@ WSS 默认校验证书。macOS 首个 `create_browser_context` 可传 `trustedCe
 独立 Worker 通过认证 IPC 执行；取消或超时后 Context 保持未确认锁，核对结果后显式关闭重建，不重放。退出清理自有 Chromium 进程组和临时 Profile。只读发现、离线 Prompt、打开 Flutter 项目不安装或启动浏览器。
 
 HTTP direct 使用 Chromium 请求和响应拦截，保留真实 OPTIONS/CORS/TLS 检查，不叠加代理 Mock。显式页面首次导航前就绪；弹窗只承诺接入后的流量。Service Worker 阻止，HTTP cache 关闭。正文快照上限 1 MiB，历史上限 1000 条/32 MiB；上传、二进制、流式和超限响应不编辑，流式直接继续传输。历史保存原始/有效快照、命中规则与目标身份；不覆盖 SSR。生命周期和网络工具均有同名 Prompt，离线导航见 `overview.browserRuntime` 与 `capabilities`。
+
+关闭 IDE 的 Flutter 测试批次不经 MCP 的 `run_test`。用终端的 `pilot-debug` 或本机宿主测试中心运行；在线本机项目可调用 `list_debug_tests`、`run_debug_suite`、`get_debug_batch`、`cancel_debug_batch` 控制同一批次执行器；关闭 MCP 不会停止已经派发的批次。独立入口、v3 步骤与覆盖边界见[独立 Debug runner](testing.md#独立-debug-runner终端和宿主测试中心)。`list_tests` 可查 v2/v3 和关联动作；已有运行目标继续用 `run_test`，显式 `runtime` 热更新步骤只由独立 runner 执行。

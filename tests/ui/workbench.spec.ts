@@ -109,7 +109,7 @@ test('工作台顶部展示当前插件版本，窄窗口仍可见', async ({ pa
   await page.setViewportSize({ width: 390, height: 840 });
   await expect(version).toBeInViewport();
   await expect(header.getByText('工作区与连接', { exact: true })).toBeInViewport();
-  await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('项目绑定展示 UUID 并打开配置、规则和读取项目文件', async ({ page }) => {

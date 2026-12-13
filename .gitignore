@@ -15,3 +15,12 @@ examples/flutter/android/local.properties
 
 # Local extension workspace state.
 .flutter-pilot/
+
+# Public fixture definitions for the dedicated Debug example; never include runtime reports.
+!examples/flutter/.flutter-pilot/
+examples/flutter/.flutter-pilot/*
+!examples/flutter/.flutter-pilot/tests.json
+!examples/flutter/.flutter-pilot/suites.json
+!examples/flutter/.flutter-pilot/scenes/
+examples/flutter/.flutter-pilot/scenes/*
+!examples/flutter/.flutter-pilot/scenes/debug_*/

@@ -46,6 +46,8 @@
 
 **业务测试**：Test Case v2 引用 Scene 操作，组合临时 Scene、有状态 HTTP Mock、本轮请求参数断言、响应变量提取、关联 WS 事件和精确订单行验证。`run_test` 后台执行，`get_test_run` 查询证据，只有 `passed` 表示测试通过；取消和断线不自动重放提交。详见 [测试指南](docs/testing.md)。
 
+**独立 Flutter Debug 批次**：`npm run pilot-debug -- list/run/center --project <目录>` 无需 IDE 或 Agent。一次冷启动、按例热重启，复用 HTTP/WS Scene、稳定 Key 和业务断言；CLI、浏览器测试中心、IDE 标签与 MCP 共用运行器。逐例保存 JSON/JSONL，批次生成 HTML。示例与支持边界见[独立 Debug runner](docs/testing.md#独立-debug-runner终端和宿主测试中心)。
+
 **MCP 功能发现与主动调用**：连接初始化提供“用户任务 → 功能 → 工具与前提”介绍。当前 Flutter App 的截图、截屏、长图或布局对比优先使用 `take_screenshot`，`app_screenshot` 提供最短截图路径；`capabilities` 查阅全部能力，`scene_action_quick_run` 运行已有操作，`scene_action_authoring` 编写和归档操作。当前源码 62 个工具均有同名 Prompt，共 70 个 Prompts；完整模板按需读取，客户端决定如何向模型提供启动说明。
 
 **0.0.6 修复 Cursor 设置卡死和已有 VM 会话补查恢复**：打开工作台会重新补查先前已运行的 Flutter Debug 会话；新增 MCP `hot_reload` / `hot_restart`，精确控制当前 VM 绑定的 IDE 调试会话。
@@ -625,7 +627,7 @@ Scene 存储升级到目录 v2，旧 `scenes.json` 必须显式预检并迁移�
 └── .flutter-pilot/
     ├── project.json              # 项目 UUID、格式版本、接入方式和项目设置
     ├── scenes/index.json         # v2 根清单；每个 Scene 目录含规则、targets、actions 与 bodies
-    └── tests.json                # 可选：引用 Scene 操作的 v2 业务测试与关联断言
+    └── tests.json                # 可选：引用 Scene 操作的 v2/v3 业务测试与关联断言
 ```
 
 `project.json` 示例（UUID 由插件生成，下面仅演示结构）：

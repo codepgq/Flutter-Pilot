@@ -86,6 +86,8 @@ export function createMcpBridge(options: BridgeOptions): { server: Server; close
           'list_scene_actions',
           'get_scene_action_run',
           'list_tests',
+          'list_debug_tests',
+          'get_debug_batch',
           'get_test_run',
           'get_requests',
           'get_request',

@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pilot_unicode_regression/runtime.dart';
 
@@ -95,6 +96,110 @@ void main() {
       tester.getCenter(find.byKey(const ValueKey('tab'))),
     ]);
     expect(semanticCalls, 0);
+    await fixture.dispose();
+  });
+
+  testWidgets('async wrappers require a mounted tap recognizer', (
+    tester,
+  ) async {
+    final fixture = GestureFixture(tester);
+    var calls = 0;
+    Future<void> show({bool disabled = false, bool covered = false}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Center(
+              child: Stack(
+                children: [
+                  KeyedSubtree(
+                    key: const ValueKey('async'),
+                    child: _AsyncButton(
+                      disabled: disabled,
+                      onPressedAsync: () async {
+                        calls++;
+                      },
+                    ),
+                  ),
+                  if (covered)
+                    const Positioned.fill(
+                      child: AbsorbPointer(
+                        child: ColoredBox(color: Colors.red),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+    await show();
+    expect(await fixture.describe('async'), containsPair('actionable', true));
+    expect(await fixture.invoke('tap', key: 'async'), containsPair('ok', true));
+    expect(calls, 1);
+    await show(disabled: true);
+    expect(await fixture.describe('async'), containsPair('enabled', false));
+    expect(
+      await fixture.invoke('tap', key: 'async'),
+      containsPair('code', 'NOT_ENABLED'),
+    );
+    await show(covered: true);
+    expect(await fixture.describe('async'), containsPair('actionable', false));
+    expect(
+      await fixture.invoke('tap', key: 'async'),
+      containsPair('code', 'NOT_HIT_TESTABLE'),
+    );
+    expect(calls, 1);
+    await fixture.dispose();
+  });
+
+  testWidgets('scoped snapshot captures only the unique row and its text', (
+    tester,
+  ) async {
+    final fixture = GestureFixture(tester);
+    Widget row(String id, String text) => SizedBox(
+      key: ValueKey(id),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: text),
+            const TextSpan(text: ' / 20'),
+          ],
+        ),
+        key: const ValueKey('quantity'),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(children: [row('old', '0'), row('current', '20')]),
+      ),
+    );
+    final result = await fixture.invoke(
+      'get_ui_snapshot',
+      args: {'scopeKey': 'current', 'maxNodes': 2},
+    );
+    expect(result, containsPair('truncated', false));
+    expect(result, containsPair('scope', 'keyed_subtree'));
+    final widgets = result['widgets'] as List;
+    expect(widgets.map((w) => w['key']['value']), ['current', 'quantity']);
+    expect(widgets.last['text'], '20 / 20');
+    final missing = await fixture.invoke(
+      'get_ui_snapshot',
+      args: {'scopeKey': 'missing'},
+    );
+    expect(missing['widgets'], isEmpty);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            Center(child: row('current', '0')),
+            row('current', '20'),
+          ],
+        ),
+      ),
+    );
+    final ambiguous = await fixture.invoke(
+      'get_ui_snapshot',
+      args: {'scopeKey': 'current'},
+    );
+    expect(ambiguous, containsPair('code', 'AMBIGUOUS_SELECTOR'));
     await fixture.dispose();
   });
 
@@ -360,5 +465,32 @@ class GestureFixture {
   Future<void> dispose() async {
     runtime['active'] = false;
     await tester.pumpWidget(const SizedBox.shrink());
+  }
+}
+
+class _AsyncButton extends StatelessWidget {
+  const _AsyncButton({required this.disabled, required this.onPressedAsync});
+  final bool disabled;
+  final Future<void> Function() onPressedAsync;
+  VoidCallback? get onPressed => null;
+
+  @override
+  Widget build(BuildContext context) {
+    const face = ColoredBox(
+      color: Colors.blue,
+      child: SizedBox(width: 80, height: 60),
+    );
+    if (disabled) return face;
+    return RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: <Type, GestureRecognizerFactory>{
+        TapGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+              TapGestureRecognizer.new,
+              (gesture) => gesture.onTap = onPressedAsync,
+            ),
+      },
+      child: face,
+    );
   }
 }

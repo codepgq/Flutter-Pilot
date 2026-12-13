@@ -1,0 +1,12 @@
+{
+  "id": "debug_boot",
+  "name": "启动会话",
+  "http": [
+    {
+      "id": "debug-session",
+      "file": "debug-session.json"
+    }
+  ],
+  "ws": [],
+  "actions": []
+}

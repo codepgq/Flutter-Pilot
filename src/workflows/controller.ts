@@ -14,6 +14,7 @@ export interface WorkflowHost {
   preflight?(compiled: CompiledWorkflow): void;
   acquire(owner: string): Promise<void>;
   execute(owner: string, tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<UiResult>;
+  onDispatch?(step: CompiledWorkflowStep): Promise<void> | void;
   release(owner: string): Promise<void>;
   changed(): void;
   mockSceneId?(): string | null;
@@ -34,6 +35,7 @@ export interface WorkflowStepResult {
   tool: string;
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'uncertain' | 'skipped';
   startedAt?: number;
+  wait?: { since?: string; budgetMs: number; remainingAtStartMs: number };
   finishedAt?: number;
   durationMs?: number;
   timings?: Record<string, number>;
@@ -328,6 +330,7 @@ export class WorkflowController {
         this.changed();
         let result: UiResult;
         try {
+          await this.host.onDispatch?.(item);
           result = await this.host.execute(
             run.runId,
             item.tool,

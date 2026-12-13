@@ -19,6 +19,7 @@ export type WebDriverRequest = (
 ) => Promise<any>;
 export interface NativeNode extends UiNode {
   xpath: string;
+  packageName?: string;
 }
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
@@ -92,6 +93,7 @@ export function parseNativeSource(xml: string, snapshotId: string): NativeNode[]
         ref,
         parentRef,
         xpath,
+        packageName: decode(a.package),
         type,
         ...(text ? { text: text.slice(0, 1024) } : {}),
         ...(label && !secure ? { semantics: label.slice(0, 1024) } : {}),

@@ -368,3 +368,10 @@
 ## 0.0.6 发布授权（2026-11-10）
 
 - 用户要求 commit、release 新版本并安装 Cursor，覆盖本轮先前不提交 / 不安装限制。沿用补丁版本约定升为0.0.6，发布设置卡死与已有VM补查修复、此前已提交MCP热更新及已确认Tab滚动条调整。当前main无远端，本地VSIX交付与CLI安装，不发布商店、不启动IDE GUI、不强制重载窗口。
+
+## 独立 Flutter Debug 测试分支（2026-12-12）
+
+- 本轮在 `codex/flutter-pilot-independent-test-runner` 上实现；复用实验分支的集成测试路径但不更改其语义。独立 `pilot-debug` 与它分开：一次 `flutter run --machine --debug`，直接发 `app.restart`，VM 负责 UI 与宿主启停握手，不依赖 IDE。v2 用例语义保留；v3 新增有序检查点、同快照组合 UI、计数和独立 runner 热更新步骤。Scene v2 仍是持久 Mock、targets、actions 的唯一来源。
+- 初版只支持宿主声明的测试 HTTP 插槽、显式权限夹具和 Flutter Widget 操作。宿主对真实系统权限、WS、native/后台 isolate 和持久化依赖负责。遇不支持的 Scene 配置在冷启动前停；原生真实权限、宿主工程验收和完整可视化编排不应由示例结果代替。
+
+- 独立 runner 的示例宿主从真实 Dio client factory 将启动、交易与惰性 deposit 请求切换到回环 Mock adapter；不得把该例的 UTF-8 HTTP transport、原生通知权限或真实模拟器证据外推到其他业务 SDK。测试中心不拥有批次进程，关闭中心与关闭 IDE 均不影响批次。证据索引见 `docs/debug-runner-validation.md`。

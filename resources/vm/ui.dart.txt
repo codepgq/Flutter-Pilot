@@ -109,16 +109,37 @@
     }
     return false;
   }
+  bool asyncTap(Element e) {
+    try { final dynamic w = e.widget; return w.onPressedAsync != null; } catch (_) { return false; }
+  }
+  bool pointerTap(Element e) {
+    // Async button wrappers declare intent; only the mounted recognizer can
+    // receive a real event. In particular a disabled wrapper can still have
+    // a non-null onPressedAsync while it builds no tap recognizer at all.
+    final dynamic w = e.widget;
+    if (w.runtimeType.toString() == 'RawGestureDetector') {
+      try { return w.gestures.containsKey(TapGestureRecognizer) == true; } catch (_) { return false; }
+    }
+    if (w.runtimeType.toString() == 'GestureDetector') {
+      try { return w.onTap != null || w.onTapDown != null || w.onTapUp != null; } catch (_) { return false; }
+    }
+    return false;
+  }
   bool enabled(Element e) {
     // Material navigation buttons use a null override to invoke their normal navigation action.
     if (['BackButton', 'CloseButton', 'DrawerButton', 'EndDrawerButton'].contains(e.widget.runtimeType.toString())) return true;
-    try { final dynamic w = e.widget; if (w.onPressed == null) return false; } catch (_) {}
+    try { final dynamic w = e.widget; if (w.disabled == true) return false; } catch (_) {}
+    if (asyncTap(e)) {
+      try { final dynamic w = e.widget; if (w.isLoading == true) return false; } catch (_) {}
+    } else {
+      try { final dynamic w = e.widget; if (w.onPressed == null) return false; } catch (_) {}
+    }
     if (e.widget is EditableText) return !(e.widget as EditableText).readOnly;
     if (e.widget is Semantics && (e.widget as Semantics).properties.enabled == false) return false;
     try { final dynamic w = e.widget; if (w.enabled == false) return false; } catch (_) {}
     return true;
   }
-  Element? actionTarget(Element e) {
+  Element? declaredActionTarget(Element e) {
     if (interactive(e)) return e;
     final descendants = tree(e).where(interactive).toList();
     if (descendants.isEmpty) {
@@ -155,6 +176,12 @@
     }
     return candidates.length == 1 ? candidates.single : null;
   }
+  Element? actionTarget(Element e) {
+    final declared = declaredActionTarget(e);
+    if (declared == null || !asyncTap(declared)) return declared;
+    final owners = tree(declared).where(pointerTap).toList();
+    return owners.length == 1 ? owners.single : null;
+  }
   bool ancestorOf(Element parent, Element child) {
     var found = false;
     child.visitAncestorElements((element) { if (identical(element, parent)) { found = true; return false; } return true; });
@@ -162,7 +189,19 @@
   }
   bool actionEnabled(Element e, Element? owner) {
     if (!enabled(e) || (owner != null && !enabled(owner))) return false;
-    if (owner == null || !ancestorOf(owner, e)) return true;
+    if (owner == null) {
+      final declared = declaredActionTarget(e);
+      return declared == null || !asyncTap(declared);
+    }
+    if (pointerTap(owner) && ancestorOf(e, owner)) {
+      var value = true;
+      owner.visitAncestorElements((parent) {
+        if (!enabled(parent)) value = false;
+        return value && !identical(parent, e);
+      });
+      return value;
+    }
+    if (!ancestorOf(owner, e)) return true;
     var value = true;
     e.visitAncestorElements((parent) {
       if (!enabled(parent)) value = false;
@@ -187,13 +226,16 @@
     GestureBinding.instance.hitTestInView(result, point, viewFor(box));
     return result.path.any((entry) => identical(entry.target, box));
   }
-  bool actionHit(Element e, Element? owner, dynamic box, dynamic point) => hit(e, box, point) && (owner == null || !ancestorOf(owner, e) || hit(owner, boxFor(owner), point));
+  bool actionHit(Element e, Element? owner, dynamic box, dynamic point) => hit(e, box, point) &&
+      (owner == null || (!ancestorOf(owner, e) && !pointerTap(owner)) || hit(owner, boxFor(owner), point));
   Map<String, dynamic> describe(Element e) {
     final box = boxFor(e);
     final point = box == null ? null : box.localToGlobal(box.size.center(Offset.zero));
     dynamic location;
     try { location = locationFor(e); } catch (_) {}
-    final text = textFor(e);
+    // A keyed design-system text wrapper may render Text or RichText directly.
+    // Read only its own layout paragraph, not arbitrary descendant content.
+    final text = textFor(e) ?? (stable(e.widget.key) && box is RenderParagraph ? box.text.toPlainText() : null);
     final semantics = semanticsFor(e);
     final path = <dynamic>[];
     e.visitAncestorElements((parent) {
@@ -426,7 +468,16 @@
       final all = tree();
       final limit = args['limit'] ?? args['maxNodes'] ?? 200;
       if (tool == 'get_ui_snapshot') {
-        final selected = all.where((e) => e.widget.key != null || interactive(e) || textFor(e) != null || semanticsFor(e) != null).toList();
+        var scope = all;
+        final scopeKey = args['scopeKey'];
+        if (scopeKey != null) {
+          if (scopeKey is! String && scopeKey is! int) return fail('INVALID_SELECTOR', '快照作用域必须是稳定 Key。');
+          if (all.length >= 10000) return fail('TREE_LIMIT', 'Flutter Widget 树已截断，无法证明作用域 Key 唯一。');
+          final roots = all.where((e) => matches(e.widget.key, {'type': scopeKey is int ? 'int' : 'string', 'value': scopeKey})).toList();
+          if (roots.length > 1) return fail('AMBIGUOUS_SELECTOR', 'Flutter 快照作用域 Key 不唯一。');
+          scope = roots.isEmpty ? <Element>[] : tree(roots.single);
+        }
+        final selected = scope.where((e) => e.widget.key != null || interactive(e) || textFor(e) != null || semanticsFor(e) != null).toList();
         state['snapshot'] = state['snapshot'] + 1;
         final snapshotId = 'flutter:${__REF_SESSION__}:${state['snapshot']}';
         state['refs'].clear();
@@ -441,7 +492,7 @@
           state['refs'][ref] = {'element': e, 'widget': e.widget, 'bounds': info['bounds'], 'text': textFor(e)};
           widgets.add({...info, 'ref': ref, if (parentRef != null) 'parentRef': parentRef});
         }
-        return {'ok': true, 'source': 'flutter', 'snapshotId': snapshotId, 'geometry': geometry(), 'widgets': widgets, 'truncated': selected.length > limit || all.length >= 10000, 'scope': 'mounted_onstage_tree'};
+        return {'ok': true, 'source': 'flutter', 'snapshotId': snapshotId, 'geometry': geometry(), 'widgets': widgets, 'truncated': selected.length > limit || scope.length >= 10000, 'scope': scopeKey == null ? 'mounted_onstage_tree' : 'keyed_subtree'};
       }
       final issues = <Map<String, dynamic>>[];
       for (final e in all) {
@@ -482,7 +533,7 @@
       if (target == null) return fail('AMBIGUOUS_ACTION_TARGET', '指定 Key 必须对应唯一交互目标。');
       // The owner only identifies who accepts the event. Keep the keyed
       // subregion's point; a shared navigation bar's center is a different tab.
-      if (ancestorOf(target, element)) {
+      if (ancestorOf(target, element) || (pointerTap(target) && ancestorOf(element, target))) {
         final box = boxFor(element);
         if (box == null) return fail('NOT_VISIBLE', '目标尚未布局或不可见。');
         if (!actionHit(element, target, box, box.localToGlobal(box.size.center(Offset.zero)))) return fail('NOT_HIT_TESTABLE', '目标被遮挡或不接收输入事件。');

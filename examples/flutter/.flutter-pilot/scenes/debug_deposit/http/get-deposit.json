@@ -1,0 +1,18 @@
+{
+  "id": "get-deposit",
+  "name": "get-deposit",
+  "enabled": true,
+  "priority": 10,
+  "match": {
+    "method": "GET",
+    "host": "api.example.test",
+    "path": "/v1/deposit"
+  },
+  "mock": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"depositId\":\"${run.id}\"}"
+  }
+}

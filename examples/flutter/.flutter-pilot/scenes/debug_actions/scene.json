@@ -1,0 +1,28 @@
+{
+  "id": "debug_actions",
+  "name": "交易示例动作",
+  "http": [],
+  "ws": [],
+  "actions": [
+    {
+      "id": "fill",
+      "file": "fill.json"
+    },
+    {
+      "id": "confirm",
+      "file": "confirm.json"
+    },
+    {
+      "id": "deposit",
+      "file": "deposit.json"
+    },
+    {
+      "id": "settle",
+      "file": "settle.json"
+    },
+    {
+      "id": "notifications",
+      "file": "notifications.json"
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import { join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { validateRuleDocument, type Rule } from './model';
 import { validateWsRuleDocument, type WsRule } from './ws/model';
+import { testActionReferences, validateTestDocument } from './testing/model';
 import { validateSceneDocument, type Scene, type SceneDocument } from './scene-model';
 import {
   sceneActionSchema,
@@ -220,6 +221,13 @@ export class SceneStore {
   }
   reload() {
     return this.files.locked(() => this.scan());
+  }
+  /** Provide a current catalogue while preventing concurrent managed Scene/test writes. */
+  withFreshCatalogue<T>(work: () => Promise<T>): Promise<T> {
+    return this.files.locked(async () => {
+      await this.scan();
+      return work();
+    });
   }
   private async scan(changed?: Set<string>, fallback?: { index: SceneIndex; hash: string }) {
     let index: SceneIndex, indexHash: string;
@@ -903,9 +911,39 @@ export class SceneStore {
       await this.scan(new Set([sceneId]));
     });
   }
+  private async assertNoRemovalReferences(sceneId: string, actionId?: string) {
+    // Use the same project write lock as test definition updates. Do not leave
+    // test references dangling after a Scene or action is deleted in the workbench.
+    await this.scan();
+    const refers = (ref: ActionReference) =>
+      ref.sceneId === sceneId && (!actionId || ref.actionId === actionId);
+    const references: string[] = [];
+    for (const entry of this.entries.values()) {
+      if (!actionId && entry.summary.id === sceneId) continue;
+      for (const [id, children] of entry.dependencies) {
+        if (entry.summary.id === sceneId && id === actionId) continue;
+        if (children.some(refers)) references.push(`动作 ${entry.summary.id}/${id}`);
+      }
+    }
+    const raw = await readText(this.directory, 'tests.json');
+    if (raw) {
+      for (const test of validateTestDocument(JSON.parse(raw)).tests)
+        if ((!actionId && test.sceneId === sceneId) || testActionReferences(test).some(refers))
+          references.push(`用例 ${test.id}`);
+    }
+    if (!actionId) {
+      const suites = await readText(this.directory, 'suites.json');
+      if (suites && JSON.parse(suites).commonScenes?.includes(sceneId)) references.push('套件公共 Scene');
+    }
+    if (references.length)
+      throw new Error(
+        `无法删除被引用资源：${references.slice(0, 20).join('、')}${references.length > 20 ? ` 等 ${references.length} 项` : ''}`,
+      );
+  }
   async deleteResource(address: ResourceAddress, expectedHash: string) {
     if (!['http', 'ws', 'actions'].includes(address.kind)) throw new Error('不能删除固定资源');
     await this.files.locked(async () => {
+      if (address.kind === 'actions') await this.assertNoRemovalReferences(address.sceneId, address.id);
       const resource = await this.resource(address, true);
       if (resource.hash !== expectedHash) throw new SceneConflict(resource.file);
       const entry = this.entry(address.sceneId),
@@ -926,6 +964,7 @@ export class SceneStore {
   }
   async deleteScene(id: string, expectedHash: string) {
     await this.files.locked(async () => {
+      await this.assertNoRemovalReferences(id);
       const entry = this.entry(id, false);
       if (entry.summary.hash !== expectedHash) throw new SceneConflict(entry.summary.file);
       await this.files.commit(

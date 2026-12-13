@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Flutter Pilot · 宿主项目测试中心</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --surface: #fff;
+        --canvas: #f6f6fb;
+        --ink: #201c30;
+        --muted: #646176;
+        --line: #e4e1ee;
+        --purple: #5439bb;
+        --lavender: #efebfc;
+        --radius: 18px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-padding-top: 18px;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--canvas);
+        font:
+          14px/1.6 Inter,
+          system-ui,
+          sans-serif;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 210px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+      .sidebar {
+        border-right: 1px solid var(--line);
+        background: var(--surface);
+        padding: 26px 18px;
+      }
+      .sidebar-inner {
+        position: sticky;
+        top: 24px;
+        display: grid;
+        gap: 24px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 750;
+        color: var(--ink);
+      }
+      .logo {
+        display: grid;
+        place-items: center;
+        width: 33px;
+        height: 33px;
+        border-radius: 10px;
+        background: #302254;
+        color: #fff;
+        font:
+          700 13px ui-monospace,
+          monospace;
+      }
+      .sidebar nav {
+        display: grid;
+        gap: 4px;
+      }
+      .sidebar nav a {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 12px;
+        border-radius: 9px;
+        color: var(--muted);
+        text-decoration: none;
+        font-weight: 620;
+      }
+      .sidebar nav a:hover,
+      .sidebar nav a:focus-visible {
+        background: var(--lavender);
+        color: var(--purple);
+      }
+      main {
+        width: min(100%, 1460px);
+        margin: 0 auto;
+        padding: clamp(18px, 3.2vw, 46px);
+        min-width: 0;
+      }
+      .hero {
+        display: grid;
+        gap: 20px;
+        padding: clamp(20px, 3vw, 38px);
+        color: #fff;
+        background: radial-gradient(ellipse at top right, #5a3c8e 0%, transparent 59%), #251b46;
+        border-radius: var(--radius);
+      }
+      .hero-top,
+      .section-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+      .eyebrow {
+        margin: 0 0 4px;
+        color: #dcd1ff;
+        font-size: 12px;
+        font-weight: 650;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(26px, 3.3vw, 40px);
+        line-height: 1.2;
+        letter-spacing: -0.03em;
+      }
+      h2 {
+        font-size: 18px;
+        letter-spacing: -0.015em;
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 9px;
+      }
+      .metric {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 1px;
+        padding: 10px 14px;
+        border: 1px solid #ffffff30;
+        border-radius: 11px;
+        background: #ffffff0e;
+        color: #eee8ff;
+      }
+      .metric strong {
+        font-size: 23px;
+        line-height: 1.25;
+        color: #fff;
+        font-variant-numeric: tabular-nums;
+      }
+      .metric span {
+        font-size: 12px;
+      }
+      .grid {
+        display: grid;
+        align-items: start;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+        gap: 16px;
+        margin-top: 16px;
+      }
+      section {
+        min-width: 0;
+        padding: clamp(15px, 2.1vw, 24px);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--surface);
+        box-shadow: 0 3px 9px #201c3006;
+      }
+      #reports-panel {
+        grid-column: 1 / -1;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 10px 0;
+      }
+      label {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+      }
+      button,
+      select,
+      input,
+      textarea {
+        color: var(--ink);
+        font: inherit;
+        border: 1px solid #d9d5e6;
+        border-radius: 8px;
+        background: #fff;
+        padding: 6px 10px;
+        max-width: 100%;
+      }
+      button {
+        font-weight: 650;
+        cursor: pointer;
+      }
+      button:hover:enabled {
+        color: var(--purple);
+        border-color: #a99add;
+        background: var(--lavender);
+      }
+      button:disabled {
+        color: #686579;
+        background: #f4f3f7;
+        cursor: default;
+      }
+      #suite:not(:disabled),
+      #save:not(:disabled) {
+        background: var(--purple);
+        color: #fff;
+        border-color: var(--purple);
+      }
+      #suite:hover:enabled,
+      #save:hover:enabled {
+        background: #432a9d;
+      }
+      :focus-visible {
+        outline: 2px solid #7357d2;
+        outline-offset: 3px;
+      }
+      a {
+        color: var(--purple);
+        text-underline-offset: 3px;
+      }
+      .list {
+        list-style: none;
+        margin: 10px 0 0;
+        padding: 0;
+      }
+      .list > li {
+        border-top: 1px solid var(--line);
+        padding: 10px 0;
+        overflow-wrap: anywhere;
+      }
+      .list > li:last-child {
+        padding-bottom: 4px;
+      }
+      .item,
+      .history-link {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+      }
+      .history-link {
+        border-radius: 7px;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .history-link:hover strong {
+        color: var(--purple);
+        text-decoration: underline;
+      }
+      .identity {
+        display: grid;
+        min-width: 0;
+        gap: 2px;
+      }
+      .meta,
+      .muted,
+      details > p,
+      .empty {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .mono {
+        font-family: ui-monospace, monospace;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 9px;
+        font-size: 12px;
+        line-height: 1.35;
+        font-weight: 680;
+        border-radius: 999px;
+        background: #efedf6;
+        color: #544d68;
+        white-space: nowrap;
+      }
+      .badge::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        background: currentColor;
+        border-radius: 50%;
+      }
+      .badge.passed {
+        color: #14644b;
+        background: #e1f6eb;
+      }
+      .badge.failed,
+      .badge.error {
+        color: #982f40;
+        background: #fbe9ed;
+      }
+      .badge.uncertain {
+        color: #754b13;
+        background: #fff1d8;
+      }
+      .badge.running,
+      .badge.launching {
+        color: var(--purple);
+        background: var(--lavender);
+      }
+      details {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+      summary {
+        color: var(--purple);
+        font-weight: 650;
+        cursor: pointer;
+      }
+      details > p {
+        margin: 7px 0;
+      }
+      fieldset {
+        min-width: 0;
+        margin: 8px 0;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      legend {
+        font-weight: 650;
+      }
+      textarea {
+        display: block;
+        width: 100%;
+        min-height: 56px;
+        margin-top: 8px;
+        font:
+          13px/1.5 ui-monospace,
+          monospace;
+      }
+      #editor {
+        min-height: 235px;
+      }
+      pre {
+        margin: 7px 0;
+        padding: 10px;
+        background: var(--canvas);
+        border-radius: 8px;
+        font-size: 12px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #recovery,
+      #error {
+        color: #982f40;
+        overflow-wrap: anywhere;
+      }
+      #error:not(:empty) {
+        margin-top: 12px;
+        padding: 10px 14px;
+        border-radius: 8px;
+        background: #fbe9ed;
+      }
+      #tests {
+        max-height: 440px;
+        overflow: auto;
+        padding: 0 4px;
+      }
+      @media (max-width: 1020px) {
+        .shell {
+          grid-template-columns: 160px minmax(0, 1fr);
+        }
+        .grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 670px) {
+        .shell {
+          display: block;
+        }
+        .sidebar {
+          padding: 10px 16px;
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+        }
+        .sidebar-inner {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: space-between;
+          align-items: center;
+          gap: 3px 12px;
+        }
+        .sidebar nav {
+          display: flex;
+          flex-wrap: wrap;
+        }
+        .sidebar nav a {
+          padding: 5px 7px;
+        }
+        .metric {
+          padding-inline: 8px;
+        }
+        .history-link {
+          align-items: start;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="sidebar-inner">
+          <div class="brand"><span class="logo" aria-hidden="true">FP</span>Flutter Pilot</div>
+          <nav aria-label="测试中心导航">
+            <a href="#cases-panel">用例与套件</a>
+            <a href="#live-panel">当前运行</a>
+            <a href="#reports-panel">报告历史</a>
+          </nav>
+        </div>
+      </aside>
+      <main>
+        <header class="hero">
+          <div class="hero-top">
+            <div>
+              <p class="eyebrow">Flutter Pilot</p>
+              <h1>宿主项目测试中心</h1>
+            </div>
+            <span id="center-status" class="badge">正在连接</span>
+          </div>
+          <div class="metrics">
+            <div class="metric"><strong id="suite-count">—</strong><span>套件</span></div>
+            <div class="metric"><strong id="case-count">—</strong><span>用例</span></div>
+            <div class="metric"><strong id="report-count">—</strong><span>历史批次</span></div>
+          </div>
+        </header>
+        <div id="error" role="alert"></div>
+        <div class="grid">
+          <section id="cases-panel" aria-labelledby="cases-title">
+            <div class="section-head">
+              <h2 id="cases-title">用例与套件</h2>
+              <button id="suite">运行套件</button>
+            </div>
+            <div class="row">
+              <label
+                >套件
+                <select id="suites"></select
+              ></label>
+            </div>
+            <ul id="tests" class="list"></ul>
+            <details>
+              <summary>管理用例和套件定义</summary>
+              <p>
+                用表单新建、复制和编辑用例；高级 JSON
+                可编辑完整定义。删除用例前请先移除套件引用。运行中的批次使用冻结快照。
+              </p>
+              <label
+                >编辑
+                <select id="definition">
+                  <option value="tests.json">用例</option>
+                  <option value="suites.json">套件与顺序</option>
+                </select></label
+              >
+              <div class="row">
+                <button id="read">读取磁盘</button><button id="save" disabled>校验并保存</button>
+              </div>
+              <div class="row">
+                <label
+                  >选择
+                  <select id="managed"></select></label
+                ><button id="new">新建</button><button id="duplicate">复制</button
+                ><button id="remove">删除</button>
+              </div>
+              <div id="fields"></div>
+              <p id="impact"></p>
+              <p id="definition-status" role="status"></p>
+              <details>
+                <summary>高级 · 编辑完整 JSON</summary>
+                <textarea id="editor" aria-label="定义 JSON" spellcheck="false"></textarea>
+              </details>
+            </details>
+          </section>
+          <section id="live-panel" aria-labelledby="live-title">
+            <div class="section-head">
+              <h2 id="live-title">当前运行</h2>
+              <button id="cancel" disabled>取消批次</button>
+            </div>
+            <div class="row">
+              <label
+                >下一例
+                <select id="next-case"></select></label
+              ><button id="next" disabled>调整到下一例</button>
+            </div>
+            <p id="recovery" role="status"></p>
+            <ol id="timeline" class="list"></ol>
+            <details>
+              <summary>运行快照</summary>
+              <pre id="run">暂无运行</pre>
+            </details>
+          </section>
+          <section id="reports-panel" aria-labelledby="reports-title">
+            <div class="section-head">
+              <h2 id="reports-title">报告历史</h2>
+              <span id="history-result-count" class="muted"></span>
+            </div>
+            <div class="row">
+              <label
+                >结果筛选
+                <select id="filter">
+                  <option value="">全部</option>
+                  <option value="passed">通过</option>
+                  <option value="failed">未通过</option>
+                  <option value="error">运行错误</option>
+                  <option value="uncertain">结果待确认</option>
+                  <option value="cancelled">已取消</option>
+                </select></label
+              >
+              <label>查找套件、用例或批次 <input id="report-query" type="search" /></label>
+            </div>
+            <ul id="history" class="list"></ul>
+          </section>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="center.mjs"></script>
+  </body>
+</html>

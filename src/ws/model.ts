@@ -53,6 +53,7 @@ export interface WsRule {
     connectionId?: string;
     direction?: WsDirection;
     contains?: string;
+    textEquals?: string;
   };
   action: { type: 'replace' | 'drop'; text?: string };
 }
@@ -111,7 +112,7 @@ export function validateWsRuleDocument(input: unknown, allowTemporary = true): W
     assert(typeof rule.enabled === 'boolean', 'WS 规则 enabled 必须是布尔值');
     assert(Number.isSafeInteger(rule.priority), 'WS 规则 priority 必须是安全整数');
     assert(object(rule.match), 'WS 规则 match 必须为对象');
-    fields(rule.match, ['url', 'connectionId', 'direction', 'contains'], 'WS 规则 match');
+    fields(rule.match, ['url', 'connectionId', 'direction', 'contains', 'textEquals'], 'WS 规则 match');
     const hasUrl = rule.match.url !== undefined;
     const hasConnection = rule.match.connectionId !== undefined;
     assert(hasUrl !== hasConnection, 'WS 规则必须且只能选择 URL 或当前连接');
@@ -142,6 +143,13 @@ export function validateWsRuleDocument(input: unknown, allowTemporary = true): W
       assert(
         typeof rule.match.contains === 'string' && rule.match.contains.length <= 16384,
         'WS 文本匹配最多 16384 字符',
+      );
+    if (rule.match.textEquals !== undefined)
+      assert(
+        typeof rule.match.textEquals === 'string' &&
+          rule.match.textEquals.length > 0 &&
+          rule.match.textEquals.length <= 16384,
+        'WS 完整文本匹配须使用 1 至 16384 字符',
       );
     assert(object(rule.action), 'WS 规则 action 必须为对象');
     fields(rule.action, ['type', 'text'], 'WS 规则 action');

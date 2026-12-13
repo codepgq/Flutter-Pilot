@@ -99,6 +99,10 @@
       {
         "command": "flutterPilot.migrateScenes",
         "title": "Flutter Pilot: 迁移 Scene v1 到 v2"
+      },
+      {
+        "command": "flutterPilot.openTestCenter",
+        "title": "Flutter Pilot: 打开独立测试中心"
       }
     ],
     "configuration": {
@@ -184,6 +188,9 @@
     "test:mcp:flutter": "node scripts/mcp-flutter-smoke.mjs",
     "test:mcp:lifecycle": "node scripts/mcp-lifecycle-flutter-smoke.mjs",
     "test:mcp:agents": "node scripts/mcp-agent-smoke.mjs",
+    "test:debug:center:device": "node scripts/debug-center-device-smoke.mjs",
+    "test:debug:network:device": "node scripts/debug-network-device-smoke.mjs",
+    "test:ide:center": "node scripts/ide-test-center.mjs",
     "test:ide:mcp": "node scripts/ide-mcp-test.mjs",
     "test:automation:flutter": "node scripts/automation-flutter-smoke.mjs",
     "scenes:migrate": "node scripts/migrate-scenes.mjs",
@@ -196,7 +203,8 @@
     "test:mcp:web": "node scripts/mcp-web-smoke.mjs",
     "test:web:coexistence": "PILOT_WEB_COEXISTENCE=1 node scripts/mcp-flutter-smoke.mjs",
     "test:dashboard": "node scripts/test-dashboard.mjs",
-    "e2e-session": "node scripts/e2e-session.mjs"
+    "e2e-session": "node scripts/e2e-session.mjs",
+    "pilot-debug": "node scripts/pilot-debug.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

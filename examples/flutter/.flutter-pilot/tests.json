@@ -1,0 +1,809 @@
+{
+  "version": 3,
+  "tests": [
+    {
+      "id": "btc_filled",
+      "name": "btc_filled",
+      "sceneId": "debug_filled",
+      "inputs": {
+        "symbol": "BTC-USDT",
+        "quantity": "20",
+        "price": "25000"
+      },
+      "timeoutMs": 120000,
+      "steps": [
+        {
+          "id": "fill",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "fill"
+          }
+        },
+        {
+          "id": "confirm",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "confirm"
+          }
+        },
+        {
+          "await": "accepted",
+          "since": "confirm.dispatch",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "orderRow",
+          "since": "accepted.passed",
+          "timeoutMs": 12000
+        },
+        {
+          "id": "reload",
+          "runtime": "hot_reload",
+          "timeoutMs": 30000
+        },
+        {
+          "await": "reloadedRow",
+          "since": "reload.ready",
+          "timeoutMs": 12000
+        },
+        {
+          "id": "restart",
+          "runtime": "hot_restart",
+          "timeoutMs": 30000
+        },
+        {
+          "await": "restoredRow",
+          "since": "restart.ready",
+          "timeoutMs": 12000
+        }
+      ],
+      "expect": {
+        "http": [
+          {
+            "id": "accepted",
+            "match": {
+              "method": "POST",
+              "host": "api.example.test",
+              "path": "/v1/orders"
+            },
+            "status": 200,
+            "mocked": true,
+            "ruleId": "create-filled",
+            "count": {
+              "exactly": 1,
+              "settleMs": 600
+            },
+            "requestJson": {
+              "/symbol": "${inputs.symbol}",
+              "/side": "buy",
+              "/type": "limit",
+              "/quantity": "${inputs.quantity}",
+              "/price": "${inputs.price}"
+            },
+            "responseJson": {
+              "/code": "OK",
+              "/data/orderId": "${run.id}",
+              "/data/status": "filled"
+            },
+            "extract": {
+              "orderId": "/response/body/data/orderId"
+            }
+          }
+        ],
+        "uiGroups": [
+          {
+            "id": "orderRow",
+            "ancestor": {
+              "source": "flutter",
+              "key": "filled-order-${vars.orderId}"
+            },
+            "all": [
+              {
+                "key": "order.symbol",
+                "textEquals": "${inputs.symbol}"
+              },
+              {
+                "key": "order.quantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.price",
+                "decimalEquals": "${inputs.price}"
+              },
+              {
+                "key": "order.status",
+                "textEquals": "filled"
+              },
+              {
+                "key": "order.filledQuantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.avgPrice",
+                "decimalEquals": "24999.5"
+              }
+            ]
+          },
+          {
+            "id": "reloadedRow",
+            "ancestor": {
+              "source": "flutter",
+              "key": "filled-order-${vars.orderId}"
+            },
+            "all": [
+              {
+                "key": "order.symbol",
+                "textEquals": "${inputs.symbol}"
+              },
+              {
+                "key": "order.quantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.price",
+                "decimalEquals": "${inputs.price}"
+              },
+              {
+                "key": "order.status",
+                "textEquals": "filled"
+              },
+              {
+                "key": "order.filledQuantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.avgPrice",
+                "decimalEquals": "24999.5"
+              }
+            ]
+          },
+          {
+            "id": "restoredRow",
+            "ancestor": {
+              "source": "flutter",
+              "key": "filled-order-${vars.orderId}"
+            },
+            "all": [
+              {
+                "key": "order.symbol",
+                "textEquals": "${inputs.symbol}"
+              },
+              {
+                "key": "order.quantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.price",
+                "decimalEquals": "${inputs.price}"
+              },
+              {
+                "key": "order.status",
+                "textEquals": "filled"
+              },
+              {
+                "key": "order.filledQuantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.avgPrice",
+                "decimalEquals": "24999.5"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "deposit",
+      "name": "Deposit 独立数据空间",
+      "sceneId": "debug_deposit",
+      "steps": [
+        {
+          "id": "open",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "deposit"
+          }
+        },
+        {
+          "await": "depositReceipt",
+          "since": "open.dispatch",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "depositReady",
+          "since": "depositReceipt.passed",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "oldOrderGone",
+          "since": "depositReceipt.passed",
+          "timeoutMs": 12000
+        }
+      ],
+      "expect": {
+        "http": [
+          {
+            "id": "depositReceipt",
+            "match": {
+              "method": "GET",
+              "host": "api.example.test",
+              "path": "/v1/deposit"
+            },
+            "status": 200,
+            "mocked": true,
+            "ruleId": "get-deposit",
+            "count": {
+              "exactly": 1,
+              "settleMs": 600
+            },
+            "responseJson": {
+              "/depositId": "${run.id}"
+            },
+            "extract": {
+              "depositId": "/response/body/depositId"
+            }
+          }
+        ],
+        "ui": [
+          {
+            "id": "depositReady",
+            "selector": {
+              "source": "flutter",
+              "key": "deposit-${vars.depositId}"
+            },
+            "state": "visible"
+          },
+          {
+            "id": "oldOrderGone",
+            "selector": {
+              "source": "flutter",
+              "key": "example-order-panel"
+            },
+            "state": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "id": "btc_pending",
+      "name": "btc_pending",
+      "sceneId": "debug_pending",
+      "inputs": {
+        "symbol": "BTC-USDT",
+        "quantity": "20",
+        "price": "25000"
+      },
+      "timeoutMs": 120000,
+      "steps": [
+        {
+          "id": "fill",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "fill"
+          }
+        },
+        {
+          "id": "confirm",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "confirm"
+          }
+        },
+        {
+          "await": "accepted",
+          "since": "confirm.dispatch",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "orderRow",
+          "since": "accepted.passed",
+          "timeoutMs": 12000
+        }
+      ],
+      "expect": {
+        "http": [
+          {
+            "id": "accepted",
+            "match": {
+              "method": "POST",
+              "host": "api.example.test",
+              "path": "/v1/orders"
+            },
+            "status": 200,
+            "mocked": true,
+            "ruleId": "create-pending",
+            "count": {
+              "exactly": 1,
+              "settleMs": 600
+            },
+            "requestJson": {
+              "/symbol": "${inputs.symbol}",
+              "/side": "buy",
+              "/type": "limit",
+              "/quantity": "${inputs.quantity}",
+              "/price": "${inputs.price}"
+            },
+            "responseJson": {
+              "/code": "OK",
+              "/data/orderId": "${run.id}",
+              "/data/status": "pending"
+            },
+            "extract": {
+              "orderId": "/response/body/data/orderId"
+            }
+          }
+        ],
+        "uiGroups": [
+          {
+            "id": "orderRow",
+            "ancestor": {
+              "source": "flutter",
+              "key": "pending-order-${vars.orderId}"
+            },
+            "all": [
+              {
+                "key": "order.symbol",
+                "textEquals": "${inputs.symbol}"
+              },
+              {
+                "key": "order.quantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.price",
+                "decimalEquals": "${inputs.price}"
+              },
+              {
+                "key": "order.status",
+                "textEquals": "pending"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "btc_pending_to_filled",
+      "name": "btc_pending_to_filled",
+      "sceneId": "debug_delayed_fill",
+      "inputs": {
+        "symbol": "BTC-USDT",
+        "quantity": "20",
+        "price": "25000"
+      },
+      "timeoutMs": 120000,
+      "steps": [
+        {
+          "id": "fill",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "fill"
+          }
+        },
+        {
+          "id": "confirm",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "confirm"
+          }
+        },
+        {
+          "await": "accepted",
+          "since": "confirm.dispatch",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "orderRow",
+          "since": "accepted.passed",
+          "timeoutMs": 12000
+        },
+        {
+          "id": "settle",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "settle"
+          }
+        },
+        {
+          "await": "settled",
+          "since": "settle.dispatch",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "filledRow",
+          "since": "settled.passed",
+          "timeoutMs": 12000
+        }
+      ],
+      "expect": {
+        "http": [
+          {
+            "id": "accepted",
+            "match": {
+              "method": "POST",
+              "host": "api.example.test",
+              "path": "/v1/orders"
+            },
+            "status": 200,
+            "mocked": true,
+            "ruleId": "create-delayed",
+            "count": {
+              "exactly": 1,
+              "settleMs": 600
+            },
+            "requestJson": {
+              "/symbol": "${inputs.symbol}",
+              "/side": "buy",
+              "/type": "limit",
+              "/quantity": "${inputs.quantity}",
+              "/price": "${inputs.price}"
+            },
+            "responseJson": {
+              "/code": "OK",
+              "/data/orderId": "${run.id}",
+              "/data/status": "pending"
+            },
+            "extract": {
+              "orderId": "/response/body/data/orderId"
+            }
+          },
+          {
+            "id": "settled",
+            "match": {
+              "method": "GET",
+              "host": "api.example.test",
+              "path": "/v1/orders/current"
+            },
+            "status": 200,
+            "mocked": true,
+            "ruleId": "settle-delayed",
+            "count": {
+              "exactly": 1,
+              "settleMs": 600
+            },
+            "responseJson": {
+              "/code": "OK",
+              "/data/orderId": "${vars.orderId}",
+              "/data/status": "filled",
+              "/data/filledQuantity": "${inputs.quantity}"
+            }
+          }
+        ],
+        "uiGroups": [
+          {
+            "id": "orderRow",
+            "ancestor": {
+              "source": "flutter",
+              "key": "pending-order-${vars.orderId}"
+            },
+            "all": [
+              {
+                "key": "order.symbol",
+                "textEquals": "${inputs.symbol}"
+              },
+              {
+                "key": "order.quantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.price",
+                "decimalEquals": "${inputs.price}"
+              },
+              {
+                "key": "order.status",
+                "textEquals": "pending"
+              }
+            ]
+          },
+          {
+            "id": "filledRow",
+            "ancestor": {
+              "source": "flutter",
+              "key": "filled-order-${vars.orderId}"
+            },
+            "all": [
+              {
+                "key": "order.symbol",
+                "textEquals": "${inputs.symbol}"
+              },
+              {
+                "key": "order.quantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.price",
+                "decimalEquals": "${inputs.price}"
+              },
+              {
+                "key": "order.status",
+                "textEquals": "filled"
+              },
+              {
+                "key": "order.filledQuantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.avgPrice",
+                "decimalEquals": "24999.5"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "deposit_denied",
+      "name": "Deposit 权限夹具拒绝",
+      "sceneId": "debug_deposit",
+      "steps": [
+        {
+          "id": "open",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "deposit"
+          }
+        },
+        {
+          "await": "denied",
+          "since": "open.dispatch",
+          "timeoutMs": 3000
+        }
+      ],
+      "expect": {
+        "http": [
+          {
+            "id": "noDepositRequest",
+            "match": {
+              "method": "GET",
+              "host": "api.example.test",
+              "path": "/v1/deposit"
+            },
+            "count": {
+              "exactly": 0
+            }
+          }
+        ],
+        "ui": [
+          {
+            "id": "denied",
+            "selector": {
+              "source": "flutter",
+              "key": "deposit-permission-denied"
+            },
+            "state": "visible"
+          }
+        ]
+      }
+    },
+    {
+      "id": "btc_pending_to_ws_filled",
+      "name": "挂单 UI 确认后，经本机 WS 成交",
+      "sceneId": "debug_delayed_fill",
+      "inputs": {
+        "symbol": "BTC-USDT",
+        "quantity": "20",
+        "price": "25000"
+      },
+      "timeoutMs": 120000,
+      "steps": [
+        {
+          "id": "fill",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "fill"
+          }
+        },
+        {
+          "id": "confirm",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "confirm"
+          }
+        },
+        {
+          "await": "accepted",
+          "since": "confirm.dispatch",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "orderRow",
+          "since": "accepted.passed",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "filledPush",
+          "since": "orderRow.passed",
+          "timeoutMs": 12000
+        },
+        {
+          "await": "filledRow",
+          "since": "filledPush.passed",
+          "timeoutMs": 12000
+        }
+      ],
+      "expect": {
+        "http": [
+          {
+            "id": "accepted",
+            "match": {
+              "method": "POST",
+              "host": "api.example.test",
+              "path": "/v1/orders"
+            },
+            "status": 200,
+            "mocked": true,
+            "ruleId": "create-delayed",
+            "count": {
+              "exactly": 1,
+              "settleMs": 600
+            },
+            "requestJson": {
+              "/symbol": "${inputs.symbol}",
+              "/side": "buy",
+              "/type": "limit",
+              "/quantity": "${inputs.quantity}",
+              "/price": "${inputs.price}"
+            },
+            "responseJson": {
+              "/code": "OK",
+              "/data/orderId": "${run.id}",
+              "/data/status": "pending"
+            },
+            "extract": {
+              "orderId": "/response/body/data/orderId"
+            }
+          }
+        ],
+        "uiGroups": [
+          {
+            "id": "orderRow",
+            "ancestor": {
+              "source": "flutter",
+              "key": "pending-order-${vars.orderId}"
+            },
+            "all": [
+              {
+                "key": "order.symbol",
+                "textEquals": "${inputs.symbol}"
+              },
+              {
+                "key": "order.quantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.price",
+                "decimalEquals": "${inputs.price}"
+              },
+              {
+                "key": "order.status",
+                "textEquals": "pending"
+              }
+            ]
+          },
+          {
+            "id": "filledRow",
+            "ancestor": {
+              "source": "flutter",
+              "key": "filled-order-${vars.orderId}"
+            },
+            "all": [
+              {
+                "key": "order.symbol",
+                "textEquals": "${inputs.symbol}"
+              },
+              {
+                "key": "order.quantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.price",
+                "decimalEquals": "${inputs.price}"
+              },
+              {
+                "key": "order.status",
+                "textEquals": "filled"
+              },
+              {
+                "key": "order.filledQuantity",
+                "decimalEquals": "${inputs.quantity}"
+              },
+              {
+                "key": "order.avgPrice",
+                "decimalEquals": "24999.5"
+              }
+            ]
+          }
+        ],
+        "ws": [
+          {
+            "id": "filledPush",
+            "url": "wss://api.example.test/orders",
+            "direction": "inbound",
+            "outcome": "synthetic",
+            "json": {
+              "/topic": "order.filled",
+              "/order/orderId": "${vars.orderId}",
+              "/order/filledQuantity": "${inputs.quantity}",
+              "/order/avgPrice": "24999.5"
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "fillOnlyAfterPending",
+          "after": "orderRow",
+          "url": "wss://api.example.test/orders",
+          "text": "{\"topic\":\"order.filled\",\"order\":{\"orderId\":\"${vars.orderId}\",\"status\":\"filled\",\"filledQuantity\":\"${inputs.quantity}\",\"avgPrice\":\"24999.5\"}}"
+        }
+      ]
+    },
+    {
+      "id": "native_notifications_allow",
+      "name": "真实首次通知权限 · allow",
+      "sceneId": "debug_deposit",
+      "timeoutMs": 120000,
+      "steps": [
+        {
+          "id": "ask",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "notifications"
+          }
+        },
+        {
+          "await": "result",
+          "since": "ask.dispatch",
+          "timeoutMs": 35000
+        }
+      ],
+      "expect": {
+        "ui": [
+          {
+            "id": "result",
+            "selector": {
+              "source": "flutter",
+              "key": "permission.result"
+            },
+            "state": "text_equals",
+            "text": "granted"
+          }
+        ]
+      }
+    },
+    {
+      "id": "native_notifications_deny",
+      "name": "真实首次通知权限 · deny",
+      "sceneId": "debug_deposit",
+      "timeoutMs": 120000,
+      "steps": [
+        {
+          "id": "ask",
+          "action": {
+            "sceneId": "debug_actions",
+            "actionId": "notifications"
+          }
+        },
+        {
+          "await": "result",
+          "since": "ask.dispatch",
+          "timeoutMs": 35000
+        }
+      ],
+      "expect": {
+        "ui": [
+          {
+            "id": "result",
+            "selector": {
+              "source": "flutter",
+              "key": "permission.result"
+            },
+            "state": "text_equals",
+            "text": "denied"
+          }
+        ]
+      }
+    }
+  ]
+}

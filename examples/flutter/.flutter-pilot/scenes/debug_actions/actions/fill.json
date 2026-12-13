@@ -1,0 +1,33 @@
+{
+  "id": "fill",
+  "name": "填写限价单",
+  "steps": [
+    {
+      "id": "qty",
+      "type": "enter_text",
+      "target": "qty",
+      "text": "${inputs.quantity}"
+    },
+    {
+      "id": "price",
+      "type": "enter_text",
+      "target": "price",
+      "text": "${inputs.price}"
+    },
+    {
+      "id": "hide",
+      "type": "hide_keyboard"
+    }
+  ],
+  "inputs": {
+    "symbol": {
+      "required": true
+    },
+    "quantity": {
+      "required": true
+    },
+    "price": {
+      "required": true
+    }
+  }
+}
