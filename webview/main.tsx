@@ -79,6 +79,8 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
         <circle cx="12" cy="13" r="4" />
       </>
     ),
+    chevron: <path d="m9 5 7 7-7 7" />,
+    exchange: <path d="M3 8h18l-5-5M21 16H3l5 5" />,
     radar: (
       <>
         <circle cx="12" cy="12" r="9" />
@@ -350,8 +352,128 @@ function SnapshotView({ snapshot, label }: { snapshot?: Snapshot; label: string 
     </section>
   );
 }
+function WorkbenchNavigation({
+  state,
+  tab,
+  setTab,
+}: {
+  state: WorkbenchState;
+  tab: Tab;
+  setTab: (tab: Tab) => void;
+}) {
+  const nav: { id: Tab; label: string; icon: string; count?: number }[] = [
+    { id: 'connection', label: '连接与诊断', icon: 'plug' },
+    { id: 'apis', label: 'API 请求', icon: 'radar', count: state.history.total },
+    { id: 'websocket', label: 'WebSocket', icon: 'exchange', count: state.ws?.messages.total ?? 0 },
+    {
+      id: 'rules',
+      label: 'Mock 场景',
+      icon: 'rules',
+      count: state.scenePage?.total ?? state.scenes?.scenes.length ?? 0,
+    },
+    { id: 'tests', label: '业务测试', icon: 'play', count: state.tests?.catalogue?.tests.length ?? 0 },
+    { id: 'breakpoints', label: '断点队列', icon: 'pause', count: state.pending.length },
+    { id: 'mcp', label: 'MCP', icon: 'mcp' },
+  ];
+  const rail = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useLayoutEffect(() => {
+    const viewport = rail.current;
+    const buttons = track.current;
+    if (!viewport || !buttons) return;
+    const update = () => {
+      const left = viewport.scrollLeft > 1;
+      const right = viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft > 1;
+      setEdges((previous) =>
+        previous.left === left && previous.right === right ? previous : { left, right },
+      );
+    };
+    const reveal = () => {
+      buttons.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      update();
+    };
+    // Counts can change during capture. Don't undo manual scrolling when only the track grows.
+    const observer = new ResizeObserver((entries) => {
+      if (entries.some((entry) => entry.target === viewport)) reveal();
+      else update();
+    });
+    observer.observe(viewport);
+    observer.observe(buttons);
+    viewport.addEventListener('scroll', update);
+    reveal();
+    return () => {
+      viewport.removeEventListener('scroll', update);
+      observer.disconnect();
+    };
+  }, [tab]);
+  function scroll(direction: number) {
+    const viewport = rail.current;
+    viewport?.scrollBy({ left: direction * viewport.clientWidth * 0.75 });
+  }
+  return (
+    <nav className="workbench-nav" aria-label="工作台导航">
+      {edges.left && (
+        <button className="nav-scroll previous" aria-label="向左滚动导航" onClick={() => scroll(-1)}>
+          <Icon name="chevron" size={16} />
+        </button>
+      )}
+      <div className="nav-tabs" ref={rail}>
+        <div className="nav-track" ref={track}>
+          {nav.map((n) => (
+            <button
+              key={n.id}
+              aria-current={tab === n.id ? 'page' : undefined}
+              className={tab === n.id ? 'active' : ''}
+              onClick={() => setTab(n.id)}
+            >
+              <Icon name={n.icon} size={16} />
+              {n.label}
+              {n.count !== undefined && (
+                <span className={`count ${n.id === 'breakpoints' && n.count ? 'accent' : ''}`}>
+                  {n.count}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+      {edges.right && (
+        <button className="nav-scroll next" aria-label="向右滚动导航" onClick={() => scroll(1)}>
+          <Icon name="chevron" size={16} />
+        </button>
+      )}
+    </nav>
+  );
+}
+function useDismissibleMenu() {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const menu = ref.current;
+    if (!menu) return;
+    const dismiss = (event: Event) => {
+      if (menu.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (menu.open && event.key === 'Escape') {
+        menu.open = false;
+        menu.querySelector('summary')?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, []);
+  return ref;
+}
 function App() {
   const [state, setState] = useState(initial);
+  const workspaceMenu = useDismissibleMenu();
   const [tab, setTab] = useState<Tab>('connection');
   const [selected, setSelected] = useState<HistoryEntry>();
   const requestedHistoryId = useRef<string | undefined>(undefined);
@@ -423,20 +545,6 @@ function App() {
     send('ready');
     return () => window.removeEventListener('message', listener);
   }, []);
-  const nav: { id: Tab; label: string; icon: string; count?: number }[] = [
-    { id: 'connection', label: '连接与诊断', icon: 'plug' },
-    { id: 'apis', label: 'API 请求', icon: 'radar', count: state.history.total },
-    { id: 'websocket', label: 'WebSocket', icon: 'radar', count: state.ws?.messages.total ?? 0 },
-    {
-      id: 'rules',
-      label: 'Mock 场景',
-      icon: 'rules',
-      count: state.scenePage?.total ?? state.scenes?.scenes.length ?? 0,
-    },
-    { id: 'tests', label: '业务测试', icon: 'play', count: state.tests?.catalogue?.tests.length ?? 0 },
-    { id: 'breakpoints', label: '断点队列', icon: 'pause', count: state.pending.length },
-    { id: 'mcp', label: 'MCP', icon: 'mcp' },
-  ];
   const environmentBusy = state.busy || !!state.sceneActions?.locked || !!state.tests?.locked;
   const enabled = state.rules.filter((r) => r.enabled).length;
   const vmMode = state.mode !== 'proxy';
@@ -445,7 +553,7 @@ function App() {
     <div className="app">
       <header className="app-header">
         <div className="brand">
-          <Icon name="pilot" size={18} />
+          <Icon name="pilot" size={22} />
           <div>
             <h1>Flutter Pilot</h1>
           </div>
@@ -463,6 +571,7 @@ function App() {
         <div className="header-actions">
           <Button
             action="screenshot.capture"
+            className="capture-button"
             disabled={environmentBusy || !vmMode || state.vm?.status !== 'connected'}
             title={
               vmMode && state.vm?.status === 'connected'
@@ -471,7 +580,7 @@ function App() {
             }
           >
             <Icon name="camera" size={15} />
-            截图
+            <span>截图</span>
           </Button>
           <span className={`status-pill ${running ? 'online' : ''}`}>
             <i />
@@ -489,7 +598,7 @@ function App() {
                     ? '引擎已就绪'
                     : '代理未启动'}
           </span>
-          <details className="workspace-menu">
+          <details className="workspace-menu" ref={workspaceMenu}>
             <summary>工作区与连接</summary>
             <div className="workspace-menu-panel">
               <strong>
@@ -505,7 +614,14 @@ function App() {
               </span>
               <Button
                 action={vmMode ? (running ? 'vm.disconnect' : undefined) : running ? 'stop' : 'start'}
-                onClick={vmMode && !running ? () => setTab('connection') : undefined}
+                onClick={
+                  vmMode && !running
+                    ? () => {
+                        if (workspaceMenu.current) workspaceMenu.current.open = false;
+                        setTab('connection');
+                      }
+                    : undefined
+                }
                 primary={!running}
                 disabled={environmentBusy || (vmMode && state.vm?.status === 'connecting')}
               >
@@ -528,17 +644,7 @@ function App() {
           </details>
         </div>
       </header>
-      <nav className="nav-tabs">
-        {nav.map((n) => (
-          <button key={n.id} className={tab === n.id ? 'active' : ''} onClick={() => setTab(n.id)}>
-            <Icon name={n.icon} size={16} />
-            {n.label}
-            {n.count !== undefined && (
-              <span className={`count ${n.id === 'breakpoints' && n.count ? 'accent' : ''}`}>{n.count}</span>
-            )}
-          </button>
-        ))}
-      </nav>
+      <WorkbenchNavigation state={state} tab={tab} setTab={setTab} />
       {state.lastError && (
         <div className="error-banner" role="alert">
           <span>{state.lastError}</span>
@@ -1098,9 +1204,6 @@ function Connection({
         <span className="platform-badge">macOS · Android / iOS</span>
       </div>
       <ConnectionMode state={state} />
-      <ProjectLaunch state={state} />
-      <WebConnection state={state} />
-      <BrowserPanel state={state} send={send} />
       <div className="setup-grid">
         <section className="card engine-card">
           <div className="card-heading">
@@ -1284,6 +1387,9 @@ function Connection({
           不携带参数重启应用即可关闭辅助代理。停止引擎后，系统代理配置需要在设备设置中手动移除。文件上传、二进制和流式正文保持直通。
         </div>
       </section>
+      <ProjectLaunch state={state} />
+      <WebConnection state={state} />
+      <BrowserPanel state={state} send={send} />
       <details className="logs">
         <summary>
           诊断日志 <span className="count">{state.logs.length}</span>
@@ -1346,7 +1452,16 @@ function HttpRequests({
       state.history.items
         .map((h) => {
           const date = requestDate(h.startedAt);
-          return { h, date, time: formatRequestTime(date) };
+          const status = h.response?.status ?? (h as HistoryEntry & { status?: number }).status;
+          const tone =
+            h.error || (status ?? 0) >= 400
+              ? 'failed'
+              : status && status >= 300
+                ? 'redirect'
+                : status && status >= 200
+                  ? 'success'
+                  : '';
+          return { h, date, time: formatRequestTime(date), status, tone };
         })
         .sort((a, b) => (b.date?.getTime() ?? -Infinity) - (a.date?.getTime() ?? -Infinity)),
     [state.history.items],
@@ -1479,7 +1594,7 @@ function HttpRequests({
             <span>请求时间</span>
           </div>
           {records.length ? (
-            records.map(({ h, date, time }) => (
+            records.map(({ h, date, time, status, tone }) => (
               <button
                 className={`request-row ${selected?.id === h.id ? 'selected' : ''}`}
                 key={h.id}
@@ -1501,13 +1616,8 @@ function HttpRequests({
                   {h.mocked && <span className="mock-badge">MOCK</span>}
                   {(h.requestRuleId || h.responseRuleId) && <span className="rule-hit">规则命中</span>}
                 </div>
-                <span
-                  title={h.error || undefined}
-                  className={`http-status ${h.error || (h.response?.status ?? (h as unknown as { status?: number }).status ?? 0) >= 400 ? 'failed' : ''}`}
-                >
-                  {h.response?.status ??
-                    (h as unknown as { status?: number }).status ??
-                    (h.error ? 'ERR' : '—')}
+                <span title={h.error || undefined} className={`http-status ${tone}`}>
+                  {status ?? (h.error ? 'ERR' : '—')}
                 </span>
                 <span className="request-duration">{Math.round(h.duration)} ms</span>
                 <time
@@ -1860,6 +1970,7 @@ function Scenes({
         </h2>
         <div className="toolbar-actions">
           <Button
+            primary
             disabled={environmentBusy}
             onClick={() => {
               awaitingNewScene.current = true;
@@ -2163,6 +2274,7 @@ function Rules({
   edit?: Rule;
   setEdit: (r: Rule | undefined) => void;
 }) {
+  const workspaceMenu = useDismissibleMenu();
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(true);
   const send = (action: string, payload = {}) =>
@@ -2193,7 +2305,7 @@ function Rules({
         onExpandedChange={setExpanded}
         actions={
           <div className="toolbar-actions">
-            <details className="workspace-menu">
+            <details className="workspace-menu" ref={workspaceMenu}>
               <summary>更多操作</summary>
               <div className="workspace-menu-panel">
                 <Button action="rules.import">导入</Button>

@@ -1673,3 +1673,86 @@ test('Web 运行与截图结果在窄屏深色主题可查看', async ({ page })
   await expect(page.getByLabel('Web 运行结果')).toContainText('NOT_ACTIONABLE');
   await expect(page.getByText('Submit form · failed · flow/submit')).toBeVisible();
 });
+
+test('窄屏导航可以滚动到末项，缩放后保留当前页面和单行状态', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto('/');
+  await state(page, { extensionVersion: '9.8.7' });
+  const header = page.getByRole('banner');
+  const status = header.getByText('自动记录中');
+  await expect(status).toBeInViewport();
+  expect((await status.boundingBox())!.height).toBeLessThan(30);
+  await expect(header.getByRole('button', { name: '截图', exact: true })).toBeInViewport();
+  const nav = page.getByRole('navigation', { name: '工作台导航' });
+  const next = nav.getByRole('button', { name: '向右滚动导航' });
+  const mcp = nav.getByRole('button', { name: 'MCP', exact: true });
+  await expect(mcp).not.toBeInViewport();
+  await next.click();
+  await expect(nav.getByRole('button', { name: '向左滚动导航' })).toBeVisible();
+  if (await next.isVisible()) await next.click();
+  await expect(mcp).toBeInViewport({ ratio: 1 });
+  await expect(nav.locator('[aria-current]')).toHaveText('连接与诊断');
+  await mcp.click();
+  await page.setViewportSize({ width: 1180, height: 760 });
+  await expect(nav.locator('.nav-scroll')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect(mcp).toHaveAttribute('aria-current', 'page');
+  await expect(mcp).toBeInViewport({ ratio: 1 });
+  await expect(nav.getByRole('button', { name: '向左滚动导航' })).toBeVisible();
+});
+
+test('工作区菜单支持点击外部关闭及 Escape 返回焦点', async ({ page }) => {
+  await page.goto('/');
+  await state(page);
+  const summary = page.getByText('工作区与连接', { exact: true });
+  const menu = page.getByRole('banner').locator('.workspace-menu-panel');
+  await summary.click();
+  await expect(menu).toBeVisible();
+  await menu.getByRole('link').focus();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(summary).toBeFocused();
+  await summary.click();
+  await page.getByRole('heading', { name: 'Flutter Pilot' }).click();
+  await expect(menu).toBeHidden();
+});
+
+test('请求列表对齐不同方法的路径并区分响应、摘要、异常及无状态记录', async ({ page }) => {
+  await page.goto('/');
+  const items = [
+    { method: 'GET', status: 503, response },
+    { method: 'DELETE', response: { ...response, status: 304 } },
+    { method: 'PATCH', response: undefined, status: 503 },
+    { method: 'POST', response: undefined, error: 'timeout' },
+    { method: 'PUT', response: undefined },
+  ].map((item, index) => ({ ...entry, ...item, id: `row-${index}`, startedAt: entry.startedAt - index }));
+  await state(page, { history: { items, total: items.length } });
+  await page.getByRole('button', { name: 'API 请求' }).click();
+  const statuses = page.locator('.request-row .http-status');
+  await expect(statuses).toHaveText(['200', '304', '503', 'ERR', '—']);
+  await expect(statuses).toHaveClass([/success/, /redirect/, /failed/, /failed/, /^http-status\s*$/]);
+  await expect(statuses.nth(3)).toHaveAttribute('title', 'timeout');
+  const offsets = await page
+    .locator('.request-summary strong')
+    .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().left));
+  expect(new Set(offsets).size).toBe(1);
+});
+
+test('VM 连接与场景控制随工作台宽度切换双列和单列', async ({ page }) => {
+  await page.goto('/');
+  await state(page, {
+    mode: 'vm',
+    proxyActive: false,
+    vm: { status: 'connected', isolates: 1, instances: 1, recorded: 1, warnings: [] },
+  });
+  const vm = page.locator('.vm-card').first();
+  const mock = page.getByRole('region', { name: '场景 Mock 控制' });
+  await expect(mock).toBeVisible();
+  expect((await mock.boundingBox())!.y).toBe((await vm.boundingBox())!.y);
+  await page.setViewportSize({ width: 390, height: 760 });
+  const narrow = (await vm.boundingBox())!;
+  expect((await mock.boundingBox())!.y).toBeGreaterThanOrEqual(narrow.y + narrow.height);
+  await expect(mock.getByRole('button', { name: '管理 Mock 场景' })).toBeInViewport();
+  await page.setViewportSize({ width: 320, height: 760 });
+  expect(await page.locator('main').evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
+});
