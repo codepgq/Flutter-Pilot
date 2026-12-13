@@ -30,3 +30,14 @@ docs/code-review-2026-11-13.md
 
 # Local extension workspace state.
 .flutter-pilot/**
+
+# Ship only the outputs produced by scripts/build.mjs, excluding local diagnostics.
+dist/**
+!dist/browser-test-context.cjs
+!dist/browser-worker.cjs
+!dist/debug-runner.cjs
+!dist/extension.js
+!dist/mcp-bridge.cjs
+!dist/pilot-debug.mjs
+!dist/webview.css
+!dist/webview.js

@@ -1,5 +1,12 @@
 # 实现与验证结论
 
+## 0.0.33 发布独立运行器、测试中心与工作台优化（2026-12-13）
+
+- 从 0.0.32 递增到 0.0.33。核对打包清单时发现 dist 里另有本机诊断脚本，保留原文件，改用 `.vscodeignore` 限定 8 个正式构建产物。后续新增构建入口时同步维护分发清单。
+- 本轮 66 个文件 / 1,005 项 Vitest、120 项工作台 Playwright、54 项代理测试全部通过。类型、工作台严格索引、格式、构建与 diff 检查通过。
+- Cursor CLI 强制安装 `artifacts/flutter-pilot-0.0.33.vsix` 并确认扩展版本。104 个文件与源码或构建及安装目录一致（清单忽略 `__metadata`）。核对原用户级桥接文件和旧版安装文件一致后，原子更新 `~/.flutter-pilot/mcp/bridge.cjs`。构建、Cursor、用户级入口均离线返回 0.0.33、66 个工具、74 个 Prompts 和 6 个资源，全部 Prompt 可读取。未重载活动窗口。
+- 安装核验见 `artifacts/v0.0.33-install-report.json`。本次推送的分支 `codex/flutter-pilot-independent-test-runner` 与附注标签 `v0.0.33` 的远端引用及提交核验见 `artifacts/v0.0.33-release-report.txt`。验收边界见 `docs/validation.md`。
+
 ## 独立运行器的截图报告
 
 - 宿主在套件文件显式启用 `reportScreenshots`。截图绑定本轮已就绪的用例与代次，保存时限和文件体积有界。失败截图在清理前尝试，采集异常保留为独立记录。HTML 与 PNG 同目录归档。

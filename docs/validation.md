@@ -1,5 +1,12 @@
 # 验收记录
 
+## 0.0.33 独立运行器与工作台（2026-12-13）
+
+- 66 个文件共 1,005 项 Vitest、120 项工作台 Playwright、54 项 Python 代理测试全部通过。代理使用已安装的 mitmdump 12.3.1，包含 HTTP/HTTPS 集成用例。类型检查、工作台严格索引检查、格式和构建通过。
+- 发布包 `artifacts/flutter-pilot-0.0.33.vsix` 仅分发构建脚本指定的 8 个 dist 文件。本地诊断脚本与项目 `.flutter-pilot/` 不随包分发。
+- Cursor 安装文件与源码、VSIX 的比对和 MCP 离线发现结果见 `artifacts/v0.0.33-install-report.json`。远端 `codex/flutter-pilot-independent-test-runner` 分支与附注标签 `v0.0.33` 的推送核验见 `artifacts/v0.0.33-release-report.txt`。
+- 本轮未重载活动 Cursor 窗口，未在真实设备或正在调试的业务会话中复测。已运行的客户端需在方便时重连 MCP。
+
 ## 0.0.32 Web Scene 工作台执行修复（2026-12-01）
 
 - 基于远端 0.0.31 并保留 Node.js 启动兼容性修复。Web Scene 工作台覆盖已有 Page、多个或失效 Page、无 Page 时一键打开并运行；扩展 IPC 核对创建顺序与固定 Page 身份。
