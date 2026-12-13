@@ -33,6 +33,7 @@ export class VmAutoConnector extends EventEmitter {
   private owner?: VmDiscoveredCandidate;
   private paused = new Set<string>();
   private manual = false;
+  private selecting?: number;
   private attempts = new Map<string, { url: string; count: number; error?: string }>();
   private task?: Attempt;
   private cleanup?: Promise<void>;
@@ -114,7 +115,9 @@ export class VmAutoConnector extends EventEmitter {
   setEnabled(enabled: boolean): void {
     if (this.closed) return;
     this.enabled = enabled;
-    if (!enabled) this.cancel();
+    // connect() can still be loading history after the VM has reported connected.
+    if (!enabled && this.task && !this.task.explicit && this.connection.status() !== 'connected')
+      this.cancel();
     this.changed();
     this.reconcile();
   }
@@ -167,17 +170,26 @@ export class VmAutoConnector extends EventEmitter {
     if (!this.candidates.has(id)) throw new Error('调试会话已结束，请选择当前可用会话');
     if (this.connection.status() !== 'disconnected') throw new Error('VM 已连接或正在连接，请先断开当前连接');
     // Explicit selection also works when automatic connection is disabled.
-    this.manual = true;
     this.cancel();
-    await this.settled();
-    const candidate = this.candidates.get(id);
-    if (this.closed || this.mode !== 'vm' || !candidate)
-      throw new Error('调试会话已结束，请选择当前可用会话');
-    if (this.connection.status() !== 'disconnected') throw new Error('VM 已连接或正在连接，请先断开当前连接');
-    this.paused.delete(id);
-    this.attempts.delete(id);
-    this.manual = false;
-    await this.start(candidate, true);
+    const token = this.epoch;
+    this.selecting = token;
+    try {
+      await this.settled();
+      const candidate = this.candidates.get(id);
+      if (this.closed || this.mode !== 'vm' || !candidate || token !== this.epoch)
+        throw new Error('调试会话已结束，请选择当前可用会话');
+      if (this.connection.status() !== 'disconnected')
+        throw new Error('VM 已连接或正在连接，请先断开当前连接');
+      this.paused.delete(id);
+      this.attempts.delete(id);
+      this.manual = false;
+      await this.start(candidate, true);
+    } finally {
+      if (this.selecting === token) {
+        this.selecting = undefined;
+        this.reconcile();
+      }
+    }
   }
 
   dispose(): void {
@@ -230,6 +242,7 @@ export class VmAutoConnector extends EventEmitter {
       !this.enabled ||
       this.mode !== 'vm' ||
       this.manual ||
+      this.selecting !== undefined ||
       this.task ||
       this.cleanup ||
       this.connection.status() !== 'disconnected'
@@ -273,7 +286,7 @@ export class VmAutoConnector extends EventEmitter {
       !this.closed &&
       task.token === this.epoch &&
       this.mode === 'vm' &&
-      (explicit || this.enabled) &&
+      (explicit || this.enabled || this.connection.status() === 'connected') &&
       this.candidates.get(task.candidate.id)?.url === task.candidate.url &&
       !this.paused.has(task.candidate.id)
     );

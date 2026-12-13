@@ -106,13 +106,14 @@ export function createMcpBridge(options: BridgeOptions): { server: Server; close
   );
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const index = guideResources.findIndex((resource) => resource.uri === request.params.uri);
-    if (index < 0) throw new McpError(ErrorCode.InvalidParams, '未知使用指南资源；请先列出资源。');
+    const topic = guideTopics[index];
+    if (!topic) throw new McpError(ErrorCode.InvalidParams, '未知使用指南资源；请先列出资源。');
     return {
       contents: [
         {
-          uri: guideResources[index].uri,
+          uri: request.params.uri,
           mimeType: 'application/json',
-          text: JSON.stringify(getUsageGuide(guideTopics[index]), null, 2),
+          text: JSON.stringify(getUsageGuide(topic), null, 2),
         },
       ],
     };
@@ -207,7 +208,7 @@ async function main(): Promise<void> {
   let registryRoot: string | undefined;
   let workspace: string | undefined;
   for (let i = 0; i < args.length; i += 2) {
-    if (!args[i + 1] || !['--registry', '--workspace'].includes(args[i]))
+    if (!args[i + 1] || (args[i] !== '--registry' && args[i] !== '--workspace'))
       throw new Error('参数应为 --registry <绝对路径> [--workspace <绝对路径>]。');
     if (args[i] === '--registry') registryRoot = args[i + 1];
     else workspace = args[i + 1];

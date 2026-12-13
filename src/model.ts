@@ -271,7 +271,7 @@ function redirectUrl(value: unknown) {
     return;
   }
   assert(/^https?:\/\/[^/]+/i.test(value), 'redirect.url 必须为 /path 或完整 HTTP/HTTPS 地址');
-  const authority = value.slice(value.indexOf('://') + 3).split(/[/?]/)[0];
+  const authority = value.slice(value.indexOf('://') + 3).split(/[/?]/, 1)[0] ?? '';
   assert(!authority.includes('@'), 'redirect.url 不能包含内嵌凭证');
   url(value, 'redirect.url');
 }

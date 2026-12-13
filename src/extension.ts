@@ -1432,7 +1432,9 @@ class Workbench {
       });
     }
     if (!connected) this.targetRegistry.invalidate(previous);
-    return this.targetRegistry.list({ runtimeId })[0];
+    const [target] = this.targetRegistry.list({ runtimeId });
+    if (!target) throw new McpToolError('TARGET_NOT_FOUND', '运行目标已失效，请重新发现目标。');
+    return target;
   }
   private assertRuntimeCurrent(target: RuntimeTarget) {
     const current = this.runtimeTarget(target.kind === 'flutter' ? 'vm' : 'proxy');
@@ -1455,7 +1457,7 @@ class Workbench {
         'TARGET_AMBIGUOUS',
         '项目有多个运行目标，请从 list_sessions.runtimeTargets 显式传入 target。',
       );
-    return connected.length ? (connected[0].kind === 'flutter' ? 'vm' : 'proxy') : this.mode;
+    return connected[0] ? (connected[0].kind === 'flutter' ? 'vm' : 'proxy') : this.mode;
   }
   private assertNetworkTarget(target: RuntimeTarget, tool: string, args: Record<string, unknown>) {
     const mode = target.kind === 'flutter' ? 'vm' : 'proxy';
@@ -1918,10 +1920,10 @@ class Workbench {
     const results = await Promise.allSettled(
       entries.map((x) => devices.removeAndroidReverse(x.serial, x.port)),
     );
-    for (let i = 0; i < results.length; i++)
-      if (results[i].status === 'rejected') {
-        this.ownedReverses.push(entries[i]);
-        this.log(`Android 转发清理失败：${entries[i].serial} tcp:${entries[i].port}`);
+    for (const [i, entry] of entries.entries())
+      if (results[i]?.status !== 'fulfilled') {
+        this.ownedReverses.push(entry);
+        this.log(`Android 转发清理失败：${entry.serial} tcp:${entry.port}`);
       }
   }
   private async operation(fn: () => Promise<void>) {
@@ -2088,7 +2090,7 @@ class Workbench {
       );
       if (matches.length > 1)
         throw new McpToolError('AMBIGUOUS_WS_CONNECTION', '事件 URL 匹配多个在线连接，未投递事件。');
-      if (matches.length === 1) return matches[0].id;
+      if (matches[0]) return matches[0].id;
       if (Date.now() >= deadline)
         throw new McpToolError('WS_CONNECTION_NOT_READY', '事件 URL 未匹配已接入在线连接，未投递事件。');
       await this.vm.websocket.rescan();
@@ -2518,9 +2520,11 @@ class Workbench {
         rules = [...detail[kind]].sort((a, b) => b.priority - a.priority);
       const index = rules.findIndex((r) => r.id === id),
         next = index + (payload.direction === 'up' || payload.delta === -1 ? -1 : 1);
-      if (next < 0 || next >= rules.length) return;
-      const other = await this.store.getRule(sceneId, kind, rules[next].id);
-      await this.store.reorderRules(sceneId, kind, id, rules[next].id, resource, other);
+      if (index < 0) throw new Error('待排序规则已不存在，请重新读取');
+      const neighbor = rules[next];
+      if (!neighbor) return;
+      const other = await this.store.getRule(sceneId, kind, neighbor.id);
+      await this.store.reorderRules(sceneId, kind, id, neighbor.id, resource, other);
       await this.scenes.reload();
     }
   }
@@ -2540,7 +2544,7 @@ class Workbench {
     let rules = structuredClone(temporary);
     if (action === 'save') {
       const rule = validateWsRuleDocument({ version: 1, rules: [payload.rule] }).rules[0];
-      if (!rule.match.connectionId) throw new Error('请新建 URL 规则，不能直接改变临时规则的归属');
+      if (!rule?.match.connectionId) throw new Error('请新建 URL 规则，不能直接改变临时规则的归属');
       if (!existing && this.scenes.active.wsRules.some((item) => item.id === id))
         throw new Error('临时 WS 规则 ID 与持久规则重复');
       rules = [...rules.filter((item) => item.id !== id), rule];
@@ -2560,8 +2564,10 @@ class Workbench {
         rules.sort((a, b) => b.priority - a.priority);
         const index = rules.findIndex((rule) => rule.id === id);
         const next = index + (payload.delta === -1 ? -1 : 1);
-        if (next < 0 || next >= rules.length) return true;
-        [rules[index], rules[next]] = [rules[next], rules[index]];
+        const current = rules[index],
+          neighbor = rules[next];
+        if (!current || !neighbor) return true;
+        [rules[index], rules[next]] = [neighbor, current];
         rules = rules.map((rule, position) => ({ ...rule, priority: rules.length - position }));
       }
     }
@@ -2727,7 +2733,7 @@ class Workbench {
                 this.runtimeTarget('proxy'),
                 ...this.browser.targets(),
               ].filter((target) => target.connected);
-              if (connected.length !== 1)
+              if (connected.length !== 1 || !connected[0])
                 throw new McpToolError(
                   'TARGET_AMBIGUOUS',
                   'Multiple runtime targets are connected; specify target explicitly.',
@@ -3141,6 +3147,7 @@ class Workbench {
         case 'scenes.duplicate': {
           const pkg = await this.store.exportPackage([String(payload.id)]);
           const ids = await this.store.importPackage(pkg);
+          if (!ids[0]) throw new Error('复制场景失败，未返回新场景 ID。');
           this.scenes.select(ids[0]);
           break;
         }

@@ -79,7 +79,7 @@ export class McpNetworkController {
         const operations = await Promise.allSettled(
           requested.map((item) => (item === 'http' ? this.host.clearHttp() : this.host.clearWs())),
         );
-        const cleared = requested.filter((_, index) => operations[index].status === 'fulfilled');
+        const cleared = requested.filter((_, index) => operations[index]?.status === 'fulfilled');
         const errors = operations.flatMap((result, index) =>
           result.status === 'rejected'
             ? [{ domain: requested[index], message: (result.reason as Error)?.message ?? '清理失败' }]

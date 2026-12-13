@@ -217,7 +217,7 @@ export class DioVmInjector extends EventEmitter {
         .join(' ');
       const expression = trustedTemplate.replace(
         /__RULES__|__TAG__|__CLIENTS__/g,
-        (marker) => replacements[marker],
+        (marker) => replacements[marker]!,
       );
       const result = await this.evaluate(
         isolateId,

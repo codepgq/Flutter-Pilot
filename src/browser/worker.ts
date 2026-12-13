@@ -151,7 +151,7 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
       ]).then(() => {});
       c.ready.set(page, ready);
       ready.catch(() => {
-        void page.close();
+        void page.close().catch(() => {});
       });
       page.on('close', () => {
         c.pages.delete(id);

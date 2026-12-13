@@ -1,3 +1,4 @@
+import { captureText } from '../capture-text';
 import { globRegex } from '../glob';
 import {
   fullBodyRegex,
@@ -40,7 +41,7 @@ function matchesBody(request: RequestSnapshot, { bodyJson, bodyRegex }: Rule['ma
   const mime = request.headers
     .find(([name]) => name.toLowerCase() === 'content-type')?.[1]
     .split(';')[0]
-    .trim()
+    ?.trim()
     .toLowerCase();
   if (!mime || !(mime === 'application/json' || mime === 'text/json' || mime.endsWith('+json'))) return false;
   try {
@@ -101,7 +102,7 @@ export function bodySnapshot(headers: [string, string][], body: Buffer, limitati
   const truncated = body.length > bodyLimit;
   return {
     headers,
-    body: body.subarray(0, bodyLimit).toString(binary ? 'base64' : 'utf8'),
+    body: binary ? body.subarray(0, bodyLimit).toString('base64') : captureText(body, bodyLimit),
     bodyEncoding: binary ? ('base64' as const) : ('text' as const),
     bodyBytes: body.length,
     truncated,

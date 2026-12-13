@@ -106,9 +106,9 @@ function maskDart(source: string): string {
         } else erase(i++);
       }
     } else if (source[i] === "'" || source[i] === '"') {
-      const quote = source[i];
+      const quote = source.charAt(i);
       const delimiter = source.startsWith(quote.repeat(3), i) ? quote.repeat(3) : quote;
-      const raw = i > 0 && source[i - 1] === 'r' && (i < 2 || !/[\w$]/.test(source[i - 2]));
+      const raw = i > 0 && source[i - 1] === 'r' && (i < 2 || !/[\w$]/.test(source.charAt(i - 2)));
       for (let n = 0; n < delimiter.length; n++) erase(i++);
       while (i < source.length && !source.startsWith(delimiter, i)) {
         if (!raw && source[i] === '\\') {
@@ -136,6 +136,7 @@ function scanCandidates(source: string, file: string): SetupCandidate[] {
     );
   const result: SetupCandidate[] = [];
   for (const match of masked.matchAll(declaration)) {
+    if (!match[1]) continue;
     let end = match.index! + match[0].length;
     let depth = 1;
     while (end < masked.length && depth > 0) {
@@ -215,7 +216,7 @@ export async function inspectFlutterProject(root: string): Promise<FlutterInspec
   if (dio && !dioVersion) {
     const rest = pubspec.slice(dio.index + dio[0].length);
     dioVersion = /^\s{4}version:\s*([^\n#]+)/m
-      .exec(rest.split(/\n(?=\S| {2}\S)/)[0])?.[1]
+      .exec(rest.split(/\n(?=\S| {2}\S)/, 1)[0] ?? '')?.[1]
       ?.trim()
       .replace(/^['"]|['"]$/g, '');
   }
@@ -261,8 +262,8 @@ export function generateHelper(caPem: string): string {
 function insertImport(source: string, importPath: string): string {
   const directive = `import '${importPath}';`;
   const matches = [...source.matchAll(/^(?:import|export)\s+[\s\S]*?;[^\S\r\n]*(?:\r?\n|$)/gm)];
-  if (matches.length) {
-    const last = matches[matches.length - 1];
+  const last = matches.at(-1);
+  if (last) {
     const offset = last.index! + last[0].length;
     return source.slice(0, offset) + directive + '\n' + source.slice(offset);
   }

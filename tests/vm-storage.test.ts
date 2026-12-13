@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -59,6 +59,30 @@ describe('VM history using the real system SQLite CLI', () => {
   afterEach(async () => {
     await store.close();
     await rm(folder, { recursive: true, force: true });
+  });
+
+  it('rejects missing SQLite results and keeps the queue usable', async () => {
+    const sql = vi.spyOn(store as unknown as { sql(query: string): Promise<unknown[]> }, 'sql');
+    sql.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await expect(store.list({})).rejects.toThrow('未返回查询结果');
+    await expect(store.delete(['missing'])).rejects.toThrow('未返回清理结果');
+    sql.mockRestore();
+    expect(await store.delete(['missing'])).toEqual({ deleted: 0 });
+  });
+  it('allows a fresh initialization after the storage directory becomes available', async () => {
+    const path = join(folder, 'temporarily-unavailable');
+    await writeFile(path, 'busy');
+    const retry = new VmHistoryStore(path, { retentionDays: 7, maxRecords: 3 });
+    try {
+      await expect(retry.init()).rejects.toThrow();
+      await rm(path);
+      const pending = retry.init();
+      expect(retry.init()).toBe(pending);
+      await pending;
+      expect((await retry.list({})).total).toBe(0);
+    } finally {
+      await retry.close();
+    }
   });
 
   it('stores all snapshots but sends body-free summaries in newest-first pages', async () => {
@@ -204,6 +228,20 @@ describe('VM history using the real system SQLite CLI', () => {
     expect(recorded.response).toMatchObject({ body: 'abcd', bodyBytes: 9, truncated: true, editable: false });
     expect(Buffer.from(recorded.originalResponse!.body, 'base64').toString()).toBe('1234');
     expect(original.response.body).toBe('abcdefghi');
+  });
+
+  it('keeps only complete UTF-8 characters within the storage byte limit', async () => {
+    await store.close();
+    store = new VmHistoryStore(folder, { retentionDays: 7, maxRecords: 3, maxBodyBytes: 4 });
+    const original = entry('utf8');
+    original.request = { ...original.request, body: '中😀', bodyBytes: 7 };
+    await store.put(original);
+    expect((await store.get('utf8')).request).toMatchObject({
+      body: '中',
+      bodyBytes: 7,
+      truncated: true,
+      editable: false,
+    });
   });
 
   it('uses private permissions and an independent database, and closes cleanly', async () => {

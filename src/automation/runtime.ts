@@ -32,7 +32,7 @@ export async function patchManagedSimulatorAttach(root: string) {
       );
     await writeFile(path, source.replace(marker, marker + attachGuard));
   }
-  const changes = [
+  const changes: [string, string, string][] = [
     [
       'node_modules/appium-xcuitest-driver/build/lib/commands/wda/startup.js',
       'async function cleanupApps(driver, keepBundleIds = []) {',
@@ -68,8 +68,8 @@ export interface RuntimeOptions {
 export function compatibleNode(version: string) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
   if (!match) return false;
-  const major = +match[1],
-    minor = +match[2];
+  const major = Number(match[1]),
+    minor = Number(match[2]);
   return major >= 24 || (major === 22 && minor >= 12) || (major === 20 && minor >= 19);
 }
 export class AutomationRuntime extends EventEmitter {

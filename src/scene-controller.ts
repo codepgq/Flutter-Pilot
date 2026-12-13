@@ -361,8 +361,10 @@ export class SceneController {
       const scene = source
         ? cloneScenes([source])[0]
         : { id: randomUUID(), name, httpRules: [], wsRules: [] };
+      if (!scene) throw new Error('复制场景失败，缺少源场景。');
       scene.name = name;
       const ids = await this.store.importPackage({ version: 2, scenes: [scene] }, false);
+      if (!ids[0]) throw new Error('未能创建场景。');
       this.select(ids[0]);
     });
   }

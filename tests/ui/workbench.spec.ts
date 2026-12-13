@@ -543,6 +543,28 @@ for (const width of [1280, 760, 680, 390]) {
   }
 }
 
+test('请求时间越界时仍能查看列表和详情，零时间戳有效', async ({ page }) => {
+  await page.goto('/');
+  const items = [
+    { ...entry, id: 'bad-date', startedAt: 1e20 },
+    { ...entry, id: 'epoch', startedAt: 0 },
+  ];
+  await state(page, { history: { items, total: 2 } });
+  await page.getByRole('button', { name: 'API 请求' }).click();
+  const times = page.locator('.request-row .request-time');
+  await expect(times).toHaveCount(2);
+  await expect(page.locator('.request-time:not([datetime])')).toHaveText('—');
+  await expect(page.locator('.request-time[datetime]')).toHaveAttribute(
+    'datetime',
+    '1970-01-01T00:00:00.000Z',
+  );
+  await page
+    .locator('.request-row')
+    .filter({ has: page.locator('.request-time:not([datetime])') })
+    .click();
+  expect(await messages(page)).toContainEqual({ action: 'history.select', payload: { id: 'bad-date' } });
+});
+
 test('同一 API 的每次调用独立展示，乱序记录按请求时间倒序并读取对应详情', async ({ page }) => {
   await page.goto('/');
   const older = {

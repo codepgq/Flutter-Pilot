@@ -90,6 +90,7 @@ const waitText = (target, text) =>
   });
 const tap = (target, testId) => invoke('tap', { target, selector: { source: 'web', testId } });
 try {
+  await invoke('prepare_browser');
   const store = new SceneStore(options.rulesDirectory);
   await store.load();
   const rule = (id, direction, contains, action, priority = 10) => ({

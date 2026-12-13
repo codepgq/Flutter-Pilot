@@ -44,30 +44,46 @@ export function buildGesture(
     const fingers = args.fingers as GestureFinger[];
     if (!Array.isArray(fingers) || fingers.length < 1 || fingers.length > 5)
       throw new AutomationError('INVALID_ARGUMENT', '手势需要 1–5 个触点。');
-    const times = [...new Set(fingers.flatMap((f) => f.points.map((p) => p.timeMs)))].sort((a, b) => a - b);
-    if (times[0] !== 0 || times.length > 120 || times.at(-1)! > 10000)
-      throw new AutomationError('INVALID_ARGUMENT', '手势需从 0 开始，最多 120 个时间点、10 秒。');
+    const timeline = new Set<number>();
+    let endTime: number | undefined;
+    for (const finger of fingers) {
+      if (!Array.isArray(finger?.points) || finger.points.length < 2 || finger.points.length > 120)
+        throw new AutomationError('INVALID_ARGUMENT', '各触点需要 2–120 个时间点。');
+      let previous = -1;
+      for (const p of finger.points) {
+        if (
+          !p ||
+          !Number.isFinite(p.x) ||
+          !Number.isFinite(p.y) ||
+          !Number.isInteger(p.timeMs) ||
+          p.timeMs <= previous ||
+          (previous === -1 && p.timeMs !== 0)
+        )
+          throw new AutomationError('INVALID_ARGUMENT', '各触点坐标必须有效，时间必须从 0 开始严格递增。');
+        previous = p.timeMs;
+        timeline.add(previous);
+      }
+      endTime ??= previous;
+      if (previous !== endTime) throw new AutomationError('INVALID_ARGUMENT', '各触点必须具有相同结束时间。');
+      if (timeline.size > 120 || previous > 10000)
+        throw new AutomationError('INVALID_ARGUMENT', '手势最多 120 个时间点、10 秒。');
+    }
+    const times = [...timeline].sort((a, b) => a - b);
     result = fingers.map((finger, index) => {
-      if (
-        finger.points.length < 2 ||
-        finger.points.length > 120 ||
-        finger.points[0].timeMs !== 0 ||
-        finger.points.at(-1)!.timeMs !== times.at(-1) ||
-        finger.points.some((p, i) => i > 0 && p.timeMs <= finger.points[i - 1].timeMs)
-      )
-        throw new AutomationError('INVALID_ARGUMENT', '各触点时间必须严格递增，且具有相同起止时间。');
       const at = (time: number): Point => {
         const next = finger.points.findIndex((p) => p.timeMs >= time);
-        if (next === 0) return finger.points[0];
-        const a = finger.points[next - 1],
-          b = finger.points[next],
-          ratio = (time - a.timeMs) / (b.timeMs - a.timeMs);
+        const b = finger.points[next];
+        if (!b) throw new AutomationError('INVALID_ARGUMENT', '触点时间超出轨迹。');
+        if (b.timeMs === time) return b;
+        const a = finger.points[next - 1];
+        if (!a) throw new AutomationError('INVALID_ARGUMENT', '触点缺少起始位置。');
+        const ratio = (time - a.timeMs) / (b.timeMs - a.timeMs);
         return { x: a.x + (b.x - a.x) * ratio, y: a.y + (b.y - a.y) * ratio };
       };
       return track(index, [
         move(at(0)),
         down,
-        ...times.slice(1).map((time, i) => move(at(time), time - times[i])),
+        ...times.slice(1).map((time, i) => move(at(time), time - times[i]!)),
         up,
       ]);
     });
@@ -78,6 +94,11 @@ export function buildGesture(
   } else if (tool === 'pinch' || tool === 'rotate_gesture') {
     const radius = args.radius ?? Math.min(rect.width, rect.height) * 0.2;
     const scale = tool === 'pinch' ? args.scale : 1;
+    if (
+      tool === 'rotate_gesture' &&
+      (!Number.isFinite(args.angleDegrees) || Math.abs(args.angleDegrees) > 360)
+    )
+      throw new AutomationError('INVALID_ARGUMENT', '旋转角度必须在 -360 至 360 度之间。');
     const angle = tool === 'rotate_gesture' ? (args.angleDegrees * Math.PI) / 180 : 0;
     result = [0, 1].map((index) => {
       const sign = index === 0 ? -1 : 1;
@@ -91,7 +112,7 @@ export function buildGesture(
         actions.push(
           move(
             { x: point.x + sign * r * Math.cos(theta), y: point.y + sign * r * Math.sin(theta) },
-            Math.round(duration / steps),
+            Math.floor((duration * step) / steps) - Math.floor((duration * (step - 1)) / steps),
           ),
         );
       }
@@ -106,6 +127,8 @@ export function buildGesture(
       right: { x: distance, y: 0 },
     };
     const delta = vector[args.direction ?? 'up'];
+    if (!delta || !Object.hasOwn(vector, args.direction ?? 'up'))
+      throw new AutomationError('INVALID_ARGUMENT', '滑动方向无效。');
     const start = to ? point : { x: point.x - delta.x / 2, y: point.y - delta.y / 2 };
     const end = to ?? { x: point.x + delta.x / 2, y: point.y + delta.y / 2 };
     result = [

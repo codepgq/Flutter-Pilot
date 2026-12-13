@@ -841,10 +841,12 @@ export class AutomationController {
             keys: [
               {
                 key: iosKeys[args.keyName] ? `XCUIKeyboardKey${iosKeys[args.keyName]}` : args.keyName,
-                modifierFlags: (args.modifiers ?? []).reduce(
-                  (value: number, key: string) => value | flags[key],
-                  0,
-                ),
+                modifierFlags: (args.modifiers ?? []).reduce((value: number, key: string) => {
+                  const flag = flags[key];
+                  if (typeof flag !== 'number')
+                    throw new AutomationError('UNSUPPORTED_KEY', '不支持此修饰键。');
+                  return value | flag;
+                }, 0),
               },
             ],
           },
@@ -1036,6 +1038,8 @@ export class AutomationController {
         dispatched: false,
         verified: true,
       });
+    const options = labels[args.action];
+    if (!Array.isArray(options)) throw new AutomationError('INVALID_ARGUMENT', '不支持此编辑操作。');
     const menu = async () => {
       const snapshot = await device.snapshot(signal, true);
       return snapshot.widgets.filter(
@@ -1043,7 +1047,7 @@ export class AutomationController {
           node.visible &&
           node.enabled &&
           /MenuItem|Button/.test(node.type) &&
-          labels[args.action].some((label) => node.text === label || node.semantics === label),
+          options.some((label) => node.text === label || node.semantics === label),
       );
     };
     let candidates = await menu();
@@ -1093,7 +1097,7 @@ export class AutomationController {
         uncertain: true,
       });
     const node = candidates[0];
-    if (!node.bounds) throw new AutomationError('NOT_VISIBLE', '编辑菜单没有有效边界。');
+    if (!node?.bounds) throw new AutomationError('NOT_VISIBLE', '编辑菜单没有有效边界。');
     await device.perform(
       buildGesture(
         'tap',

@@ -66,7 +66,7 @@ export function matchesPermissionTitle(
       .replace(/\s+/g, platform === 'ios' ? '' : ' ')
       .trim();
   // Accessibility clients can join the alert title and explanatory paragraph.
-  const segments = platform === 'ios' ? [actual, actual.split(/\n\s*\n/)[0]] : [actual];
+  const segments = platform === 'ios' ? [actual, actual.split(/\n\s*\n/, 1)[0] ?? actual] : [actual];
   return segments.some((segment) => normalize(segment) === normalize(expected));
 }
 

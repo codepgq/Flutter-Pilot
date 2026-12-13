@@ -292,7 +292,7 @@ export class WsVmInjector extends EventEmitter {
               .split(/\r?\n/)
               .filter((line) => !line.trimStart().startsWith('//'))
               .join(' ')
-              .replace(/__SESSION__|__ISOLATE__|__LIMIT__/g, (marker) => replacements[marker]);
+              .replace(/__SESSION__|__ISOLATE__|__LIMIT__/g, (marker) => replacements[marker]!);
             const state = await this.evaluate(
               isolateId,
               library.id,

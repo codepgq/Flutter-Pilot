@@ -17,7 +17,7 @@ function scalarPath(value: string): string | undefined {
   }
   if (scalar.startsWith("'")) {
     const match = /^'((?:[^']|'')*)'(?=\s*(?:#|$))/.exec(scalar);
-    return match?.[1].replace(/''/g, "'");
+    return match?.[1]?.replace(/''/g, "'");
   }
   const path = scalar.replace(/\s+#.*$/, '').trim();
   return path && !/[\[\]{}*&]/.test(path) ? path : undefined;
@@ -27,11 +27,11 @@ function scalarPath(value: string): string | undefined {
 function workspaceMembers(pubspec: string): string[] {
   const lines = pubspec.split(/\r?\n/);
   const start = lines.findIndex((line) => /^workspace\s*:/.test(line));
-  if (start < 0) return [];
+  if (!lines[start]) return [];
   const value = lines[start].replace(/^workspace\s*:\s*/, '');
   const inline = /^\[([^\n]*)\]\s*(?:#.*)?$/.exec(value);
   const members: string[] = [];
-  if (inline) {
+  if (inline?.[1] !== undefined) {
     const parts = inline[1].match(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]+/g) ?? [];
     for (const part of parts.slice(0, maxWorkspaceMembers)) {
       const path = scalarPath(part);
@@ -43,7 +43,7 @@ function workspaceMembers(pubspec: string): string[] {
   for (const line of lines.slice(start + 1)) {
     if (!line.trim() || /^\s*#/.test(line)) continue;
     const item = /^\s*-\s+(.+)$/.exec(line);
-    if (!item) break;
+    if (!item?.[1]) break;
     const path = scalarPath(item[1]);
     if (path) members.push(path);
     if (members.length >= maxWorkspaceMembers) break;

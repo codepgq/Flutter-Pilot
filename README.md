@@ -179,6 +179,31 @@ VM 运行时注入限 Debug/JIT。启动或懒加载的 Dio 首次请求可能�
 
 HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求字段](docs/scene-storage.md#匹配-json-请求体)。`mock.body` 是序列化字符串，也可通过 `bodyFile` 引用同一 Scene 下的正文文件。独立 runner 的 HTTP 夹具只使用直接 Mock，不使用代理转发、人工断点或双向改写。
 
+通过工作台导入整个 Scene 时，使用自包含的 v2 交换包。下面的示例返回空订单列表。交换包仅用于导入导出，请勿直接写入 `scenes/index.json`。
+
+```json
+{
+  "version": 2,
+  "scenes": [
+    {
+      "id": "empty-orders",
+      "name": "订单空列表",
+      "httpRules": [
+        {
+          "id": "orders-empty",
+          "name": "查询订单",
+          "enabled": true,
+          "priority": 10,
+          "match": { "method": "GET", "host": "flutter-pilot.test", "path": "/orders" },
+          "mock": { "status": 200, "headers": { "content-type": "application/json" }, "body": "[]" }
+        }
+      ],
+      "wsRules": []
+    }
+  ]
+}
+```
+
 持久配置以 [Scene v2 目录](docs/scene-storage.md) 为准；可从 [示例目录](resources/example-scenes/index.json) 复制结构。HTTP/WS 规则、正文、Key selector 和 action 分文件保存。常用操作归档在纯操作 Scene，通过 `call` 复用，不随调用切换 Mock。详见 [联调工作流](docs/scene-authoring.md) 和 [动作格式](docs/workflows.md)。
 
 ## HTTP/HTTPS 代理

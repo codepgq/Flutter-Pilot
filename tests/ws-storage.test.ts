@@ -44,6 +44,22 @@ describe('WS history using private system SQLite', () => {
     await store.close();
     await rm(folder, { recursive: true, force: true });
   });
+  it('allows a fresh initialization after the storage directory becomes available', async () => {
+    const path = join(folder, 'temporarily-unavailable');
+    await writeFile(path, 'busy');
+    const retry = new WsHistoryStore(path, { retentionDays: 7, maxRecords: 3 });
+    try {
+      await expect(retry.init()).rejects.toThrow();
+      await rm(path);
+      const pending = retry.init();
+      expect(retry.init()).toBe(pending);
+      await pending;
+      expect((await retry.list({})).total).toBe(0);
+    } finally {
+      await retry.close();
+    }
+  });
+
   it('stores immutable full messages and body-free ordered summaries', async () => {
     await store.putMessage(message('old', { timestamp: now - 100 }));
     await store.putMessage(message('new', { timestamp: now + 100, direction: 'outbound' }));

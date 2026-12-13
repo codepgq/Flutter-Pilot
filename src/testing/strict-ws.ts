@@ -51,6 +51,7 @@ export function debugWsReplies(
     if (!candidates.length) continue; // A different Scene may own this reply.
     const [rule] = candidates;
     if (
+      !rule ||
       candidates.length !== 1 ||
       rule.match.direction !== 'outbound' ||
       (!rule.match.contains && !rule.match.textEquals) ||
@@ -265,7 +266,7 @@ export class StrictWs {
       (connection) => connection.url === target && connection.socket.readyState === WebSocket.OPEN,
     );
     const [connection] = candidates;
-    if (!current || candidates.length !== 1)
+    if (!current || !connection || candidates.length !== 1)
       throw new TestError('WS_TARGET', 'WS 注入要求本轮存在唯一匹配的在线连接。');
     const record = this.capture(current, connection, 'inbound', text);
     if (!record) throw new TestError('WS_CAPTURE_FAILED', 'WS 注入无法记录；未发送。');

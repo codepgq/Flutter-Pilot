@@ -291,6 +291,21 @@ describe('directory Scene repository', () => {
     expect(await readFile(current.file, 'utf8')).toBe(source);
     expect((await store.getRule('入口 / 中文', 'http', rule.id)).value).toEqual(rule);
   });
+  it('rejects missing version evidence before reordering even for equal priorities', async () => {
+    const data = scenes();
+    data[0].httpRules.push({ ...rule, id: 'second' });
+    await store.importPackage({ version: 2, scenes: data }, false);
+    const first = await store.getRule(data[0].id, 'http', rule.id);
+    const second = await store.getRule(data[0].id, 'http', 'second');
+    const file = store.getScene(data[0].id).file;
+    const source = await readFile(file, 'utf8');
+    await expect(
+      store.reorderRules(data[0].id, 'http', rule.id, 'second', { ...first, files: {} }, second),
+    ).rejects.toThrow('缺少资源版本');
+    expect(await readFile(file, 'utf8')).toBe(source);
+    await store.reorderRules(data[0].id, 'http', rule.id, 'second', first, second);
+    expect(store.getScene(data[0].id).http.map((item) => item.id)).toEqual(['second', rule.id]);
+  });
   it('refuses reorder and deletion against an externally changed root mapping', async () => {
     await fixture();
     const first = await store.getRule('入口 / 中文', 'http', rule.id);

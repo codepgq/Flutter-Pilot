@@ -246,20 +246,25 @@ export class VmServiceClient extends EventEmitter implements VmRpc {
     if (!this.connected) return Promise.reject(new Error('尚未连接 Dart VM Service'));
     const id = String(++this.sequence);
     return new Promise<T>((resolve, reject) => {
+      const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params });
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`VM RPC ${method} 等待超时`));
       }, timeoutMs);
       timer.unref?.();
       this.pending.set(id, { method, resolve, reject, timer });
-      this.socket!.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), (error) => {
-        if (!error) return;
-        const pending = this.pending.get(id);
-        if (!pending) return;
+      const sendFailed = () => {
+        if (!this.pending.delete(id)) return;
         clearTimeout(timer);
-        this.pending.delete(id);
         reject(new Error(`VM RPC ${method} 发送失败`));
-      });
+      };
+      try {
+        this.socket!.send(payload, (error) => {
+          if (error) sendFailed();
+        });
+      } catch {
+        sendFailed();
+      }
     });
   }
 
@@ -273,12 +278,16 @@ export class VmServiceClient extends EventEmitter implements VmRpc {
     }
     if (!value || typeof value !== 'object' || Array.isArray(value)) return;
     if (value.id !== undefined) {
-      const pending = this.pending.get(String(value.id));
+      if (typeof value.id !== 'string' && !Number.isSafeInteger(value.id)) return;
+      const id = String(value.id);
+      const pending = this.pending.get(id);
       if (!pending) return;
-      this.pending.delete(String(value.id));
+      this.pending.delete(id);
       clearTimeout(pending.timer);
-      if (value.error) pending.reject(new VmRpcError(Number(value.error.code) || -1, pending.method));
-      else pending.resolve(value.result);
+      if (value.error) {
+        const code = value.error.code;
+        pending.reject(new VmRpcError(Number.isSafeInteger(code) ? code : -1, pending.method));
+      } else pending.resolve(value.result);
     } else if (typeof value.method === 'string') this.emit('notification', value);
   }
 

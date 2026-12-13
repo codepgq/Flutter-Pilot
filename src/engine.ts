@@ -248,9 +248,9 @@ export class EngineManager extends EventEmitter {
         }
         fragments.push(fragment);
         if (newline === -1) break;
-        const line = (
-          fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, bufferedBytes)
-        ).toString('utf8');
+        const line = (fragments.length === 1 ? fragment : Buffer.concat(fragments, bufferedBytes)).toString(
+          'utf8',
+        );
         fragments = [];
         bufferedBytes = 0;
         offset = newline + 1;

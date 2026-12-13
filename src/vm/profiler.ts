@@ -72,13 +72,13 @@ function body(value: unknown, headerList: [string, string][], maxBytes: number):
     headerList
       .find(([key]) => key.toLowerCase() === 'content-type')?.[1]
       .split(';', 1)[0]
-      .toLowerCase() ?? '';
+      ?.toLowerCase() ?? '';
   const textual =
     !kind || kind.startsWith('text/') || /(?:json|xml|javascript|x-www-form-urlencoded)$/.test(kind);
   let text: string | undefined;
   if (textual) {
     try {
-      text = new TextDecoder('utf-8', { fatal: !truncated }).decode(prefix);
+      text = new TextDecoder('utf-8', { fatal: true }).decode(prefix, { stream: truncated });
     } catch {
       /* Preserve undecodable bytes. */
     }

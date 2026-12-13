@@ -39,11 +39,12 @@ export function validateArchiveEntries(names: string[], verboseEntries: string[]
     }
   }
   if (verboseEntries.length !== names.length) throw new Error('引擎压缩包目录清单不一致。');
-  for (let index = 0; index < verboseEntries.length; index++) {
-    const line = verboseEntries[index];
+  for (const [index, line] of verboseEntries.entries()) {
+    const name = names[index];
+    if (!name || !line) throw new Error('引擎压缩包目录清单不一致。');
     if (line[0] === 'l') {
       const target = line.split(' -> ').slice(1).join(' -> ');
-      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(names[index]), target));
+      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
       if (
         !target ||
         target.startsWith('/') ||

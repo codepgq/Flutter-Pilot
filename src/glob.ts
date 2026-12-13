@@ -2,7 +2,7 @@
 export function globRegex(pattern: string): string {
   let result = '^';
   for (let i = 0; i < pattern.length; i++) {
-    const character = pattern[i];
+    const character = pattern.charAt(i);
     if (character === '*') {
       if (pattern[i - 1] !== '*') result += '.*';
     } else if (character === '?') result += '.';

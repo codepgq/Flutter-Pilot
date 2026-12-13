@@ -145,7 +145,11 @@ export class BrowserWorkerClient extends EventEmitter {
         if (!pending) return;
         this.pending.delete(id);
         pending.cleanup();
-        if (child.connected) child.send({ token: this.token, generation, cancel: id }, () => {});
+        try {
+          if (child.connected) child.send({ token: this.token, generation, cancel: id }, () => {});
+        } catch {
+          // IPC can close before cancellation is delivered. The result remains unconfirmed.
+        }
         reject(
           new BrowserError(
             code,
@@ -162,13 +166,18 @@ export class BrowserWorkerClient extends EventEmitter {
       };
       this.pending.set(id, { resolve, reject, cleanup });
       signal?.addEventListener('abort', aborted, { once: true });
-      child.send({ token: this.token, generation, id, method, args }, (error) => {
-        if (error) {
-          this.pending.delete(id);
-          cleanup();
-          reject(new BrowserError('WORKER_DISCONNECTED', 'Browser IPC delivery failed.', true));
-        }
-      });
+      const deliveryFailed = () => {
+        if (!this.pending.delete(id)) return;
+        cleanup();
+        reject(new BrowserError('WORKER_DISCONNECTED', 'Browser IPC delivery failed.', true));
+      };
+      try {
+        child.send({ token: this.token, generation, id, method, args }, (error) => {
+          if (error) deliveryFailed();
+        });
+      } catch {
+        deliveryFailed();
+      }
     });
   }
   async stop() {

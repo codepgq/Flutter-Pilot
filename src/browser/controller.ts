@@ -604,7 +604,7 @@ export class BrowserController extends EventEmitter {
             target: c.state,
           })
         ).filter((v) => v.status === 'open' && v.pageId === target().pageId && v.url === url);
-        if (matches.length !== 1)
+        if (matches.length !== 1 || !matches[0])
           throw new BrowserError(
             matches.length ? 'AMBIGUOUS_WS_CONNECTION' : 'WS_CONNECTION_NOT_READY',
             'Expected exactly one matching WebSocket on the selected Page.',

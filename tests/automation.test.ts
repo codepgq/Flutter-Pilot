@@ -349,6 +349,20 @@ describe('gesture timelines and coordinates', () => {
     expect(rotate[0].actions.length).toBe(rotate[1].actions.length);
     expect(rotate[0].actions.length).toBeGreaterThan(10);
   });
+  it('keeps both fingers on the requested clock at the 10 second limit', () => {
+    for (const [tool, args] of [
+      ['rotate_gesture', { angleDegrees: 360, durationMs: 10000 }],
+      ['pinch', { scale: 1.5, durationMs: 10000 }],
+    ] as const) {
+      for (const track of buildGesture(tool, args, center, screen)) {
+        const elapsed = track.actions.reduce(
+          (ms, action) => ms + ('duration' in action ? action.duration : 0),
+          0,
+        );
+        expect(elapsed).toBe(args.durationMs);
+      }
+    }
+  });
   it('interpolates custom tracks on a shared clock and rejects bounds/duration errors', () => {
     const fingers = [
       {
@@ -392,6 +406,29 @@ describe('gesture timelines and coordinates', () => {
         screen,
       ),
     ).toThrow();
+  });
+  it('rejects malformed touch points and unsupported gestures with a controlled error', () => {
+    for (const [tool, args] of [
+      ['perform_gesture', { fingers: [null] }],
+      ['perform_gesture', { fingers: [{}] }],
+      ['perform_gesture', { fingers: [{ points: [{ ...center, timeMs: 0 }, null] }] }],
+      [
+        'perform_gesture',
+        {
+          fingers: [
+            {
+              points: [
+                { ...center, timeMs: 0 },
+                { ...center, timeMs: NaN },
+              ],
+            },
+          ],
+        },
+      ],
+      ['rotate_gesture', { angleDegrees: Infinity }],
+      ['swipe', { direction: 'diagonal' }],
+    ] as const)
+      expect(() => buildGesture(tool, args, center, screen)).toThrow(AutomationError);
   });
   it('maps window origin and uniform scale and rejects stale orientation/aspect assumptions', () => {
     expect(

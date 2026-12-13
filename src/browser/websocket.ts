@@ -1,3 +1,4 @@
+import { captureText } from '../capture-text';
 import { randomUUID } from 'node:crypto';
 import type { Page, WebSocketRoute } from 'playwright';
 import {
@@ -15,7 +16,10 @@ export class BrowserSockets {
   rules: WsRule[] = [];
   private connections = new Map<
     string,
-    { info: WsConnection & pageIdentity; page: WebSocketRoute; server: WebSocketRoute }
+    {
+      info: WsConnection & pageIdentity;
+      transfer?: (message: string, direction: 'inbound' | 'outbound', synthetic: boolean) => void;
+    }
   >();
   private messages: Array<WsMessage & pageIdentity> = [];
   private bytes = 0;
@@ -45,12 +49,10 @@ export class BrowserSockets {
         sent: 0,
         received: 0,
       };
-      const connection = { info, page: socket, server };
-      this.connections.set(id, connection);
       const transfer = (message: string | Buffer, direction: 'inbound' | 'outbound', synthetic = false) => {
+        if (info.status !== 'open') return;
         const text = typeof message === 'string',
-          bytes = Buffer.byteLength(message),
-          original = text ? message : message.toString('base64');
+          bytes = Buffer.byteLength(message);
         const rule =
           this.capture && this.mock && text && bytes <= limit && !synthetic
             ? this.rules
@@ -72,6 +74,11 @@ export class BrowserSockets {
         if (direction === 'inbound') info.received++;
         else info.sent++;
         if (this.capture) {
+          const original = text
+            ? bytes > limit
+              ? captureText(Buffer.from(message), limit)
+              : message
+            : message.subarray(0, limit).toString('base64');
           const record: WsMessage & pageIdentity = {
             ...identity,
             id: randomUUID(),
@@ -79,10 +86,8 @@ export class BrowserSockets {
             timestamp: performance.timeOrigin + performance.now(),
             direction,
             kind: text ? 'text' : 'binary',
-            original: original.slice(0, limit),
-            effective: dropped
-              ? undefined
-              : (typeof effective === 'string' ? effective : effective.toString('base64')).slice(0, limit),
+            original,
+            effective: dropped ? undefined : rule?.action.type === 'replace' ? rule.action.text : original,
             encoding: text ? 'text' : 'base64',
             bytes,
             truncated: bytes > limit,
@@ -101,18 +106,22 @@ export class BrowserSockets {
       };
       socket.onMessage((message) => transfer(message, 'outbound'));
       server.onMessage((message) => transfer(message, 'inbound'));
-      const closed = (other: WebSocketRoute, code?: number, reason?: string) => {
+      this.connections.set(id, { info, transfer });
+      const pageClosed = () => closed();
+      const closed = (other?: WebSocketRoute, code?: number, reason?: string) => {
+        if (info.status === 'closed') return;
         info.status = 'closed';
         info.closedAt = performance.timeOrigin + performance.now();
-        void other.close({ ...(code && code !== 1006 ? { code } : {}), reason });
+        page.off('close', pageClosed);
+        // Retain history without keeping the page and routes alive via transfer.
+        this.connections.set(id, { info });
+        void other?.close({ ...(code && code !== 1006 ? { code } : {}), reason }).catch(() => {
+          // The page or peer may have closed first.
+        });
       };
       socket.onClose((code, reason) => closed(server, code, reason));
       server.onClose((code, reason) => closed(socket, code, reason));
-      Object.assign(connection, { transfer });
-      page.once('close', () => {
-        info.status = 'closed';
-        info.closedAt = performance.timeOrigin + performance.now();
-      });
+      page.once('close', pageClosed);
     });
   }
   list() {
@@ -161,12 +170,8 @@ export class BrowserSockets {
     if (!this.capture) throw new BrowserError('CAPTURE_DISABLED', 'WS capture must be enabled.');
     if (Buffer.byteLength(text) > limit)
       throw new BrowserError('INVALID_ARGUMENTS', 'WS message exceeds 256 KiB.');
-    const c = this.connections.get(id) as (typeof this.connections extends Map<string, infer T>
-      ? T
-      : never) & {
-      transfer: (message: string, direction: 'inbound' | 'outbound', synthetic: boolean) => void;
-    };
-    if (!c || c.info.status !== 'open')
+    const c = this.connections.get(id);
+    if (!c?.transfer || c.info.status !== 'open')
       throw new BrowserError('CONNECTION_STALE', 'Connection is closed or belongs to another Context.');
     c.transfer(text, direction, direction === 'inbound');
     return {

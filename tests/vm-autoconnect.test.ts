@@ -228,6 +228,66 @@ describe('VM 自动连接调度', () => {
     expect(connection.disconnect).toHaveBeenCalledTimes(1);
   });
 
+  it('连接已建立但历史加载尚未完成时关闭自动连接，保留当前会话且不再重连', async () => {
+    const { connector, connection, hook, setStatus } = fixture();
+    let finish!: () => void;
+    hook(async () => {
+      setStatus('connected');
+      await new Promise<void>((resolve) => (finish = resolve));
+    });
+    connector.setCandidates([candidate()]);
+    connector.setEnabled(true);
+    await flush();
+    expect(connection.status()).toBe('connected');
+    connector.setEnabled(false);
+    finish();
+    await flush();
+    expect(connection.disconnect).not.toHaveBeenCalled();
+    expect(connector.snapshot.connectedSessionId).toBe('one');
+    setStatus('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(connection.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('自动连接关闭时刷新设置不取消显式选择', async () => {
+    const { connector, connection, hook } = fixture();
+    let finish!: () => void;
+    hook(() => new Promise<void>((resolve) => (finish = resolve)));
+    connector.setCandidates([candidate()]);
+    const selecting = connector.select('one');
+    await flush();
+    connector.setEnabled(false);
+    finish();
+    await selecting;
+    expect(connection.disconnect).not.toHaveBeenCalled();
+    expect(connector.snapshot.connectedSessionId).toBe('one');
+  });
+
+  it('显式选择期间候选丢失后仍能自动连接新会话', async () => {
+    const { connector, connection } = fixture();
+    connector.setCandidates([candidate(), candidate('two')]);
+    connector.setEnabled(true);
+    const selecting = connector.select('one');
+    connector.setCandidates([candidate('two')]);
+    await expect(selecting).rejects.toThrow('已结束');
+    await flush();
+    expect(connection.connect).toHaveBeenCalledTimes(1);
+    expect(connector.snapshot.connectedSessionId).toBe('two');
+  });
+
+  it('切换模式取消待处理选择，返回 VM 模式后仍然自动连接', async () => {
+    const { connector, connection } = fixture();
+    connector.setCandidates([candidate()]);
+    const selecting = connector.select('one');
+    connector.setMode('proxy');
+    await expect(selecting).rejects.toThrow('已结束');
+    expect(connection.connect).not.toHaveBeenCalled();
+    connector.setEnabled(true);
+    connector.setMode('vm');
+    await flush();
+    expect(connector.snapshot.connectedSessionId).toBe('one');
+  });
+
   it('关闭自动设置保留已连接会话，代理模式与 dispose 取消待办', async () => {
     const { connector, connection, hook } = fixture();
     connector.setCandidates([candidate()]);

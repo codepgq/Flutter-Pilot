@@ -14,8 +14,7 @@ export function inspectJson(body: string): { formatted?: string; hint?: string }
   let depth = 0;
   let length = 0;
   const newline = () => '\n' + '  '.repeat(Math.min(depth, 24));
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
+  for (const [i, token] of tokens.entries()) {
     let part = token;
     if (token === '{' || token === '[') {
       depth++;

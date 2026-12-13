@@ -200,7 +200,10 @@ export async function openRunnerEnvironment({
 
   async function prepare(index: number, endpoint: unknown, pid: unknown) {
     const fixture = cases[index];
-    const scene = scenes.find(({ id }) => id === fixture.sceneId)!;
+    const report = batch.cases[index];
+    if (!fixture || !report) throw new Error('测试夹具与用例报告不一致。');
+    const scene = scenes.find(({ id }) => id === fixture.sceneId);
+    if (!scene) throw new Error(`找不到测试夹具对应的 Scene ${fixture.sceneId}。`);
     const evidence: Evidence = {
       sceneId: scene.id,
       targetId,
@@ -208,7 +211,7 @@ export async function openRunnerEnvironment({
       cleanup: 'pending',
       phase: 'preparing',
     };
-    batch.cases[index].environment = evidence;
+    report.environment = evidence;
     const httpPath = fixture.httpPath ?? defaultHttpPath;
     if (httpPath !== defaultHttpPath && !/^\/api(?:\/[A-Za-z0-9_-]+)+$/.test(httpPath)) {
       throw new Error('HTTP 夹具必须使用安全的本机 API 路径。');
@@ -326,12 +329,13 @@ export async function openRunnerEnvironment({
           return (
             origin === `http://127.0.0.1:${port}` &&
             item.mocked &&
-            item.requestRuleId === current.httpRules[index].id
+            item.requestRuleId !== undefined &&
+            item.requestRuleId === current.httpRules[index]?.id
           );
         }) ||
         ws.length !== expectedWs ||
         (current.wsRule &&
-          (ws[0].outcome !== 'replaced' ||
+          (ws[0]?.outcome !== 'replaced' ||
             ws[0].connectionId !== current.wsConnection ||
             ws[0].url !== fixtureUrl(current) ||
             ws[0].ruleId !== current.wsRule))
@@ -398,8 +402,8 @@ export async function openRunnerEnvironment({
         parts.push(chunk);
       }
       const { name, pid, endpoint } = JSON.parse(Buffer.concat(parts).toString());
-      if (next >= batch.cases.length || name !== batch.cases[next].name)
-        throw new Error('Runner 发出了不属于当前用例的边界请求。');
+      const expected = batch.cases[next];
+      if (!expected || name !== expected.name) throw new Error('Runner 发出了不属于当前用例的边界请求。');
       if (req.url === '/control/prepare' && !active) {
         clearTimeout(startupTimer);
         if (batch.pilot) batch.pilot.startup = 'ready';

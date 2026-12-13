@@ -103,6 +103,24 @@ describe('VM Service WebSocket transport', () => {
       expect(error).toBeInstanceOf(VmRpcError);
     }
   });
+  it('rejects unserializable parameters without leaving a pending RPC', async () => {
+    const { client, url } = await fixture();
+    await client.connect(url);
+    await expect(client.call('echo', { value: 1n })).rejects.toThrow();
+    expect(client['pending'].size).toBe(0);
+  });
+  it('ignores non-scalar ids and safely rejects malformed VM error codes', async () => {
+    const { server, client, url } = await fixture();
+    server.on('connection', (socket) =>
+      socket.on('message', (raw) => {
+        const { id } = JSON.parse(raw.toString());
+        socket.send(JSON.stringify({ id: [id], result: 'unrelated' }));
+        socket.send(JSON.stringify({ id, error: { code: { toString: null } } }));
+      }),
+    );
+    await client.connect(url);
+    await expect(client.call('echo')).rejects.toMatchObject({ name: 'VmRpcError', code: -1 });
+  });
   it('times out calls and rejects pending requests when disconnected', async () => {
     const { client, url } = await fixture();
     await client.connect(url);

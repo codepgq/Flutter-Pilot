@@ -21,8 +21,8 @@ export async function safePath(root: string, path = '', create = false): Promise
   if (isAbsolute(path) || (file !== base && !file.startsWith(base + sep))) throw new Error('配置路径越界');
   const parts = [base, ...relative(base, file).split(sep).filter(Boolean)];
   let current = '';
-  for (let i = 0; i < parts.length; i++) {
-    current = join(current, parts[i]);
+  for (const [i, part] of parts.entries()) {
+    current = join(current, part);
     try {
       const info = await lstat(current);
       if (info.isSymbolicLink() || (i < parts.length - 1 && !info.isDirectory()))

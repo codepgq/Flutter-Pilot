@@ -77,7 +77,7 @@ export async function executeMcpScreenshot(
     if (signal.aborted) return cancelled();
     if (!result.ok) return result;
     const targets = result.targets as ScreenshotTarget[] | undefined;
-    if (!Array.isArray(targets) || targets.length === 0)
+    if (!Array.isArray(targets) || !targets[0]?.id)
       return { ok: false, code: 'NO_SCROLL_TARGET', message: '当前页面没有可见的向下滚动区域。' };
     if (targets.length > 1)
       return {

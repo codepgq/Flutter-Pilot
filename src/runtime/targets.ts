@@ -127,7 +127,7 @@ export class RuntimeTargetRegistry {
     // An explicit identity must report its disconnection instead of choosing another target.
     const explicit = selector.runtimeId !== undefined || selector.sessionId !== undefined;
     const eligible = explicit ? candidates : candidates.filter((target) => target.connected);
-    if (!eligible.length) {
+    if (!eligible[0]) {
       throw new RuntimeTargetError('TARGET_NOT_FOUND', '未找到运行目标，请先发现并明确选择目标。');
     }
     if (eligible.length !== 1) {

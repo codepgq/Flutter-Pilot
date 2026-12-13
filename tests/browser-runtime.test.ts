@@ -1,38 +1,70 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
 import { chmod, mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BrowserDependencies } from '../src/browser/dependencies';
+import { BrowserWorkerClient } from '../src/browser/client';
 import { BrowserController } from '../src/browser/controller';
 import { BrowserError, browserMcpTools, browserUrl } from '../src/browser/protocol';
-import { matchesHttp, patchRequest, selectHttp, bodySnapshot } from '../src/browser/http';
+import { matchesHttp, patchRequest, selectHttp, bodySnapshot, bodyLimit } from '../src/browser/http';
 import { BrowserSockets } from '../src/browser/websocket';
 let root: string;
 afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
-it('clears browser WS message bodies without closing live sockets and prunes closed connection history', async () => {
+it('cleans up a browser IPC request immediately if serialization fails', async () => {
+  const worker = new BrowserWorkerClient('unused');
+  const send = vi.fn((frame) => JSON.stringify(frame));
+  Object.assign(worker, { child: { connected: true, send } });
+  const cancel = new AbortController();
+  await expect(worker.request('fixture', { value: 1n }, cancel.signal)).rejects.toMatchObject({
+    code: 'WORKER_DISCONNECTED',
+    uncertain: true,
+  });
+  cancel.abort();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(worker['pending'].size).toBe(0);
+});
+
+it('settles cancellation if the browser IPC channel closes during delivery', async () => {
+  const worker = new BrowserWorkerClient('unused');
+  const send = vi.fn((frame) => {
+    if (frame.cancel) throw new Error('closed');
+  });
+  Object.assign(worker, { child: { connected: true, send } });
+  const cancel = new AbortController();
+  const request = worker.request('fixture', {}, cancel.signal);
+  cancel.abort();
+  await expect(request).rejects.toMatchObject({ code: 'CANCELLED', uncertain: true });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(worker['pending'].size).toBe(0);
+});
+
+async function socketFixture() {
   const sockets = new BrowserSockets(() => {});
   sockets.capture = true;
   let route!: (socket: any) => void;
   let outbound!: (message: string | Buffer) => void;
   let inbound!: (message: string | Buffer) => void;
   let close!: (code?: number, reason?: string) => void;
+  let serverClosed!: typeof close;
   const server = {
     onMessage: (callback: typeof inbound) => {
       inbound = callback;
     },
-    onClose: () => {},
+    onClose: (callback: typeof close) => {
+      serverClosed = callback;
+    },
     send: vi.fn(),
-    close: vi.fn(),
+    close: vi.fn(async () => {}),
   };
-  const page = {
+  const page = Object.assign(new EventEmitter(), {
     routeWebSocket: (_pattern: string, callback: typeof route) => {
       route = callback;
     },
-    once: vi.fn(),
-  };
+  });
   await sockets.install(page as any, 'page', 'runtime', 1);
   const client = {
     url: () => 'wss://example.test/events',
@@ -45,9 +77,63 @@ it('clears browser WS message bodies without closing live sockets and prunes clo
       close = callback;
     },
     send: vi.fn(),
-    close: vi.fn(),
+    close: vi.fn(async () => {}),
   };
   route(client);
+  return { sockets, inbound, outbound, close, client, server, page, serverClosed };
+}
+
+it('releases page listeners and closes the peer only once when WS close events race', async () => {
+  const { sockets, close, serverClosed, server, client, page, inbound } = await socketFixture();
+  expect(page.listenerCount('close')).toBe(1);
+  server.close.mockRejectedValueOnce(new Error('page gone'));
+  close(1006);
+  serverClosed(1000);
+  inbound('late');
+  expect(page.listenerCount('close')).toBe(0);
+  expect(server.close).toHaveBeenCalledTimes(1);
+  expect(client.close).not.toHaveBeenCalled();
+  expect(client.send).not.toHaveBeenCalled();
+  expect(sockets.history({}).total).toBe(0);
+  expect(sockets.list()[0].status).toBe('closed');
+});
+
+it('bounds HTTP text by bytes without inserting a partial code point', () => {
+  const prefix = 'a'.repeat(bodyLimit - 1);
+  const snapshot = bodySnapshot([], Buffer.from(prefix + '中'));
+  expect(snapshot.truncated).toBe(true);
+  expect(snapshot.body.length).toBe(prefix.length);
+  expect(snapshot.body === prefix).toBe(true);
+});
+
+it('retains browser binary WS frames through the exact byte limit, then records a valid prefix', async () => {
+  const { sockets, inbound, client } = await socketFixture();
+  const limit = 256 * 1024;
+  for (const size of [limit, limit + 1]) {
+    const data = Buffer.alloc(size, 0xa5);
+    inbound(data);
+    const record = sockets.get(sockets.history({}).items[0].id);
+    expect(record.bytes).toBe(size);
+    expect(record.truncated).toBe(size > limit);
+    expect(Buffer.from(record.original, 'base64').equals(data.subarray(0, limit))).toBe(true);
+    expect(record.effective === record.original).toBe(true);
+    expect(client.send.mock.lastCall?.[0]).toBe(data);
+  }
+});
+
+it('truncates browser WS history by UTF-8 bytes without changing the forwarded text', async () => {
+  const { sockets, outbound, server } = await socketFixture();
+  const prefix = '中'.repeat(87381);
+  outbound(prefix + '😀');
+  const record = sockets.get(sockets.history({}).items[0].id);
+  expect(record.original === prefix).toBe(true);
+  expect(record.effective === prefix).toBe(true);
+  expect(record.truncated).toBe(true);
+  expect(server.send.mock.lastCall?.[0] === prefix + '😀').toBe(true);
+});
+
+it('clears browser WS message bodies without closing live sockets and prunes closed connection history', async () => {
+  const { sockets, inbound, close } = await socketFixture();
   inbound('push-1');
   expect(sockets.history({ includeBodies: true } as any)).toMatchObject({
     total: 1,

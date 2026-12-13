@@ -331,7 +331,7 @@ async function captureInstalledBuild(platform: string, device: string, appId: st
       ['nativeExecutable', executable],
       ['flutterFramework', 'Frameworks/App.framework/App'],
       ['dartKernel', 'Frameworks/App.framework/flutter_assets/kernel_blob.bin'],
-    ]) {
+    ] as const) {
       const digest = createHash('sha256');
       for await (const chunk of createReadStream(join(app, path), { signal })) digest.update(chunk);
       artifacts[label] = digest.digest('hex');
@@ -606,6 +606,16 @@ export async function runDebugSuite(options: {
     saveError: unknown,
     writes = Promise.resolve();
   let index = 0;
+  const currentCase = () => {
+    const item = cases[index];
+    if (!item) throw new TestError('INVALID_TEST', '当前测试用例不存在。');
+    return item;
+  };
+  const currentReport = () => {
+    const report = batch.cases[index];
+    if (!report) throw new TestError('INVALID_TEST', '当前测试用例缺少对应报告。');
+    return report;
+  };
   const assertOwnership = async () => {
     if (!(await deviceLock.verify()) || !(await appLock.verify())) {
       locksSafe = false;
@@ -689,7 +699,7 @@ export async function runDebugSuite(options: {
           ),
         ),
       ];
-      return owners.length === 1 ? owners[0] : owners.length > 1 ? '' : foreground;
+      return owners.length === 1 ? (owners[0] ?? '') : owners.length > 1 ? '' : foreground;
     };
     await handleSystemPermission(
       plan,
@@ -741,7 +751,7 @@ export async function runDebugSuite(options: {
           await session.call('POST', `/element/${target}/click`, {}, signal);
         },
         update: (receipt) => {
-          batch.cases[index].systemPermission = receipt;
+          currentReport().systemPermission = receipt;
           changed();
         },
       },
@@ -760,7 +770,7 @@ export async function runDebugSuite(options: {
       generation: targetGeneration,
       url: `http://${bridgeHost}:${port}/fixture`,
       token: http.token!,
-      permissions: JSON.stringify(cases[index].permissions),
+      permissions: JSON.stringify(currentCase().permissions),
       wsEnabled: String(requiresWs),
     });
     if (!['preparing', 'adapter_ready'].includes(result.state))
@@ -811,7 +821,7 @@ export async function runDebugSuite(options: {
             })),
           ],
         };
-        batch.cases[index].network = network;
+        currentReport().network = network;
         const missing = network.channels
           .filter(({ required, status }) => required && status !== 'verified')
           .map(({ id }) => id);
@@ -827,9 +837,9 @@ export async function runDebugSuite(options: {
             if (!['starting', 'ready'].includes(started.state))
               throw new TestError('BOOTSTRAP_REFUSED', '宿主拒绝启动业务。');
           };
-          const plan = cases[index].systemPermission;
+          const plan = currentCase().systemPermission;
           if (!prior && plan?.trigger === 'startup') await supervisePermission(plan, startBusiness, until);
-          else if (plan?.trigger === 'startup' && !batch.cases[index].systemPermission)
+          else if (plan?.trigger === 'startup' && !currentReport().systemPermission)
             await supervisePermission(plan, startBusiness, until);
           else await startBusiness();
         } else {
@@ -845,19 +855,20 @@ export async function runDebugSuite(options: {
   const finish = async () => {
     readyRun = undefined;
     const records = http.records();
-    if (batch.cases[index])
-      batch.cases[index].http = {
-        requests: records.length,
-        mocked: records.filter(({ mocked }) => mocked).length,
-        transport: 'loopback-only',
-      };
-    batch.cases[index].ws = {
-      connections: http.ws.opened,
-      messages: http.ws.records().length,
+    const wsRecords = http.ws.records();
+    const connections = http.ws.opened;
+    http.finish(); // Revoke transports even if the report is unavailable.
+    const report = currentReport();
+    report.http = {
+      requests: records.length,
+      mocked: records.filter(({ mocked }) => mocked).length,
       transport: 'loopback-only',
     };
-    const wsRecords = http.ws.records();
-    http.finish(); // Revoke transports before awaiting report persistence or draining tasks.
+    report.ws = {
+      connections,
+      messages: wsRecords.length,
+      transport: 'loopback-only',
+    };
     const evidence = save(
       join(dir, `${index + 1}.evidence.json`),
       text({
@@ -908,7 +919,7 @@ export async function runDebugSuite(options: {
     await evidence;
     if (result?.state !== 'closed')
       throw new TestError('TEARDOWN_UNCONFIRMED', '宿主数据空间清理未确认。', true);
-    const coverage = batch.cases[index].network;
+    const coverage = currentReport().network;
     if (coverage) coverage.blockedEgress = result.blockedEgress;
     if (typeof result.blockedEgress === 'number' && result.blockedEgress > 0)
       throw new TestError(
@@ -920,7 +931,7 @@ export async function runDebugSuite(options: {
     const id = controller.snapshot.activeRunId ?? activeRun;
     if (!id) return;
     const run = controller.get(id).run;
-    const item = batch.cases[index];
+    const item = currentReport();
     item.status = run.status;
     if (generation) item.generation = generation;
     item.run = run;
@@ -974,7 +985,7 @@ export async function runDebugSuite(options: {
     reportAssertionValues: config.reportAssertionValues,
     screenshotEvidence: config.reportScreenshots
       ? async (run, assertion, caseSignal) => {
-          const item = batch.cases[index];
+          const item = currentReport();
           if (
             !assertion &&
             run.status === 'passed' &&
@@ -1050,7 +1061,7 @@ export async function runDebugSuite(options: {
     prepare: async (runId, sceneId, mock, requirements, _snapshot, caseSignal) => {
       await assertOwnership();
       const selected = [
-        ...new Set([...config.commonScenes, ...cases[index].commonScenes, ...(sceneId ? [sceneId] : [])]),
+        ...new Set([...config.commonScenes, ...currentCase().commonScenes, ...(sceneId ? [sceneId] : [])]),
       ];
       const layers = selected.map((id) => {
         const scene = snapshot.scenes.find((scene) => scene.id === id);
@@ -1064,7 +1075,7 @@ export async function runDebugSuite(options: {
           ...layers.flatMap(({ httpRules }) => httpRules),
           ...(mock ? compileTestMock(mock, runId) : []),
         ].filter(({ enabled }) => enabled),
-        cases[index].delayMs,
+        currentCase().delayMs,
         fail,
         config.network?.channels.map(({ id }) => id),
       );
@@ -1125,7 +1136,7 @@ export async function runDebugSuite(options: {
     },
     cleanup: finish,
     aroundAction: async (stepId, execute, signal) => {
-      const plan = cases[index].systemPermission;
+      const plan = currentCase().systemPermission;
       if (plan?.trigger === stepId) await supervisePermission(plan, execute, signal);
       else await execute();
     },
@@ -1407,8 +1418,11 @@ export async function runDebugSuite(options: {
           (occurrence !== undefined && batch.cases[position]?.occurrence !== occurrence)
         )
           return false;
-        const [next] = cases.splice(position, 1);
-        const [report] = batch.cases.splice(position, 1);
+        const next = cases[position];
+        const report = batch.cases[position];
+        if (!next || !report) return false;
+        cases.splice(position, 1);
+        batch.cases.splice(position, 1);
         cases.splice(index + 1, 0, next);
         batch.cases.splice(index + 1, 0, report);
         // Persist the same queue snapshot readers use after an interruption.
@@ -1421,7 +1435,7 @@ export async function runDebugSuite(options: {
       signal.throwIfAborted();
       batch.activeIndex = index;
       await persist();
-      const result = await controller.start(cases[index].testId, {}, 'flutter');
+      const result = await controller.start(currentCase().testId, {}, 'flutter');
       activeRun = result.runId;
       if (signal.aborted) stopping();
       changed();
@@ -1431,7 +1445,7 @@ export async function runDebugSuite(options: {
       await assertOwnership();
       await writes;
       if (saveError) throw saveError;
-      const item = batch.cases[index];
+      const item = currentReport();
       if (item.status !== 'passed' && !(item.status === 'failed' && item.run?.cleanup.status === 'completed'))
         break;
     }

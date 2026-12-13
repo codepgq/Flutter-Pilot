@@ -179,7 +179,7 @@ function check(active: Active) {
 function sanitize(value: JsonValue, clean: (value: string) => string): JsonValue {
   if (typeof value === 'string') return clean(value);
   if (Array.isArray(value)) {
-    if (value.length === 2 && typeof value[0] === 'string' && sensitive(value[0]))
+    if (value.length === 2 && value[1] !== undefined && typeof value[0] === 'string' && sensitive(value[0]))
       return [clean(value[0]), '[REDACTED]'];
     return value.map((item) => sanitize(item, clean));
   }
@@ -196,7 +196,7 @@ function collectSecrets(value: JsonValue, secrets: string[], isSecret = false): 
   if (typeof value === 'string') {
     if (isSecret && value) secrets.push(value);
   } else if (Array.isArray(value)) {
-    if (value.length === 2 && typeof value[0] === 'string' && sensitive(value[0]))
+    if (value.length === 2 && value[1] !== undefined && typeof value[0] === 'string' && sensitive(value[0]))
       collectSecrets(value[1], secrets, true);
     else for (const item of value) collectSecrets(item, secrets, isSecret);
   } else if (value && typeof value === 'object')
@@ -389,8 +389,8 @@ export class TestController {
       const resolved: Record<string, string> = Object.create(null),
         resolving = new Set<string>();
       const resolveInput = (key: string): string => {
-        if (own(resolved, key)) return resolved[key];
-        if (own(overrides, key)) return (resolved[key] = overrides[key]);
+        if (resolved[key] !== undefined) return resolved[key];
+        if (own(overrides, key) && overrides[key] !== undefined) return (resolved[key] = overrides[key]);
         if (resolving.has(key) || resolving.size >= 64)
           throw new TestError('INVALID_TEST', '测试输入模板存在循环或依赖层数过多。');
         if (!own(test.inputs ?? {}, key)) {
@@ -399,7 +399,9 @@ export class TestController {
           return (resolved[key] = value);
         }
         resolving.add(key);
-        const value = test.inputs![key].replace(/\$\{([^}]*)\}/g, (_whole, expression: string) =>
+        const template = test.inputs?.[key];
+        if (typeof template !== 'string') throw new TestError('INVALID_TEST', '测试输入必须是字符串。');
+        const value = template.replace(/\$\{([^}]*)\}/g, (_whole, expression: string) =>
           expression === 'run.id' ? runId : resolveInput(expression.slice('inputs.'.length)),
         );
         resolving.delete(key);
@@ -905,7 +907,7 @@ export class TestController {
           if (matches.length > 1 && !expectation.count)
             throw new TestError('AMBIGUOUS_HTTP', '本轮有多个请求符合 HTTP 观察条件，请缩小匹配范围。');
           if (record.status === 'passed') {
-            if (!expectation.count && matches.length && matches[0].id !== httpSeen.get(raw.id))
+            if (!expectation.count && matches[0] && matches[0].id !== httpSeen.get(raw.id))
               throw new TestError('AMBIGUOUS_HTTP', 'HTTP 观察记录发生歧义。');
             continue;
           }
@@ -1040,7 +1042,7 @@ export class TestController {
             throw new TestError('AMBIGUOUS_WS', '本轮有多条 WS 消息符合条件，请关联唯一订单标识。');
           }
           if (record.status === 'passed') continue;
-          if (matches.length === 1) {
+          if (matches[0]) {
             record.status = 'passed';
             record.evidence = {
               wsId: active.clean(matches[0].id),

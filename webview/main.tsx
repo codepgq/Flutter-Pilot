@@ -1294,17 +1294,22 @@ function Connection({
     </div>
   );
 }
-function formatRequestTime(value?: number) {
-  return value
-    ? new Date(value).toLocaleString('zh-CN', {
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      })
-    : '—';
+function requestDate(value: number) {
+  if (!Number.isFinite(value)) return undefined;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : undefined;
+}
+function formatRequestTime(date?: Date) {
+  return (
+    date?.toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }) ?? '—'
+  );
 }
 function HttpRequests({
   state,
@@ -1337,7 +1342,13 @@ function HttpRequests({
     return () => clearTimeout(t);
   }, [query, offset, state.engine.status, state.mode, active]);
   const records = useMemo(
-    () => [...state.history.items].sort((a, b) => b.startedAt - a.startedAt),
+    () =>
+      state.history.items
+        .map((h) => {
+          const date = requestDate(h.startedAt);
+          return { h, date, time: formatRequestTime(date) };
+        })
+        .sort((a, b) => (b.date?.getTime() ?? -Infinity) - (a.date?.getTime() ?? -Infinity)),
     [state.history.items],
   );
   const historyRules = state.scenePage
@@ -1468,11 +1479,11 @@ function HttpRequests({
             <span>请求时间</span>
           </div>
           {records.length ? (
-            records.map((h) => (
+            records.map(({ h, date, time }) => (
               <button
                 className={`request-row ${selected?.id === h.id ? 'selected' : ''}`}
                 key={h.id}
-                aria-label={`查看请求 ${h.method} ${h.host}${h.path} ${formatRequestTime(h.startedAt)}`}
+                aria-label={`查看请求 ${h.method} ${h.host}${h.path} ${time}`}
                 aria-pressed={selected?.id === h.id}
                 onClick={() => {
                   setDetailOpen(true);
@@ -1501,10 +1512,10 @@ function HttpRequests({
                 <span className="request-duration">{Math.round(h.duration)} ms</span>
                 <time
                   className="request-time"
-                  dateTime={new Date(h.startedAt).toISOString()}
-                  title={new Date(h.startedAt).toLocaleString('zh-CN')}
+                  dateTime={date?.toISOString()}
+                  title={date?.toLocaleString('zh-CN')}
                 >
-                  {formatRequestTime(h.startedAt)}
+                  {time}
                 </time>
               </button>
             ))
@@ -1606,7 +1617,7 @@ function RequestDetails({
             {selected.response ? `HTTP ${selected.response.status}` : '未收到响应'}
           </span>
           <span>{Math.round(selected.duration).toLocaleString()} ms</span>
-          <time>{new Date(selected.startedAt).toLocaleString('zh-CN', { hour12: false })}</time>
+          <time>{requestDate(selected.startedAt)?.toLocaleString('zh-CN', { hour12: false }) ?? '—'}</time>
           {selected.mocked && <span className="mock-badge">MOCK</span>}
         </div>
         <div className="detail-actions">
@@ -2435,6 +2446,7 @@ function RuleEditor({
               if (advanced) {
                 try {
                   const d = validateRuleDocument({ version: 1, rules: [JSON.parse(raw)] }).rules[0];
+                  if (!d) throw new Error('未找到有效规则。');
                   setDraft(d);
                   setKind(kindOf(d));
                   setHeaders(

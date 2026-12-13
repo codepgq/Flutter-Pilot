@@ -120,8 +120,22 @@ function inlineForValidation(value: any, kind: 'http' | 'ws') {
       slot.owner[slot.field] = slot.placeholder ?? '';
     }
   }
-  if (kind === 'http') return validateRuleDocument({ version: 1, rules: [result] }).rules[0];
-  return validateWsRuleDocument({ version: 1, rules: [result] }, false).rules[0];
+  const [rule] =
+    kind === 'http'
+      ? validateRuleDocument({ version: 1, rules: [result] }).rules
+      : validateWsRuleDocument({ version: 1, rules: [result] }, false).rules;
+  if (!rule) throw new Error('缺少有效规则');
+  return rule;
+}
+function expectedFileHash(resource: Resource<unknown>, path: string) {
+  const expected = resource.files[path];
+  if (!expected) throw new Error(`缺少资源版本，请重新读取：${path}`);
+  return expected;
+}
+function cacheDirectory(path: string) {
+  const directory = path.split('/')[1];
+  if (!directory) throw new Error(`无效的场景缓存路径：${path}`);
+  return directory;
 }
 
 /** Directory-backed resources. Bodies are read only for an individual rule or execution snapshot. */
@@ -175,7 +189,7 @@ export class SceneStore {
     }
     const next = { signature, hash: hash(raw), value };
     this.cache.set(path, next);
-    this.dirtyCaches.add(path.split('/')[1]);
+    this.dirtyCaches.add(cacheDirectory(path));
     return next;
   }
   private async privateWrite(name: string, value: unknown) {
@@ -367,7 +381,7 @@ export class SceneStore {
                     version: 1,
                     activeSceneId: null,
                     scenes: [{ id: mapping.id, name: manifest.name, httpRules: [], wsRules: [], targets: v }],
-                  }).scenes[0].targets,
+                  }).scenes[0]?.targets,
               )
             ).value;
             entry.summary.targetCount = Object.keys(entry.targets ?? {}).length;
@@ -491,7 +505,7 @@ export class SceneStore {
       }).catch(() => undefined);
     const dirty = [...this.dirtyCaches];
     const shards = new Map(dirty.map((directory) => [directory, [] as Array<[string, Cached]>]));
-    for (const pair of this.cache) shards.get(pair[0].split('/')[1])?.push(pair);
+    for (const pair of this.cache) shards.get(cacheDirectory(pair[0]))?.push(pair);
     await Promise.all(
       dirty.map(async (directory) => {
         try {
@@ -857,7 +871,7 @@ export class SceneStore {
             },
           ],
         });
-      changes.push({ path, expected: current ? current.files[path] : null, text: json(stored) });
+      changes.push({ path, expected: current ? expectedFileHash(current, path) : null, text: json(stored) });
       if (expectedHash === null)
         changes.push({ path: `${base}/scene.json`, expected: entry.summary.hash, text: json(manifest) });
       await this.files.commit(changes, checks);
@@ -885,8 +899,16 @@ export class SceneStore {
         manifest = structuredClone(entry.manifest!);
       const a = manifest[kind].findIndex((r) => r.id === firstId),
         b = manifest[kind].findIndex((r) => r.id === secondId);
-      if (a < 0 || b < 0) throw new Error('排序资源不存在');
-      [manifest[kind][a], manifest[kind][b]] = [manifest[kind][b], manifest[kind][a]];
+      const left = manifest[kind][a],
+        right = manifest[kind][b];
+      if (!left || !right || first.value.id !== firstId || second.value.id !== secondId)
+        throw new Error('排序资源不存在或不匹配');
+      for (const resource of [first, second]) {
+        const path = this.path({ sceneId, kind, id: resource.value.id });
+        if (path !== relative(this.directory, resource.file)) throw new SceneConflict(path);
+        expectedFileHash(resource, path);
+      }
+      [manifest[kind][a], manifest[kind][b]] = [right, left];
       const base = relative(this.directory, entry.summary.directory),
         changes: FileChange[] = [
           { path: `${base}/scene.json`, expected: entry.summary.hash, text: json(manifest) },
@@ -905,7 +927,7 @@ export class SceneStore {
           const path = relative(this.directory, resource.file),
             stored = JSON.parse(await this.text(path));
           stored.priority = priority;
-          changes.push({ path, expected: resource.files[path], text: json(stored) });
+          changes.push({ path, expected: expectedFileHash(resource, path), text: json(stored) });
         }
       await this.files.commit(changes, checks);
       await this.scan(new Set([sceneId]));
@@ -954,7 +976,7 @@ export class SceneStore {
         path = relative(this.directory, resource.file);
       await this.files.commit(
         [
-          { path, expected: resource.files[path], text: null },
+          { path, expected: expectedFileHash(resource, path), text: null },
           { path: `${base}/scene.json`, expected: entry.summary.hash, text: json(manifest) },
         ],
         new Map([['scenes/index.json', this.indexHash], ...Object.entries(resource.files)]),
@@ -1059,6 +1081,7 @@ export function validateScenePackage(value: unknown): ScenePackage {
   )
     throw new Error('导入需要 version:2 自包含 Scene 交换包');
   // Runtime document is a compiler model, not a persistence format. No library-wide count limit.
+  if (!value.scenes.every(object)) throw new Error('交换包中的场景必须为对象');
   const scenes = value.scenes as Scene[];
   unique(
     scenes.map((s) => s.id),

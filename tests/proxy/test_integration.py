@@ -3,6 +3,7 @@
 No external Python packages are required. The test creates its own CA, origin
 servers, private storage, authenticated control listener and engine process.
 """
+import base64
 import concurrent.futures
 import contextlib
 import gzip
@@ -129,6 +130,10 @@ class Origin(http.server.BaseHTTPRequestHandler):
             if self.path.startswith("/gzip-bomb"):
                 content = b"a" * (16 * 1024 * 1024)
             content = gzip.compress(content)
+            if self.path == "/gzip-incomplete":
+                content = content[:-8]
+            elif self.path == "/gzip-multiple":
+                content += gzip.compress(b"second member")
         self.send_response(401 if self.path.startswith("/error") else 200)
         self.send_header("Content-Type", kind)
         if self.path.startswith("/gzip"):
@@ -491,6 +496,20 @@ class ProxyIntegrationTests(unittest.TestCase):
         self.assertEqual(resolved["reason"], "client-cancelled")
         with self.assertRaises(ValueError):
             self.control.rpc("breakpoint.resolve", {"id": bp["id"], "action": "resume"})
+
+    def test_incomplete_and_multi_member_gzip_are_preserved_without_partial_edits(self):
+        self.sync([self.rule(response={"body": '{"modified":true}'})])
+        for path in ("/gzip-incomplete", "/gzip-multiple"):
+            with self.subTest(path=path):
+                self.control.rpc("history.clear")
+                status, headers, body = self.request(path)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers.get("Content-Encoding"), "gzip")
+                response = self.latest()["response"]
+                self.assertFalse(response["editable"])
+                self.assertEqual(response["bodyEncoding"], "base64")
+                self.assertEqual(base64.b64decode(response["body"]), body)
+                self.assertTrue(body.startswith(b"\x1f\x8b"))
 
     def test_gzip_json_can_be_edited_and_compressed_bomb_is_bounded(self):
         self.sync([self.rule(response={"body": '{"结果":"修改成功"}'})])

@@ -100,6 +100,7 @@ export async function findPortOwner({ host, port }: LaunchEndpoint): Promise<Por
     const [pid] = pids;
     if (
       pids.size !== 1 ||
+      pid === undefined ||
       !Number.isSafeInteger(pid) ||
       pid <= 4 ||
       [process.pid, process.ppid].includes(pid)
@@ -110,7 +111,7 @@ export async function findPortOwner({ host, port }: LaunchEndpoint): Promise<Por
         `$p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p) { '{0}|{1}' -f $p.CreationDate.ToUniversalTime().Ticks,$p.Name }`,
       );
       const match = /^(\d+)\|([^\r\n]+)$/.exec(stdout.trim());
-      if (match) return { pid, identity: match[1], name: match[2] };
+      if (match?.[1] && match[2]) return { pid, identity: match[1], name: match[2] };
     } else {
       const { stdout } = await exec(
         '/bin/ps',
@@ -121,7 +122,7 @@ export async function findPortOwner({ host, port }: LaunchEndpoint): Promise<Por
         },
       );
       const match = /^(\d+)\s+(\S+\s+\S+\s+\d+\s+\S+\s+\d+)\s+(.+)$/.exec(stdout.trim());
-      if (match && Number(match[1]) === process.getuid?.()) {
+      if (match?.[3] && Number(match[1]) === process.getuid?.()) {
         const name = match[3].split('/').at(-1)!;
         return { pid, identity: `${match[2]} ${match[3]}`, name };
       }

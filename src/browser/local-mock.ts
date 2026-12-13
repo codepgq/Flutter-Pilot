@@ -124,9 +124,15 @@ export async function startLocalMock(options: {
       return;
     }
     const pairs: [string, string][] = [];
-    for (let i = 0; i < incoming.rawHeaders.length; i += 2)
-      if (incoming.rawHeaders[i].toLowerCase() !== 'cookie')
-        pairs.push([incoming.rawHeaders[i], incoming.rawHeaders[i + 1]]);
+    for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
+      const name = incoming.rawHeaders[i],
+        value = incoming.rawHeaders[i + 1];
+      if (!name || value === undefined) {
+        end(response, 400, 'Flutter Pilot: invalid header pair.');
+        return;
+      }
+      if (name.toLowerCase() !== 'cookie') pairs.push([name, value]);
+    }
     const snapshot = (body: Buffer, limitation?: string) => ({
       ...bodySnapshot(pairs, body, limitation),
       url: url.href,

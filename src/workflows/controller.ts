@@ -324,6 +324,7 @@ export class WorkflowController {
         }
         const item = compiled.steps[index],
           record = run.steps[index];
+        if (!item || !record) throw new Error('操作步骤与运行记录不一致。');
         record.status = 'running';
         record.startedAt = Date.now();
         run.currentStep = item.path;

@@ -127,16 +127,17 @@ const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call
 function interpolate(value: string, values: Record<string, string>): string {
   return value.replace(/\$\{([^}]*)\}/g, (_whole, expression: string) => {
     const match = /^inputs\.([A-Za-z][A-Za-z0-9_]{0,63})$/.exec(expression);
-    if (!match || !own(values, match[1])) invalid('模板只能引用已声明且有值的 ${inputs.name}。');
-    return values[match[1]];
+    const value = match?.[1] && own(values, match[1]) ? values[match[1]] : undefined;
+    if (value === undefined) return invalid('模板只能引用已声明且有值的 ${inputs.name}。');
+    return value;
   });
 }
 function validateTemplates(value: unknown, inputs?: Record<string, WorkflowInput>) {
   if (typeof value === 'string') {
     if (value.replace(/\$\{[^}]*\}/g, '').includes('${')) invalid('模板表达式缺少结束符。');
     for (const match of value.matchAll(/\$\{([^}]*)\}/g)) {
-      const expression = /^inputs\.([A-Za-z][A-Za-z0-9_]{0,63})$/.exec(match[1]);
-      if (!expression || (inputs && !own(inputs, expression[1])))
+      const expression = /^inputs\.([A-Za-z][A-Za-z0-9_]{0,63})$/.exec(match[1] ?? '');
+      if (!expression?.[1] || (inputs && !own(inputs, expression[1])))
         invalid('模板引用了未知输入，或使用了不支持的表达式。');
     }
   } else if (value && typeof value === 'object') {

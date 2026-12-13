@@ -154,7 +154,7 @@ export function SceneActionsPanel({
   const [selected, setSelected] = useState(() =>
     actions.length === 1 &&
     (state.project?.web || Object.values(scene.targets ?? {}).some((target) => target.source === 'web'))
-      ? actions[0].id
+      ? (actions[0]?.id ?? '')
       : '',
   );
   const [inputs, setInputs] = useState<Record<string, string>>({});

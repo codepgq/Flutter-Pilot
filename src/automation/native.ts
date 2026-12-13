@@ -73,7 +73,13 @@ export function parseNativeSource(xml: string, snapshotId: string): NativeNode[]
       const ref = `${snapshotId}:${nodes.length}`;
       let bounds: Rect | undefined;
       const b = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(a.bounds ?? '');
-      if (b) bounds = { x: +b[1], y: +b[2], width: +b[3] - +b[1], height: +b[4] - +b[2] };
+      if (b)
+        bounds = {
+          x: Number(b[1]),
+          y: Number(b[2]),
+          width: Number(b[3]) - Number(b[1]),
+          height: Number(b[4]) - Number(b[2]),
+        };
       else if (a.x !== undefined && a.y !== undefined && a.width !== undefined && a.height !== undefined)
         bounds = { x: +a.x, y: +a.y, width: +a.width, height: +a.height };
       const type = decode(a.class ?? a.type ?? tag),
@@ -339,7 +345,7 @@ export class NativeSession {
     )
       throw new AutomationError('STALE_REFERENCE', '界面已变化，请重新读取设备快照。');
     const found = matchNative(this.nodes, selector, scope);
-    if (found.length === 0)
+    if (!found[0])
       throw new AutomationError(selector.ref ? 'STALE_REFERENCE' : 'NOT_FOUND', '当前设备界面未找到目标。');
     if (found.length > 1) {
       const error = new AutomationError(
@@ -406,12 +412,12 @@ export class NativeSession {
           ? node.type === 'XCUIElementTypeApplication'
           : node.resourceId === 'android:id/content'),
     );
-    if (candidates.length !== 1)
+    if (candidates.length !== 1 || !candidates[0]?.bounds)
       throw new AutomationError(
         'COORDINATE_MAPPING_UNCONFIRMED',
         '无法从原生窗口确认 Flutter 窗口原点和系统栏；请校准 viewport 或使用设备选择器。',
       );
-    return candidates[0].bounds!;
+    return candidates[0].bounds;
   }
   async foreground(signal?: AbortSignal, processId?: number): Promise<boolean> {
     if (this.binding.platform === 'ios') {

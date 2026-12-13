@@ -139,7 +139,7 @@ export function appLaunchConfigurationName(
       return false;
     return true;
   });
-  return matches.length === 1 ? (matches[0].name as string) : undefined;
+  return matches.length === 1 ? (matches[0]?.name as string | undefined) : undefined;
 }
 
 interface LaunchAttempt {

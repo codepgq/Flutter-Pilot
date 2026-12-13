@@ -44,7 +44,8 @@ export function parseAdbDevices(output: string): Device[] {
     .filter((line) => line.trim() && !line.startsWith('List of devices') && !line.startsWith('*'))
     .flatMap((line) => {
       const [id, state, ...details] = line.trim().split(/\s+/);
-      if (!id || !['device', 'offline', 'unauthorized', 'recovery', 'sideload'].includes(state)) return [];
+      if (!id || !state || !['device', 'offline', 'unauthorized', 'recovery', 'sideload'].includes(state))
+        return [];
       const model = details
         .find((value) => value.startsWith('model:'))
         ?.slice(6)
@@ -78,13 +79,13 @@ export function parseIosSimulators(output: string): Device[] {
 }
 
 export function parseIosPhysicalDevices(output: string): Device[] {
-  const section = output.split('== Simulators ==')[0];
+  const section = output.split('== Simulators ==', 1)[0] ?? '';
   return section.split(/\r?\n/).flatMap((line) => {
     // xctrace lists the Mac without an OS-version group; an iOS device has both.
     const match = /^(.+?)\s+\((?:iOS\s+)?\d+(?:\.\d+)+(?:[^)]*)\)\s+\(([A-Fa-f0-9-]+)\)\s*$/.exec(
       line.trim(),
     );
-    if (!match) return [];
+    if (!match?.[1] || !match[2]) return [];
     return [
       {
         id: match[2],

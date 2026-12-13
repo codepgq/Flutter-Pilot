@@ -1,3 +1,4 @@
+import { captureText } from '../capture-text';
 import { spawn } from 'node:child_process';
 import { chmod, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,17 +13,6 @@ const sqlText = (value: string) => `CAST(X'${Buffer.from(value, 'utf8').toString
 function number(value: number): string {
   if (!Number.isFinite(value)) throw new Error('WS 历史数值无效');
   return String(value);
-}
-function prefixText(value: string, bytes: number): string {
-  const prefix = Buffer.from(value).subarray(0, bytes);
-  for (let end = prefix.length; end >= Math.max(0, prefix.length - 3); end--) {
-    try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(prefix.subarray(0, end));
-    } catch {
-      // An incomplete code point at the record boundary is omitted.
-    }
-  }
-  return '';
 }
 function summary(value: WsMessage): WsMessageSummary {
   const { original, effective, ...metadata } = value;
@@ -124,6 +114,9 @@ export class WsHistoryStore {
         ${this.pruneSql()}
       `);
       await chmod(this.file, 0o600);
+    }).catch((error) => {
+      this.initializing = undefined;
+      throw error;
     });
     return this.initializing;
   }
@@ -193,7 +186,7 @@ export class WsHistoryStore {
       copy[key] =
         copy.encoding === 'base64'
           ? raw.subarray(0, this.settings.maxBodyBytes).toString('base64')
-          : prefixText(text, this.settings.maxBodyBytes);
+          : captureText(raw, this.settings.maxBodyBytes);
       truncated = true;
     }
     copy.truncated = truncated;
@@ -214,7 +207,7 @@ export class WsHistoryStore {
       const rows = await this.sql<{ payload: string }>(
         `SELECT payload FROM ws_messages WHERE id=${sqlText(id)};`,
       );
-      if (!rows.length) throw new Error('WS 消息不存在或已被清理');
+      if (!rows[0]) throw new Error('WS 消息不存在或已被清理');
       return JSON.parse(rows[0].payload) as WsMessage;
     });
   }
@@ -239,6 +232,7 @@ export class WsHistoryStore {
       const rows = await this.sql<{ result: string }>(
         `SELECT json_object('total',(SELECT count(*) FROM ws_messages${where}),'items',json((SELECT coalesce(json_group_array(json(summary)),'[]') FROM (SELECT summary FROM ws_messages${where} ORDER BY timestamp DESC,id DESC LIMIT ${limit} OFFSET ${offset})))) AS result;`,
       );
+      if (!rows[0]) throw new Error('SQLite 未返回查询结果。');
       return JSON.parse(rows[0].result) as WsMessageResult;
     });
   }

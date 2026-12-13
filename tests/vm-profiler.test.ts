@@ -92,6 +92,13 @@ describe('VM network profile normalization', () => {
       3,
     )!;
     expect(truncated.response).toMatchObject({ body: 'abc', truncated: true, bodyBytes: 6 });
+    const unicode = normalizeHttpProfile(
+      profile('utf8', { responseBody: [...Buffer.from('中😀')] }),
+      's',
+      'i',
+      4,
+    )!;
+    expect(unicode.response).toMatchObject({ body: '中', truncated: true, bodyBytes: 7 });
     const failed = normalizeHttpProfile(
       profile('failed', { response: undefined, request: { error: 'Connection failed' } }),
       's',

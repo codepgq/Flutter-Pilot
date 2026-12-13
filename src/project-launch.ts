@@ -416,7 +416,7 @@ function flutterEndpoints(toolArgs: unknown): LaunchEndpoint[] {
     if (arg === '--no-dds') dds = false;
     if (typeof arg !== 'string') continue;
     const match = /^--(host-vmservice-port|vm-service-port|dds-port)(?:=(.*))?$/.exec(arg);
-    if (!match) continue;
+    if (!match?.[1]) continue;
     const value = match[2] ?? toolArgs[index + 1];
     ports.set(match[1], typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : 0);
   }
@@ -621,7 +621,8 @@ export class ProjectLaunchController extends EventEmitter {
       return { profile, root, endpoints: webEndpoints(profile.url) };
     }
     const capability = this.options.flutterConfigurations();
-    const configuration = profile.configuration ?? (capability.length === 1 ? capability[0].name : undefined);
+    const configuration =
+      profile.configuration ?? (capability.length === 1 ? capability[0]?.name : undefined);
     if (!configuration) throw new Error('请在 launch.json 中填写 Flutter 启动配置 configuration');
     if (!capability.some((item) => item.name === configuration))
       throw new Error(`launch.json 引用的 Flutter 启动配置“${configuration}”不存在`);

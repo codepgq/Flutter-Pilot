@@ -252,9 +252,15 @@ class FlutterPilotAddon:
                         except zlib.error:
                             if encoding == "gzip":
                                 raise
-                            raw = zlib.decompressobj(-15).decompress(wire, self.max_body + 1)
+                            decompressor = zlib.decompressobj(-15)
+                            raw = decompressor.decompress(wire, self.max_body + 1)
                         if len(raw) > self.max_body:
                             decoding_limitation = "解压后的正文超过保存上限，保持直通（大小为下界）"
+                        elif not decompressor.eof or decompressor.unused_data:
+                            # A prefix or just the first gzip member is not the full body.
+                            raw = wire
+                            undecoded = True
+                            decoding_limitation = "压缩流不完整或包含额外数据，保持直通"
                     except zlib.error:
                         raw = wire
                         undecoded = True

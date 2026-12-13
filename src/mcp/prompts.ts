@@ -262,14 +262,15 @@ export const mcpPrompts = Object.entries(allTemplates).map(([name, { description
 }));
 
 export function getMcpPrompt(name: string, args: Record<string, string> = {}) {
-  if (!Object.hasOwn(allTemplates, name)) throw new McpError(ErrorCode.InvalidParams, '未知提示模板。');
+  const template = Object.hasOwn(allTemplates, name) ? allTemplates[name] : undefined;
+  if (!template) throw new McpError(ErrorCode.InvalidParams, '未知提示模板。');
   if (
     Object.keys(args).some((key) => key !== 'task') ||
     (args.task !== undefined && args.task.length > 4000)
   ) {
     throw new McpError(ErrorCode.InvalidParams, '提示模板参数无效。');
   }
-  const { description, topics, steps, referenceOnly } = allTemplates[name];
+  const { description, topics, steps, referenceOnly } = template;
   return {
     description,
     messages: [

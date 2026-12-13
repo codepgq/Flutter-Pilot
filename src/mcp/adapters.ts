@@ -102,7 +102,7 @@ function headerKeys(header: string): string[] | undefined {
         continue;
       }
       const name = Object.keys(current)[0];
-      if (name === 'flutter_pilot_probe') return keys;
+      if (name === undefined || name === 'flutter_pilot_probe') return keys;
       keys.push(name);
       current = current[name];
     }

@@ -20,6 +20,9 @@ afterEach(async () => {
 });
 
 describe('Workflow MCP contracts', () => {
+  it('reports invalid Scene entries before reading their ids', () => {
+    expect(() => validateScenePackage({ version: 2, scenes: [null] })).toThrow('场景');
+  });
   it('keeps the shipped login/order example executable against the production compiler', async () => {
     const example = JSON.parse(await readFile('resources/example.scenes.json', 'utf8'));
     expect((getUsageGuide('workflow').reusable as Record<string, unknown>).exampleDocument).toEqual(example);

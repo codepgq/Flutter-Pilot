@@ -1,3 +1,4 @@
+import { captureText } from '../capture-text';
 import { spawn } from 'node:child_process';
 import { chmod, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -129,6 +130,9 @@ export class VmHistoryStore {
         ${this.pruneSql()}
       `);
       await chmod(this.file, 0o600);
+    }).catch((error) => {
+      this.initializing = undefined;
+      throw error;
     });
     return this.initializing;
   }
@@ -152,8 +156,10 @@ export class VmHistoryStore {
       if (!snapshot) continue;
       const raw = Buffer.from(snapshot.body, snapshot.bodyEncoding === 'base64' ? 'base64' : 'utf8');
       if (raw.length <= this.settings.maxBodyBytes) continue;
-      const prefix = raw.subarray(0, this.settings.maxBodyBytes);
-      snapshot.body = prefix.toString(snapshot.bodyEncoding === 'base64' ? 'base64' : 'utf8');
+      snapshot.body =
+        snapshot.bodyEncoding === 'base64'
+          ? raw.subarray(0, this.settings.maxBodyBytes).toString('base64')
+          : captureText(raw, this.settings.maxBodyBytes);
       snapshot.bodyBytes = Math.max(snapshot.bodyBytes, raw.length);
       snapshot.truncated = true;
       snapshot.editable = false;
@@ -188,7 +194,7 @@ export class VmHistoryStore {
       const rows = await this.sql<{ payload: string }>(
         `SELECT payload FROM history WHERE id=${sqlText(id)};`,
       );
-      if (!rows.length) throw new Error('历史记录不存在或已被清理');
+      if (!rows[0]) throw new Error('历史记录不存在或已被清理');
       return JSON.parse(rows[0].payload) as HistoryEntry;
     });
   }
@@ -222,6 +228,7 @@ export class VmHistoryStore {
       const rows = await this.sql<{ result: string }>(
         `SELECT json_object('total',(SELECT count(*) FROM history${condition}),'items',json((SELECT coalesce(json_group_array(json(item)),'[]') FROM (SELECT ${projection} AS item FROM history${condition} ORDER BY started DESC,id DESC LIMIT ${limit} OFFSET ${offset})))) AS result;`,
       );
+      if (!rows[0]) throw new Error('SQLite 未返回查询结果。');
       return JSON.parse(rows[0].result) as HistoryResult;
     });
   }
@@ -266,6 +273,7 @@ export class VmHistoryStore {
       const rows = await this.sql<{ result: string }>(
         `SELECT json_object('total',(SELECT count(*) FROM api_catalog${condition}),'items',json((SELECT coalesce(json_group_array(json(item)),'[]') FROM (SELECT json_object('method',method,'host',host,'path',path,'count',calls,'firstAt',first_at,'lastAt',last_at) AS item FROM api_catalog${condition} ORDER BY last_at DESC,method,host,path LIMIT ${limit} OFFSET ${offset})))) AS result;`,
       );
+      if (!rows[0]) throw new Error('SQLite 未返回查询结果。');
       return JSON.parse(rows[0].result) as ApiCatalogResult;
     });
   }
@@ -279,6 +287,7 @@ export class VmHistoryStore {
       const rows = await this.sql<{ deleted: number }>(
         `DELETE FROM history WHERE id IN (${ids.map(sqlText).join(',')}); SELECT changes() AS deleted;`,
       );
+      if (!rows[0]) throw new Error('SQLite 未返回清理结果。');
       return rows[0];
     });
   }
@@ -304,7 +313,7 @@ export class VmHistoryStore {
       const rows = await this.sql<{ payload: string }>(
         `UPDATE history SET note=${sqlText(note)},tags=${sqlText(JSON.stringify(tags))},payload=json_set(payload,'$.note',${sqlText(note)},'$.tags',json(${sqlText(JSON.stringify(tags))})) WHERE id=${sqlText(id)}; SELECT payload FROM history WHERE id=${sqlText(id)};`,
       );
-      if (!rows.length) throw new Error('历史记录不存在或已被清理');
+      if (!rows[0]) throw new Error('历史记录不存在或已被清理');
       return JSON.parse(rows[0].payload) as HistoryEntry;
     });
   }
@@ -317,6 +326,7 @@ export class VmHistoryStore {
       const rows = await this.sql<{ deleted: number }>(
         `DELETE FROM api_catalog WHERE method=${sqlText(method)} AND host=${sqlText(host)} AND path=${sqlText(path)}; SELECT changes() AS deleted;`,
       );
+      if (!rows[0]) throw new Error('SQLite 未返回清理结果。');
       return rows[0];
     });
   }

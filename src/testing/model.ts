@@ -253,10 +253,10 @@ export function validateTemplates(
   if (typeof value === 'string') {
     if (value.replace(/\$\{[^}]*\}/g, '').includes('${')) invalid('测试模板缺少结束符。');
     for (const match of value.matchAll(/\$\{([^}]*)\}/g)) {
-      const expression = match[1];
+      const expression = match[1] ?? '';
       if (expression === 'run.id') continue;
       const part = /^(inputs|vars)\.([A-Za-z][A-Za-z0-9_]{0,63})$/.exec(expression);
-      if (!part || (part[1] === 'inputs' ? !inputs.has(part[2]) : !allowVars || !vars.has(part[2])))
+      if (!part?.[2] || (part[1] === 'inputs' ? !inputs.has(part[2]) : !allowVars || !vars.has(part[2])))
         invalid('测试模板引用了未知变量或不支持的表达式。');
     }
   } else if (value && typeof value === 'object')
@@ -276,7 +276,7 @@ export function bindTemplates<T>(
       if (expression === 'run.id') return runId;
       const part = /^(inputs|vars)\.([A-Za-z][A-Za-z0-9_]{0,63})$/.exec(expression);
       const source = part?.[1] === 'inputs' ? inputs : vars;
-      if (!part || !own(source, part[2]))
+      if (!part?.[2] || !own(source, part[2]))
         throw new TestError('TEST_VARIABLE_UNAVAILABLE', '测试依赖的变量尚不可用。');
       const item = source[part[2]];
       return typeof item === 'string' ? item : JSON.stringify(item);
@@ -324,7 +324,8 @@ export function bindTestMock(
   const bound = bindTemplates(copy, inputs, runId);
   bound.states.forEach((state, stateIndex) =>
     state.httpRules.forEach((rule, ruleIndex) => {
-      const original = bodies[stateIndex][ruleIndex];
+      const original = bodies[stateIndex]?.[ruleIndex];
+      if (original === undefined) throw new TestError('INVALID_TEST', '测试规则缺少对应的响应正文。');
       rule.mock!.body = original.includes('${') ? bindJsonTemplate(original, inputs, runId) : original;
     }),
   );
