@@ -114,6 +114,9 @@ describe('Test Case MCP contracts', () => {
   it('discovers all four test tools alongside screenshot guides and same-name prompts', () => {
     expect(guideTopics).toEqual(['overview', 'screenshot', 'http', 'ws', 'ui', 'workflow']);
     const guide = JSON.stringify(getUsageGuide('workflow'));
+    const manual = '.flutter-pilot/docs/README.md';
+    expect(guide).toContain(manual);
+    expect(JSON.stringify(getUsageGuide('overview'))).toContain(manual);
     for (const name of testToolNames) {
       expect(mcpTools).toHaveProperty(name);
       expect(mcpPrompts.some((prompt) => prompt.name === name)).toBe(true);
@@ -122,6 +125,17 @@ describe('Test Case MCP contracts', () => {
       expect(prompt).toContain(`目标工具：${name}`);
       expect(prompt).toContain('不自动重试');
     }
+    for (const name of ['list_tests', 'list_debug_tests']) {
+      expect(getMcpPrompt(name, {}).messages[0].content.text).toContain(manual);
+      expect(getMcpPrompt(name, {}).messages[0].content.text).toContain('tests/index.json');
+      expect(() => parseTool(name, { sessionId: 'project', limit: 200, offset: 500 })).not.toThrow();
+      expect(() => parseTool(name, { sessionId: 'project', limit: 201 })).toThrow();
+    }
+    const args = { sessionId: 'project', definition: { id: 'help_visible' } };
+    expect(parseTool('save_test', args)).toEqual(args);
+    expect(() => parseTool('save_test', { ...args, revision: 'bad' })).toThrow();
+    expect(() => parseTool('save_test', { ...args, file: 'tests.json' })).toThrow();
+    expect(guide).toContain('migrate-tests');
     expect(guide).toContain('passed');
     expect(guide).toContain('orderId');
     expect(guide).toContain('基线');
@@ -166,7 +180,7 @@ describe('Test Case MCP contracts', () => {
     const { tools } = await client.listTools();
     for (const name of ['list_tests', 'get_test_run', 'list_debug_tests', 'get_debug_batch'])
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(true);
-    for (const name of ['run_test', 'cancel_test_run', 'run_debug_suite', 'cancel_debug_batch'])
+    for (const name of ['save_test', 'run_test', 'cancel_test_run', 'run_debug_suite', 'cancel_debug_batch'])
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(false);
     expect(tools.find((tool) => tool.name === 'run_debug_suite')?.description).toContain(
       'Flutter Pilot Test',
@@ -191,7 +205,10 @@ describe('Test Case MCP contracts', () => {
       arguments: { sessionId: 'project', runId: 'test-run' },
     });
     const batchId = '98c28461-c7f2-47bb-af78-718040eb1a91';
-    await client.callTool({ name: 'list_debug_tests', arguments: { sessionId: 'project' } });
+    await client.callTool({
+      name: 'list_debug_tests',
+      arguments: { sessionId: 'project', offset: 50, limit: 50 },
+    });
     await client.callTool({
       name: 'run_debug_suite',
       arguments: { sessionId: 'project', suiteId: 'trading', deviceId: 'emulator-5562' },
@@ -206,7 +223,7 @@ describe('Test Case MCP contracts', () => {
       { tool: 'list_tests', args: { sessionId: 'project' } },
       { tool: 'get_test_run', args: { sessionId: 'project', runId: 'test-run' } },
       { tool: 'cancel_test_run', args: { sessionId: 'project', runId: 'test-run' } },
-      { tool: 'list_debug_tests', args: { sessionId: 'project' } },
+      { tool: 'list_debug_tests', args: { sessionId: 'project', offset: 50, limit: 50 } },
       {
         tool: 'run_debug_suite',
         args: { sessionId: 'project', suiteId: 'trading', deviceId: 'emulator-5562' },

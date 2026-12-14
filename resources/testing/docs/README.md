@@ -1,0 +1,378 @@
+# Flutter Pilot 宿主项目使用手册
+
+你可以先观察 App 发出的请求，再让指定接口返回可控数据，最后把点击、输入和结果检查保存为可重复运行的测试。
+
+**想往测试库加一条用例？** 直接看[创建测试用例](#创建测试用例)。新增一条用例只需保存一个 JSON 对象并在清单里登记。测试中心会根据文件建立查询索引，整个过程无需写 SQL。
+
+| 我想做什么                           | 从哪里开始                                                        |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| 第一次连接 Flutter App               | [连接调试与功能入口](#连接调试与功能入口)                         |
+| 弄清场景、操作和测试的关系           | [认识 Scene](#认识-scene)                                         |
+| 按示例跑通一个页面                   | [从首页打开帮助页](#从首页打开帮助页)                             |
+| 查请求、造成功或失败响应             | [模拟 HTTP API](#模拟-http-api)                                   |
+| 等待控件、点击、输入、滚动、复用步骤 | [编写 UI 操作](#编写-ui-操作)                                     |
+| 观察、替换或模拟推送                 | [调试 WebSocket](#调试-websocket)                                 |
+| 手动新增、复制、修改用例             | [创建测试用例](#创建测试用例)                                     |
+| 判断接口和页面是否符合预期           | [设计断言](#设计断言)                                             |
+| 运行一条用例或整组回归               | [单条调试](#单条调试) · [独立测试中心与批次](#独立测试中心与批次) |
+| 看结果、修复错误                     | [报告与故障排查](#报告与故障排查)                                 |
+| 让 Agent 协助配置和验证              | [通过 MCP 使用](#通过-mcp-使用)                                   |
+| 查每个文件的用途和更新方式           | [项目文件速查](#项目文件速查)                                     |
+
+## 连接调试与功能入口
+
+1. 在 Cursor 或 VS Code 打开包含宿主 `.flutter-pilot/` 的工作区。使用项目已有的 **Flutter Debug** 配置启动 App，或附加到已经运行的 Debug 会话。运行时注入需要 Debug/JIT。
+2. 从命令面板执行 **Flutter Pilot: 打开工作台**，进入「连接与诊断 → VM 连接」。多个会话同时存在时，按项目、启动项和设备核对目标，点击「连接此会话」。
+3. 在 App 中回到待测页面。只做 UI 调试时，先确认所选 App 和页面正确。需要 HTTP 时打开采集，确认实际使用的 Dio 客户端已经接入，再触发一次请求。需要 WS 时单独开启 WebSocket 采集，检查对应连接。
+4. 在「API 请求」按新增时间找到这次请求，记录方法、主机、路径、状态码及响应字段。下一次操作前记下最后一条记录的时间或 ID，便于从历史中划出本轮数据。
+
+| 工作台入口 | 常用操作                                                 |
+| ---------- | -------------------------------------------------------- |
+| 连接与诊断 | 选择 VM 会话，检查连接、采集及规则同步状态，按需配置代理 |
+| API 请求   | 按方法或路径筛选，打开请求、响应、修改对比和备注与信息   |
+| WebSocket  | 查看在线连接、消息方向、原始内容和生效内容，验证推送     |
+| Mock 场景  | 导入或新建 Scene，编辑规则、激活环境、查看和运行 UI 操作 |
+| 测试       | 单条调试、打开测试配置和使用手册，运行已配置的批量测试   |
+| 断点队列   | 使用代理连接时，检查被暂停的请求或响应，编辑后放行       |
+| MCP        | 接入 Agent，查询项目、运行已有操作和测试                 |
+
+**截图与热更新。** 从活动栏或工作台顶部截取 Flutter 当前画面。长截图需要选择可滚动区域，过程中页面会滚动。键盘和系统权限弹窗要用已绑定设备的设备截图。修改 Dart 控件后可热重载并确认新 Key 已挂载。热重启会重新执行入口，磁盘上已有的登录状态和数据仍可能保留。
+
+**代理与 Web。** 需要人工断点时，在「连接与诊断」选择代理连接，按向导配置引擎、设备和项目证书，用一条新请求确认接入。调试结束后撤销接入补丁、启动参数和设备代理，重启 App。Web 项目需要自动操作时用托管 Chromium，选定浏览器上下文和页面，通过 `source: "web"` 配合 `testId` 或 role/name 定位。只在普通浏览器看 HTTP Mock 时，执行 **Flutter Pilot: 普通浏览器 HTTP Mock**，选择本地开发地址与 Scene，再访问生成的回环地址。
+
+## 认识 Scene
+
+**Scene（场景）** 是一组有名字、可以保存和复用的调试配置。比如「帮助接口成功」提供网络环境，「页面导航」提供一组用户操作。一个 Scene 可以只存规则、只存操作，也可以同时包含两者。
+
+| 概念              | 解决的问题                             | 帮助页示例                              |
+| ----------------- | -------------------------------------- | --------------------------------------- |
+| HTTP / WS 规则    | 哪些请求或消息要怎样处理               | GET 帮助接口返回指定标题                |
+| `targets`         | 去哪里找控件                           | `helpButton` 指向首页按钮的 Flutter Key |
+| Action（操作）    | 用户依次做什么                         | `open_help` 等待按钮可操作，再点击一次  |
+| Test Case（用例） | 采用哪个环境，执行哪个操作，怎样算通过 | 本轮接口命中 Mock，页面显示对应标题     |
+| Suite（套件）     | 按什么顺序执行哪些用例                 | `navigation_smoke` 执行帮助页回归       |
+| Run（运行记录）   | 这一次实际发生了什么                   | 步骤、断言、耗时、失败原因和清理结果    |
+
+在「Mock 场景」**选中**一个场景可以查看和编辑它。**启用**控制单条规则是否参加匹配。**激活**把这个场景的规则应用到目标，工作台会记住当前激活项。**运行操作**才会按步骤操作界面。重连、重载或重开 IDE 时，页面操作都需要显式触发。
+
+例如先激活「帮助接口成功」，再选中「页面导航」运行 `open_help`。此时活动的 Mock 仍来自「帮助接口成功」。要测试另一种响应，只需换环境并从相同起始页执行同一操作。
+
+## 从首页打开帮助页
+
+下面用一次真实点击串起整套流程。示例约定首页有帮助按钮，点击后进入帮助页。若该页会请求接口，还可以检查应用是否正确显示响应里的标题。
+
+| 示例文件                                                     | 复制后需要调整的内容                                     |
+| ------------------------------------------------------------ | -------------------------------------------------------- |
+| [场景交换包](example/scene-package.json)                     | 首页按钮 Key、接口方法、主机、路径、响应结构             |
+| [只检查页面的用例](example/tests/cases/help_visible.json)    | 操作所属 Scene ID、目标页的可见 Key                      |
+| [检查接口和页面的用例](example/tests/cases/help_mocked.json) | 另填 Mock Scene ID、接口匹配条件、响应字段和页面预期文字 |
+| [完整测试清单](example/tests/index.json)                     | 用例与套件映射、独立 Debug 入口                          |
+| [导航冒烟套件](example/tests/suites/navigation_smoke.json)   | 本批次执行的用例 ID 和顺序                               |
+
+### 第一次先跑通 UI
+
+1. 找到首页真正可点击的按钮和帮助页独有的内容控件，确认它们的 Key。示例使用 `home.helpButton` 和 `help.content`。缺少 Key 时按[编写 UI 操作](#编写-ui-操作)补齐。
+2. 在「Mock 场景 → UI 操作」查找从首页打开帮助页的已有操作。已有合适操作时，记下它的 Scene ID、操作 ID 和所需参数，直接进入第 4 步。
+3. 复制场景交换包，替换按钮 Key。需要模拟接口时一并修改 `httpRules`。在「Mock 场景 → 导入场景」选择副本。导入会生成新的 Scene ID 和规则 ID，保留操作 ID。查看 `scenes/index.json` 中的 `id` 和 `directory`，按目录里的 `scene.json` 核对名称，也可用 `list_scenes` 查询。
+4. 回到首页，选择导航场景，展开「查看操作步骤」，核对按钮和起始页，点击「运行操作」。确认进入帮助页且目标控件可见。用例执行前再回到首页。
+5. 复制 `help_visible.json`，将 `action.sceneId` 换成导航场景的实际 ID，`action.actionId` 填实际操作 ID，示例为 `open_help`。将 `expect.ui[0].selector.key` 换成目标页的实际 Key。按[创建测试用例](#创建测试用例)登记并运行。预期 `help_content` 在 10 秒内通过。
+
+### 再验证接口和标题
+
+当 App 在点击帮助按钮后发起请求时，按下一节确认规则命中，然后复制 `help_mocked.json`。两个场景引用分别填写。
+
+| 用例字段                       | 示例占位值                      | 换成什么                                                  |
+| ------------------------------ | ------------------------------- | --------------------------------------------------------- |
+| 顶层 `sceneId`                 | `example_help_api`              | 「示例 · 帮助接口成功」导入后的 ID，本轮临时使用这个 Mock |
+| `action.sceneId`               | `example_navigation`            | 「示例 · 页面导航」导入后的 ID，提供操作定义              |
+| `action.actionId`              | `open_help`                     | 导航场景内的操作 ID                                       |
+| `expect.http[0].match`         | `GET api.example.test /v1/help` | App 发出的实际请求条件，与规则一起修改                    |
+| `responseJson` 和 UI 的 `text` | `/data/title` 对应「帮助中心」  | 实际响应字段路径及页面预期展示文字                        |
+| `expect.ui[0].selector.key`    | `help.content`                  | 绑定标题文字的真实控件 Key                                |
+
+回到首页，确认这次打开会重新请求数据，再运行 `help_mocked`。预期 `help_response` 和 `help_title` 同时通过。若页面一直读取本地缓存，先确定能触发请求的入口，或只运行 `help_visible` 检查页面。
+
+## 模拟 HTTP API
+
+Mock 让客户端在指定条件下收到预设响应。可以测试空列表、业务拒绝、服务异常等难以稳定复现的情况。下面的域名和字段都是占位值，按项目实际协议替换。
+
+### 在工作台创建规则
+
+1. 在「API 请求」找到实际调用。以 `GET https://api.example.test/v1/help?lang=zh` 为例，主机填 `api.example.test`，路径填 `/v1/help`。只模拟中文时，在查询条件中另填 `lang` 为 `zh`。
+2. 在「Mock 场景」新建场景或打开目标场景。已经导入示例时可直接编辑「返回帮助标题」。新建时点击「新建规则」，核对目标场景，选择「直接 Mock」，填写规则名、方法、主机和路径。
+3. 设优先级为 `100`、响应状态码为 `200`，响应头填 `{"content-type":"application/json"}`，在**正文编辑框**输入 `{"data":{"title":"帮助中心"}}`。按实际模型补齐 App 解析需要的其他字段。
+4. 勾选「保存后启用」并保存，点击「激活此场景」。已激活时核对规则同步状态，必要时点「重新应用」。手工修改了文件时先在「连接与诊断 → 项目配置与规则文件」点击「读取项目文件」，或通过 MCP 执行 `reload_rules`。
+5. 在 App 从首页重新打开帮助页。在「API 请求」核对**本轮**新增请求的方法、主机、路径、状态码、`MOCK` 标记、命中规则及最终响应。再核对页面标题。调试结束后可点「停用场景」或恢复原来的场景。
+
+**正文有三种写法。** 表单里填原始响应文本。在「完整 JSON」或[交换包](example/scene-package.json)里，`mock.body` 是序列化的字符串，内部双引号要转义。导入后如规则使用 `bodyFile`，直接编辑本场景 `bodies/` 内引用的 UTF-8 文件，写原始正文。同一位置只能选 `body` 或 `bodyFile` 其中一个。
+
+### 让同一接口返回不同结果
+
+| 需求                     | 如何配置                                                  | 如何判断                                       |
+| ------------------------ | --------------------------------------------------------- | ---------------------------------------------- |
+| 区分查询参数和请求头     | 在「更多匹配条件」按实际请求填写 `query`、`headers`       | 保留一条其他参数的请求作对照                   |
+| 区分 POST 的 JSON 字段   | `bodyJson` 填 `{"category":"faq"}`，只约束给出的顶层字段  | 值和类型都要一致，缺字段与 `null` 有区别       |
+| 匹配一组字符串           | `bodyRegex` 填 `{"locale":"zh-[A-Z]{2}"}`，匹配整个字符串 | 使用完整、可读、类型为 JSON 的对象正文         |
+| 模拟错误页               | 复制场景，设置 `503` 和项目的错误正文                     | 断言该状态和命中标记，再检查错误提示或重试按钮 |
+| 模拟 HTTP 成功但业务失败 | 保持 `200`，按协议返回失败业务码                          | 断言 `/code` 与页面提示，避免只查状态码        |
+
+各条件一起匹配**原始请求**。工作台每个阶段取优先级最高的首条命中规则。具体条件给高优先级，通用返回给低优先级。独立批次中多条相同优先级的规则一起命中会报 `MOCK_CONFLICT`。
+
+直接 Mock 命中后由本地返回。若希望继续访问服务端并只修改一部分数据，可按需要选择请求改写、响应改写或转发，用「修改对比」查看原始和最终内容。转发可能携带原有认证头和 Cookie。独立测试夹具使用直接 Mock。
+
+## 编写 UI 操作
+
+### 给真实控件设置 Key
+
+先找已有操作和 Key。需要新增时，将 Key 设在实际接收点击的按钮、唯一可编辑的输入框或需要断言的内容上。以下两段是分别放在首页和帮助页的 Flutter 控件片段。`openHelp` 是项目的导航回调，`title` 来自页面数据。
+
+```dart
+TextButton(
+  key: const ValueKey<String>('home.helpButton'),
+  onPressed: openHelp,
+  child: const Text('帮助'),
+)
+```
+
+```dart
+Text(title, key: const ValueKey<String>('help.content'))
+```
+
+用 `get_ui_snapshot` 或 `find_widget` 确认当前页面只匹配到一个目标。滚动列表、页签副本和弹窗背后的控件尤其需要检查。重复列表行可给每行稳定的业务 ID，再用祖先范围限定子控件。
+
+### 从 Key 写到操作
+
+打开[场景交换包](example/scene-package.json)查看 `example_navigation`。`targets.helpButton` 保存 `{"source":"flutter","key":"home.helpButton"}`。步骤里的 `target` 使用别名 `helpButton`。运行时每步都在当前挂载的控件中重新匹配，不需要保存截图坐标或临时引用。
+
+已有场景可以直接按 `scenes/index.json` 找到目录。在 `targets.json` 增加别名，将交换包中 `actions` 的单个对象保存到 `actions/open_help.json`，在同目录的 `scene.json` 的 `actions` 数组追加 `{"id":"open_help","file":"open_help.json"}`。已有同 ID 时按原映射修改。保存后重载，再在「UI 操作」检查步骤预览和参数。
+
+| 步骤类型          | 用法                                                                                                |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `wait_for_widget` | 等待页面内容用 `visible`，准备点击用 `actionable`。`timeoutMs` 是最长等待毫秒数，条件满足会立即继续 |
+| `tap`             | 指向实际按钮的别名，点击一次。禁用、遮挡或多匹配时检查当前页面                                      |
+| `enter_text`      | `target` 指向编辑器，`text` 可引用参数，例如 `${inputs.keyword}`                                    |
+| `hide_keyboard`   | 输入导致键盘改变布局时收起键盘，然后再等下一个按钮可操作                                            |
+| `scroll`          | `target` 指向滚动容器，`untilTarget` 指向要找到的项，用 `maxSteps` 限制次数                         |
+| `call`            | 引用已有 `actionId`。跨场景补充 `sceneId`，并在 `inputs` 中显式传参                                 |
+
+例如帮助页还支持搜索。先在同一场景的 `targets.json` 增加 `searchInput` 和 `searchSubmit` 两个别名，分别指向真实输入框和提交按钮。下面是可保存为 `actions/search_help.json` 的单个操作，登记方式同上。
+
+```json
+{
+  "id": "search_help",
+  "name": "在帮助页搜索",
+  "description": "从帮助页开始，输入关键词并提交一次，等待结果由用例负责。",
+  "inputs": { "keyword": { "required": true } },
+  "steps": [
+    { "id": "ready", "type": "wait_for_widget", "target": "searchInput", "state": "actionable" },
+    { "id": "fill", "type": "enter_text", "target": "searchInput", "text": "${inputs.keyword}" },
+    { "id": "hide", "type": "hide_keyboard" },
+    { "id": "enabled", "type": "wait_for_widget", "target": "searchSubmit", "state": "actionable" },
+    { "id": "submit", "type": "tap", "target": "searchSubmit" }
+  ]
+}
+```
+
+从首页执行搜索时，可在入口操作中先 `call` 调用 `open_help`，再调用 `search_help`。后一步可写成 `{"id":"search","type":"call","actionId":"search_help","inputs":{"keyword":"${inputs.keyword}"}}`。入口也要声明 `keyword`。把通用步骤集中到纯操作 Scene 后，跨场景调用仍保留当前 Mock。
+
+输入值使用字符串。密码和验证码在入口与每层子操作都声明 `"secret": true`，运行时填写。为不同的起始页面分别保存入口，描述所需登录状态、参数、终点及 Mock 前提。操作失败时按步骤 ID 查看最后观测，检查页面变化和遮挡。
+
+## 调试 WebSocket
+
+1. 打开「WebSocket」，开启采集并触发 App 订阅。核对连接 URL、在线状态、连接 ID 和一条真实消息。`inbound` 表示服务端发给 App，`outbound` 表示 App 发给服务端。
+2. 要修改后续消息，在「Mock 场景 → WS 消息规则」点击「新建 WS 规则」。选择业务 URL、方向和包含文本。例如匹配 `wss://api.example.test/help` 的入站消息中含 `help.updated` 的文本。按实际协议选择「整条替换」并填写完整消息，或选择「丢弃消息」。保存、启用并激活场景。
+3. 再触发一次事件，查看原始与生效内容、规则 ID、方向和 App 页面变化。持久规则按 URL 匹配，临时规则只绑定本次连接。连接重建后重新确认 ID。二进制和控制帧保持直通。
+4. 想主动模拟一条推送时，选择唯一正确的在线连接，在「模拟服务端推送」填入应用能解析的完整文本并注入一次。它直接进入 App 接收链路，记录为 `synthetic`。需要从客户端向真实服务器发送消息时使用 `send_ws_message`，另查服务端回执或业务变化。
+
+例如「保存后收到更新」可以先在 `expect.http` 校验保存成功，提取返回的业务 ID，再用 `events[].after` 引用该 HTTP 断言的 ID，向指定 URL 注入带相同业务 ID 的消息。用 `expect.ws` 检查消息，最后核对同一条数据的页面状态。验证真实推送时省略注入，等待实际入站消息。
+
+## 创建测试用例
+
+所有正式路径都相对于宿主项目的 `.flutter-pilot/`。本手册旁的 `docs/example/` 供复制和学习。正式用例在 `tests/` 中登记后才参与查询和执行。SQLite 由测试中心自动维护。
+
+### 用命令或 MCP 保存单条用例
+
+先按[从首页打开帮助页](#从首页打开帮助页)准备好 Scene 和控件 Key。把[页面用例](example/tests/cases/help_visible.json)复制到手册目录之外，替换操作引用和目标 Key。保存成功后可在「单条调试」刷新确认。
+
+**命令行。** 在构建好的 Flutter Pilot 仓库根目录运行。`DIR` 是宿主项目根目录，`FILE` 是改好的单条 JSON 文件绝对路径。首次创建省略版本指纹。空项目将建立 `testVersion: 2` 的目录库，需要 v3 时首次保存加 `--test-version 3`。
+
+```sh
+node dist/pilot-debug.mjs save-test --project "DIR" --file "FILE"
+node dist/pilot-debug.mjs list --project "DIR" --offset 0 --limit 50
+```
+
+**修改已有用例。** 从保存结果或列表中取得该用例的 `revision`，在独立副本中修改内容并保留 `id`。将 `HASH` 换成刚才读取的指纹。
+
+```sh
+node dist/pilot-debug.mjs save-test --project "DIR" --file "FILE" --revision "HASH"
+```
+
+**MCP。** 用 `list_sessions` 选择项目，`list_tests` 查看用例、`revision` 和清单路径。在受信任的本机项目调用 `save_test`，传 `sessionId` 和 `definition`。`definition` 是用例文件解析后的单个对象。更新时附上 `revision`，首次建库可传 `testVersion`。可以把下面的任务交给 Agent。
+
+> 复用现有导航场景中的 open_help 操作，参照 docs/example/tests/cases/help_visible.json，用 save_test 新增帮助页用例。核对真实 Key，保存后用 list_tests 检查 ID 和版本，先只保存。
+
+保存会校验用例结构、操作和 Mock 场景引用、关联套件的系统权限触发步骤，成功后返回文件路径与新指纹。新增时自动登记，更新时保留原文件路径。遇到 `EDIT_CONFLICT` 时重新读取并合并修改。已有旧版配置先按下文迁移。实际执行仍需显式点击「运行测试」。
+
+### 通过测试中心表单新增
+
+已配置独立运行器的项目，从命令面板执行 **Flutter Pilot: 打开独立测试中心**。展开「管理用例和套件定义」，选择「用例 → 读取磁盘 → 新建」或「复制」。填写唯一 ID、名称、操作、Mock 环境和断言，点击「校验并保存」。表单会同步登记。发生并发修改提示时重新读取，再合并刚才的修改。
+
+### 通过文件新增
+
+先查看磁盘，已有配置也可用「测试 → 单条调试 → 打开测试配置」或 `list_tests` 返回的 `files.tests` 定位。空项目可直接按下面的首次建库步骤操作。若已点击「打开测试配置」生成空的 `tests.json`，先点「刷新」完成迁移，再向已有清单追加用例。
+
+**第 1 步，写用例。** 复制[页面用例](example/tests/cases/help_visible.json)到 `tests/cases/help_visible.json`。单个文件只放一个用例对象。按实际起始页和页面控件改好引用。
+
+| 字段              | 怎么填                                                              |
+| ----------------- | ------------------------------------------------------------------- |
+| `id`、`name`      | 稳定且唯一的用例 ID 和便于阅读的名称。复制为新用例时两者都调整      |
+| `groupId`、`tags` | 可选。用于流程图分组和搜索，例如 `navigation` 和 `["首页","帮助"]`  |
+| `action`          | 指定 `sceneId` 与 `actionId`，对应已保存的主操作                    |
+| `inputs`          | 可选的主操作参数，例如 `{"keyword":"退款"}`。运行时输入可覆盖默认值 |
+| `sceneId`         | 可选的本轮 Mock 场景。连接当前 App 调试时省略此项会沿用当前激活环境 |
+| `setup`           | 需要登录、切换账号或进入起始页时，按顺序引用前置操作并传入参数      |
+| `expect`          | 至少一项业务断言，按实际行为选择 `http`、`ws`、`ui`                 |
+| `events`、`mock`  | 按需声明关联推送，或使用本轮状态机模拟保存后重新查询的结果          |
+
+**第 2 步，登记用例。** 已有 `tests/index.json` 时，只往其中的 `cases` 数组追加下面的对象。保留其他用例、版本、`launch`、`suites` 和迁移信息。
+
+```json
+{ "id": "help_visible", "file": "help_visible.json" }
+```
+
+首次建库时，确认没有旧 `tests.json` 和现有清单。完成第 1 步后创建 `tests/index.json`，最小内容如下。
+
+```json
+{
+  "version": 1,
+  "testVersion": 2,
+  "cases": [{ "id": "help_visible", "file": "help_visible.json" }],
+  "suites": []
+}
+```
+
+`version: 1` 是测试目录格式，`testVersion` 是用例格式。`file` 只填文件名，使用英文字母、数字、下划线或短横线加 `.json`。`id` 必须与文件内完全一致。清单和各资源均使用严格 JSON，避免注释和尾逗号。
+
+**第 3 步，校验新增结果。** 在「单条调试」点「刷新」，按名称或 ID 查找 `help_visible`。再加一条时复制[接口与页面用例](example/tests/cases/help_mocked.json)到 `tests/cases/help_mocked.json`，替换两处场景引用和接口信息，追加 `{"id":"help_mocked","file":"help_mocked.json"}`，再次刷新。对照[完整清单](example/tests/index.json)核对两条映射。
+
+修改已有用例时直接编辑映射指向的文件。更换 ID 时同步更新清单和引用它的套件。删除时先移除套件引用和清单映射，再移除对应文件。若 `tests/` 已有内容却缺少清单，先找回原映射，避免遗漏旧用例。
+
+### 已有旧版配置
+
+在受信任工作区进入「单条调试」或启动独立测试中心会尝试将 `tests.json` 和可选的 `suites.json` 迁移为目录库。迁移完成后以 `tests/index.json` 为准，保留旧文件用于回滚。仍使用旧 v2/v3 时，将单个用例对象追加到原 `tests.json` 的 `tests` 数组。
+
+迁移失败时查看具体提示，核对重复 ID、套件成员、前置操作和主操作。旧 `workflowId` 需要能唯一对应到健康的 Scene action。修复后点击「修复后重试迁移」。也可以用已构建的 CLI 执行 `migrate-tests --project DIR --mode preview`，核对后再用 `--mode apply`。
+
+## 设计断言
+
+用例执行前会应用本轮 HTTP 环境并运行 `setup`。主操作开始前重新划定网络观察范围。准备过程中的成功请求和历史记录不能满足本轮网络断言。
+
+| 目标           | 写法和检查点                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 确认发对请求   | `expect.http[].match` 限定方法、主机、路径。用 `requestJson` 校验 App 发出的原始请求字段                                     |
+| 检查实际响应   | 分开写 `status`、`mocked` 和 `responseJson`。例如 `{"/data/title":"帮助中心"}` 从 JSON 正文读取嵌套字段                      |
+| 关联同一条数据 | HTTP 断言用 `extract` 提取 `{"articleId":"/response/body/data/id"}`，后续使用 `${vars.articleId}` 限定消息或页面行           |
+| 判断 WS 消息   | `expect.ws` 可按 URL、方向、`contains`、`json` 和 `outcome` 匹配。来源可填 `original`、`replaced`、`dropped`、`synthetic`    |
+| 判断页面       | `expect.ui` 使用稳定选择器。出现用 `visible`，消失用 `absent`，可以点击用 `actionable`，精确文字用 `text_equals` 配合 `text` |
+| 控制等待       | `timeoutMs` 限制最长等待，`stableForMs` 可要求 UI 状态连续保持一段时间                                                       |
+
+**如何写失败路径。** 复制 `help_mocked` 为 `help_unavailable`，换成返回 503 的场景，保留 `mocked: true`，将 `status` 改为 `503`。把成功标题断言改成业务定义的错误字段和错误页 Key，在清单中登记。应用正确展示预期错误时，这条测试可以通过。
+
+**何时使用 v3。** 普通单动作在 `testVersion` 2 和 3 都可用。需要分阶段等待、精确请求次数、同一帧组合 UI 断言或热重启时，使用 v3 的 `steps` 编排，移除该用例顶层的 `action`。例如在唯一提交动作 `confirm.dispatch` 后等待回执，在回执 `accepted.passed` 后检查对应行。`count.exactly` 用于约束次数，`uiGroups` 用于在同一祖先快照里核对多个字段。含 `runtime` 热更新步骤的用例交给独立运行器。
+
+## 单条调试
+
+1. 连接目标 Flutter Debug App，进入用例要求的起始页，确认待验证的结果还没有出现。有登录前提时核对账号。需要本轮 HTTP 或 WS 证据时，确认对应客户端或订阅已接入。
+2. 打开「测试 → 单条调试」，点击「刷新」，选择用例并核对操作来源，按需填参数。单击「运行测试」。本轮使用冻结的定义和设备锁，等运行结束再调整环境。
+3. 查看运行 ID、步骤、断言和清理结果。`applied` 表示环境已同步，`completed` 表示操作步骤已完成。用例全部通过的状态是 `passed`。
+4. 若需要中止，点击「取消测试」并等待清理结果。断线后先查本轮 UI 和请求，连接恢复后按提示「恢复测试环境」。清理只恢复测试环境，已发生的业务提交需要单独核对。
+
+## 独立测试中心与批次
+
+独立运行器按套件启动专用 Flutter Debug 入口，适合需要控制启动请求、隔离数据、连续回归或查看历史报告的项目。只在当前 App 调试一条用例时，使用上一节的入口即可。
+
+### 接入和登记套件
+
+1. **准备入口。** 使用已接入 runner 的 Debug 入口替换[完整清单](example/tests/index.json)中 `launch.entry` 的 `lib/pilot_debug.dart`。多包项目通过 `launch.flutterRoot` 指定 Flutter 包，`entry` 相对该包。入口应在业务启动前等待运行器握手，装配测试传输、存储和权限夹具，再启动业务。可参考 Flutter Pilot 源码中的 `examples/flutter/lib/pilot_debug_example.dart` 和 `pilot_debug_dio.dart`。
+2. **准备数据。** 为启动、登录、页面访问和懒加载客户端准备实际需要的规则。公共环境放在 `launch.commonScenes` 或套件的 `commonScenes`。用例之间按 `runId` 隔离业务存储。独立传输在规则缺失时报告 `missing_mock`，原生 SDK、WebView 或其他 isolate 的流量需分别接入验证。
+3. **准备套件。** 确认已登记 `help_mocked`，复制[导航冒烟套件](example/tests/suites/navigation_smoke.json)到 `tests/suites/navigation_smoke.json`。在正式清单补齐 `launch` 和 `suites` 中的 `{"id":"navigation_smoke","file":"navigation_smoke.json"}`。已有套件直接在它的 `cases` 数组中按运行顺序添加用例 ID。示例只运行带显式 Mock 的 `help_mocked`。`betweenCases: "hot_restart"` 表示例间热重启。
+4. **选择设备。** iOS 批次使用唯一名为 `Flutter Pilot Test` 的专用模拟器，启动后按完整 UDID 指定。普通权限分支由宿主逐例设置测试夹具，真实系统弹窗需满足首次授权条件。
+5. **运行并查看流程。** 打开独立测试中心，在业务流程图按名称、用例 ID、分组、标签、直接引用的 Scene ID、Action ID 或所属套件 ID 查找，选节点查看共享操作与关联用例。选择套件或指定套件环境单跑。多选按选择顺序排队。按批次 ID 跟踪运行，关闭页面后已派发的批次仍可继续。
+
+### 通过终端使用
+
+在已构建的 Flutter Pilot 仓库根目录执行。将 `DIR` 换成宿主项目根目录的绝对路径，`DEVICE` 换成 `flutter devices` 显示的专用设备 ID，含空格的路径保留引号。先列出定义。后两条可按需选择启动网页中心或直接运行套件。
+
+```sh
+node dist/pilot-debug.mjs list --project "DIR"
+node dist/pilot-debug.mjs center --project "DIR" --device "DEVICE"
+node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device "DEVICE"
+```
+
+中心在线时 `run` 可能先返回 `queued`。用同一项目参数执行 `status ID`、`report ID` 或 `cancel ID`，其中 `ID` 是返回的批次 ID。指定了自定义报告目录时查询也带上相同的 `--reports`。
+
+## 报告与故障排查
+
+单条调试在工作台查看运行结果。流程图选中用例后可看历史通过率和平均耗时，选择套件会缩小统计范围。通过率按通过次数除以通过与失败次数之和计算，平均耗时只统计其中有耗时记录的运行。独立测试中心按执行实例查历史，先看首个失败步骤，再沿时间线核对请求、消息、断言和清理。批次默认保存到 `.flutter-pilot/reports/<批次 ID>/`，打开 `report.html` 查看汇总，`batch.json` 与逐例 JSON 保存结构化结果。需要 Flutter 检查点截图时，在 `launch` 加入 `"reportScreenshots": true`，使用合成数据并留意截图中的可见内容。
+
+| 状态        | 怎么处理                                                   |
+| ----------- | ---------------------------------------------------------- |
+| `passed`    | 查看本轮实际验证到的断言和证据                             |
+| `failed`    | 对照失败断言的预期和本轮结果，检查业务数据、定位和时间范围 |
+| `error`     | 检查接入、配置引用、执行步骤及环境清理                     |
+| `cancelled` | 检查取消前已经执行的步骤和清理结果                         |
+| `uncertain` | 操作可能已发出。先核对页面与本轮业务结果，避免重复提交     |
+
+| 现象                        | 优先检查                                                                                              |
+| --------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 列表中没有新用例            | 是否只改了 `docs/example/`，正式清单是否有映射，ID、文件名和 JSON 是否匹配，是否已刷新                |
+| 导入后提示找不到操作        | 按导入后的 Scene ID 更新用例，再检查操作 ID、`targets` 和 `call` 依赖                                 |
+| VM 连接成功却没有 HTTP 记录 | 采集开关、当前会话、实际 Dio 实例。首请求可能早于注入或惰性客户端扫描，接入后重新触发可重复的读取请求 |
+| 规则已应用却未命中          | 看本轮实际原始请求，逐项核对方法、主机、路径、请求字段、优先级、单条开关和当前激活场景                |
+| `401` 后重复刷新            | 停止触发，检查首次漏掉的登录、令牌刷新或后续初始化接口，再补相应规则                                  |
+| `missing_mock`              | 看独立报告中的阶段和候选规则，核对启动、认证和后台请求所需的公共场景                                  |
+| 等待超时或点不到            | 查看失败步骤、当前页面、Key 唯一性、滚动区域、键盘、禁用和遮挡状态                                    |
+| 模拟推送无效果              | 检查 URL、连接是否重建、订阅时机、实际消息格式，以及业务 ID 是否属于本轮                              |
+| 配置已改，运行仍用旧数据    | 先结束当前运行，再重载 Scene。出现 `runtime.stale` 时按诊断修复清单、规则或正文引用                   |
+
+## 通过 MCP 使用
+
+在受信任项目的工作台进入「MCP」，开启服务，选择客户端并执行「一键适配」。确认客户端加载了 `flutter-pilot`。查功能时可以离线读取 `capabilities`、同名工具 Prompt 和 `get_usage_guide` 的 `overview`、`http`、`ws`、`ui`、`workflow`、`screenshot` 主题。执行前先用 `list_sessions` 确认项目和设备。
+
+| 任务                 | 常用工具顺序                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| 找到正确的目标和定义 | `list_sessions` → `get_network_status` → `list_scenes` → `list_scene_actions`                 |
+| 修改或关闭 Mock      | 保存 Scene 文件 → `reload_rules` → `activate_scene`，结束时用 `deactivate_scene` 或恢复原场景 |
+| 查本轮 HTTP 或 WS    | `get_requests` → `get_request`，或 `get_ws_connections` → `get_ws_messages`                   |
+| 执行已有操作         | `run_scene_action` → `get_scene_action_run`，需要停止时 `cancel_scene_action_run`             |
+| 调试当前 App 的用例  | `list_tests` → `run_test` → `get_test_run`，需要停止时 `cancel_test_run`                      |
+| 独立套件             | `list_debug_tests` → `run_debug_suite` → `get_debug_batch`                                    |
+| 查看画面或更新代码   | `take_screenshot`、`hot_reload`、`hot_restart`，按目标单独使用                                |
+
+### 可直接交给 Agent 的任务示例
+
+> 读取当前项目的 .flutter-pilot/docs/README.md，先找已有的帮助页操作和实际 Flutter Key。按本项目的接口协议新增一条帮助页测试，验证本轮 HTTP Mock、标题字段和页面文字。登记到已有清单，保留其他用例，先校验引用并列出改动。
+
+> 在当前 Debug 会话从首页运行一次 help_mocked。记录运行 ID，等待终态，给出本轮请求、Mock 命中、页面标题和清理结果。若结果未确认，先核对业务状态。
+
+## 项目文件速查
+
+**手册更新。** 安装或升级后，扩展首次初始化宿主项目时同步当前安装包里的手册和示例。打开「使用手册」或启动独立测试中心也会检查内容。发现同名文件有差异时，先按原目录结构保存到 `docs/backups/<批次 ID>/`，再替换为随包版本。团队补充说明可另存为 `docs/team.md`。
+
+**SQLite 缓存。** 宿主的 JSON 文件保存正式定义。独立测试中心在本机用户目录 `~/.flutter-pilot/test-index/` 缓存完整用例和文件指纹、执行摘要。重新打开时按文件信息检查缓存，运行前重新读取正式配置。需要重建缓存时关闭中心后移走对应缓存文件，再次启动。报告原件保存在项目或指定报告目录。用例中只放合成数据，秘密通过运行时输入。
+
+以下路径均相对 `.flutter-pilot/`。
+
+| 路径                                                | 用途                                                                   |
+| --------------------------------------------------- | ---------------------------------------------------------------------- |
+| `docs/README.md`、`docs/example/`                   | 本手册和参考模板。随当前安装版本同步，差异文件先备份到 `docs/backups/` |
+| `project.json`、`launch.json`                       | 项目标识、连接与设置，IDE 命名启动配置                                 |
+| `scenes/index.json`                                 | `version: 2` 的场景目录，按 `id` 找到 `directory`                      |
+| `scenes/<目录>/scene.json`                          | 场景名称、HTTP / WS 规则、动作的文件映射及顺序                         |
+| `scenes/<目录>/targets.json`                        | 本场景共享的控件别名与选择器                                           |
+| `scenes/<目录>/http/`、`ws/`、`actions/`、`bodies/` | 各规则、操作和正文资源。每条规则或操作各占一个文件                     |
+| `tests/index.json`                                  | `cases` 和 `suites` 映射、用例格式版本及独立批次 `launch`              |
+| `tests/cases/`、`tests/suites/`                     | 正式用例和套件，每个 JSON 存一项                                       |
+| `reports/`                                          | 本地独立批次结果、时间线与可选截图                                     |
+
+手工修改 `scenes/` 后重载规则，修改 `tests/` 后刷新测试列表。导入交换包后，后续修改请落在正式目录。分享示例时使用合成数据，保留稳定的业务 ID，将运行时凭据、VM 认证地址和临时会话 ID 留在本机。

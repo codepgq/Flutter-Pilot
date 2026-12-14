@@ -70,6 +70,8 @@ export function TestPanel({
 }) {
   const data = state.tests;
   const tests = data?.catalogue?.tests ?? [];
+  const [filter, setFilter] = useState('');
+  const [shown, setShown] = useState(100);
   const [selected, setSelected] = useState('');
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const test = tests.find((item) => item.id === selected);
@@ -141,6 +143,11 @@ export function TestPanel({
     state.busy ||
     connected ||
     !!data?.cleanupPending?.length;
+  const matches = tests.filter((item) =>
+    [item.name, item.id].some((v) => v.toLowerCase().includes(filter.trim().toLowerCase())),
+  );
+  const visible = new Set(matches.slice(0, shown).map((t) => t.id));
+  if (selected) visible.add(selected);
   return (
     <div className="workflows-page business-tests">
       {quick && (
@@ -249,9 +256,21 @@ export function TestPanel({
             <button onClick={() => send('tests.open')} disabled={state.busy}>
               打开测试配置
             </button>
+            <button onClick={() => send('tests.manual')} disabled={state.busy}>
+              使用手册
+            </button>
           </div>
         </div>
-        {data?.error && <p role="alert">{data.error}</p>}
+        {data?.error && (
+          <div role="alert">
+            <p>{data.error}</p>
+            {data.error.startsWith('测试用例自动迁移失败') && (
+              <button onClick={() => send('tests.refresh')} disabled={state.busy}>
+                修复后重试迁移
+              </button>
+            )}
+          </div>
+        )}
         {!!data?.cleanupPending?.length && (
           <p role="alert">
             上次测试环境未完整恢复。连接恢复后可重试清理。
@@ -260,9 +279,7 @@ export function TestPanel({
             </button>
           </p>
         )}
-        {!tests.length && !data?.error && (
-          <p>暂无测试。让 Agent 引用 Scene 中已保存的操作，补充本轮请求与业务结果断言。</p>
-        )}
+        {!tests.length && !data?.error && <p>暂无测试。打开「使用手册」，按指南创建第一条用例后刷新。</p>}
         {!!tests.length && (
           <>
             {test && (
@@ -278,6 +295,17 @@ export function TestPanel({
               <div className="workflow-fields">
                 <label>
                   测试用例
+                  {tests.length > 100 && (
+                    <input
+                      aria-label="筛选调试用例"
+                      placeholder="按名称或 ID 搜索"
+                      value={filter}
+                      onChange={(e) => {
+                        setFilter(e.target.value);
+                        setShown(100);
+                      }}
+                    />
+                  )}
                   <select
                     aria-label="选择测试"
                     value={selected}
@@ -289,6 +317,7 @@ export function TestPanel({
                   >
                     <option value="">选择要调试的用例</option>
                     {groups
+                      .map((g) => ({ ...g, cases: g.cases.filter((t) => visible.has(t.id)) }))
                       .filter((group) => group.cases.length)
                       .map((group) => (
                         <optgroup key={group.label} label={group.label}>
@@ -301,6 +330,9 @@ export function TestPanel({
                       ))}
                   </select>
                 </label>
+                {matches.length > shown && (
+                  <button onClick={() => setShown(shown + 100)}>再显示 100 条</button>
+                )}
                 {action &&
                   Object.entries(action.inputs ?? {}).map(([key, spec]) => (
                     <label key={`${test?.id}:${key}`}>

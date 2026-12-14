@@ -1,5 +1,7 @@
 (() => {
   const vscode = acquireVsCodeApi();
+  globalThis.pilotCenterOpenSource = (sceneId, actionId) =>
+    vscode.postMessage({ type: 'pilot.center.source', path: sceneId, actionId });
   const pending = new Map();
   let next = 0;
   window.addEventListener('message', ({ data }) => {

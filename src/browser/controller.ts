@@ -335,7 +335,7 @@ export class BrowserController extends EventEmitter {
       if (archived?.tool === tool) return structuredClone(archived.result);
     }
     const c = this.context(args.target);
-    if (tool === 'list_tests') return c.tests.list();
+    if (tool === 'list_tests') return c.tests.list(args.offset, args.limit);
     if (tool === 'get_test_run')
       return {
         ...c.tests.get(args.runId),

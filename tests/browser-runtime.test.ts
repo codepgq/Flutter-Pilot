@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { BrowserDependencies } from '../src/browser/dependencies';
 import { BrowserWorkerClient } from '../src/browser/client';
 import { BrowserController } from '../src/browser/controller';
+import { TestController, type TestHost } from '../src/testing/controller';
+import { TestStore } from '../src/testing/store';
 import { BrowserError, browserMcpTools, browserUrl } from '../src/browser/protocol';
 import { matchesHttp, patchRequest, selectHttp, bodySnapshot, bodyLimit } from '../src/browser/http';
 import { BrowserSockets } from '../src/browser/websocket';
@@ -162,6 +164,38 @@ it('status and construction never create dependency state or start a Worker', as
     code: 'BROWSER_NOT_PREPARED',
   });
   await controller.dispose();
+});
+it('pages list_tests for a browser target using the shared Test Case catalogue', async () => {
+  root = await mkdtemp(join(tmpdir(), 'pilot-browser-tests-'));
+  const controller = new BrowserController({
+    project: { projectId: 'project', workspacePath: root },
+    rulesDirectory: root,
+    storage: join(root, 'private'),
+    resources: join(process.cwd(), 'resources/browser'),
+    workerPath: 'missing',
+  });
+  const store = new TestStore(root);
+  const tests = ['a', 'b'].map((id) => ({
+    id,
+    name: id,
+    action: { sceneId: 'operations', actionId: 'submit' },
+    expect: { http: [{ id: 'request', match: { method: 'POST' } }] },
+  }));
+  await writeFile(store.file, JSON.stringify({ version: 2, tests }));
+  const target = { runtimeId: 'context', generation: 1 };
+  const catalogue = new TestController(store, {} as TestHost);
+  (controller as any).contexts.set(target.runtimeId, { state: target, tests: catalogue });
+  const running = vi.spyOn(controller.worker, 'running', 'get').mockReturnValue(true);
+  try {
+    await expect(controller.execute('list_tests', { target, offset: 1, limit: 1 })).resolves.toMatchObject({
+      totalTests: 2,
+      tests: [{ id: 'b' }],
+    });
+  } finally {
+    running.mockRestore();
+    (controller as any).contexts.clear();
+    await controller.dispose();
+  }
 });
 it('dependency preparation respects already cancelled signals and permits explicit retry', async () => {
   root = await mkdtemp(join(tmpdir(), 'pilot-browser-deps-'));

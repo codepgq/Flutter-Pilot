@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "scenes": [
+    {
+      "id": "example_navigation",
+      "name": "示例 · 页面导航",
+      "httpRules": [],
+      "wsRules": [],
+      "targets": {
+        "helpButton": { "source": "flutter", "key": "home.helpButton" }
+      },
+      "actions": [
+        {
+          "id": "open_help",
+          "name": "从首页打开帮助页",
+          "description": "从首页开始，点击帮助按钮，进入帮助页。无需 Mock 和输入参数。",
+          "steps": [
+            {
+              "id": "ready",
+              "type": "wait_for_widget",
+              "target": "helpButton",
+              "state": "actionable",
+              "timeoutMs": 10000
+            },
+            { "id": "open", "type": "tap", "target": "helpButton" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "example_help_api",
+      "name": "示例 · 帮助接口成功",
+      "httpRules": [
+        {
+          "id": "help_success",
+          "name": "返回帮助标题",
+          "enabled": true,
+          "priority": 100,
+          "match": { "method": "GET", "host": "api.example.test", "path": "/v1/help" },
+          "mock": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body": "{\"data\":{\"title\":\"帮助中心\"}}"
+          }
+        }
+      ],
+      "wsRules": []
+    }
+  ]
+}

@@ -856,6 +856,8 @@ test('业务测试支持一键回归、运行互斥与查看汇总报告', async
   await show({ running: false, message: '使用专用模拟器，完成后自动打开报告' });
   await page.getByRole('button', { name: /^测试/ }).click();
   await expect(page.locator('optgroup[label="业务测试"] option')).toHaveCount(1);
+  await page.getByRole('button', { name: '使用手册' }).click();
+  expect(await messages(page)).toContainEqual(expect.objectContaining({ action: 'tests.manual' }));
   await expect(page.getByText('1 个套件 · 3 条用例 · 共执行 3 次')).toBeVisible();
   await page.getByRole('button', { name: '功能验证' }).click();
   await expect(page.getByText('3 个套件 · 3 条用例 · 共执行 6 次')).toBeVisible();

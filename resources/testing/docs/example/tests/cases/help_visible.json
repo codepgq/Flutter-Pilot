@@ -1,0 +1,17 @@
+{
+  "id": "help_visible",
+  "name": "从首页打开帮助页后显示帮助内容",
+  "groupId": "navigation",
+  "tags": ["首页", "帮助"],
+  "action": { "sceneId": "example_navigation", "actionId": "open_help" },
+  "expect": {
+    "ui": [
+      {
+        "id": "help_content",
+        "selector": { "source": "flutter", "key": "help.content" },
+        "state": "visible",
+        "timeoutMs": 10000
+      }
+    ]
+  }
+}

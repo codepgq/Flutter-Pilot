@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "testVersion": 2,
+  "cases": [
+    { "id": "help_visible", "file": "help_visible.json" },
+    { "id": "help_mocked", "file": "help_mocked.json" }
+  ],
+  "launch": { "version": 1, "entry": "lib/pilot_debug.dart" },
+  "suites": [{ "id": "navigation_smoke", "file": "navigation_smoke.json" }]
+}

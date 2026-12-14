@@ -435,6 +435,54 @@ describe('Scene 操作与业务测试扩展整合', () => {
     });
     expect(fake.launchConfigurations[0]).not.toHaveProperty('deviceId');
   });
+  it('saves project cases through MCP and rejects stale or duplicate writes', async () => {
+    const descriptor = await enable();
+    await saveScenes();
+    const definition = {
+      id: 'created',
+      name: '新建用例',
+      action: { sceneId: 'operations', actionId: 'submit' },
+      expect: { http: [{ id: 'sent', match: { method: 'POST' } }] },
+    };
+    const saved = await call(descriptor, 'save_test', { definition });
+    const first = (await call(descriptor, 'list_tests')).tests[0];
+    expect(first).toMatchObject({ id: 'created', revision: saved.revision });
+    expect(saved.revision).toMatch(/^[a-f0-9]{64}$/);
+    await expect(call(descriptor, 'save_test', { definition })).rejects.toMatchObject({
+      code: 'EDIT_CONFLICT',
+    });
+    const changed = await call(descriptor, 'save_test', {
+      definition: { ...definition, name: '更新后的用例' },
+      revision: first.revision,
+    });
+    expect(changed.file).toBe(saved.file);
+    await expect(
+      call(descriptor, 'save_test', { definition, revision: first.revision }),
+    ).rejects.toMatchObject({ code: 'EDIT_CONFLICT' });
+    expect((await call(descriptor, 'list_tests')).tests[0].name).toBe('更新后的用例');
+  });
+  it('pages MCP results without truncating the workbench or enabling suites on a tests-only project', async () => {
+    const descriptor = await enable();
+    await saveScenes();
+    const tests = ['one', 'two', 'three'].map((id) => ({
+      id,
+      name: id,
+      action: { sceneId: 'operations', actionId: 'submit' },
+      expect: { http: [{ id: 'sent', match: { method: 'POST' } }] },
+    }));
+    const root = await realpath(join(fake.workspace, '.flutter-pilot'));
+    fake.panels.at(-1).receive({ action: 'tests.manual' });
+    await vi.waitFor(() => expect(fake.shownDocuments).toContain(join(root, 'docs/README.md')));
+    await writeFile(join(root, 'tests.json'), JSON.stringify({ version: 2, tests }));
+    expect((await call(descriptor, 'list_tests')).files.tests).toBe(join(root, 'tests.json'));
+    await message('tests.refresh');
+    const page = await call(descriptor, 'list_tests', { offset: 1, limit: 1 });
+    expect(page).toMatchObject({ totalTests: 3, tests: [{ id: 'two' }] });
+    expect(page.files.tests).toBe(join(root, 'tests/index.json'));
+    expect((await call(descriptor, 'get_network_status')).files.tests).toBe(page.files.tests);
+    expect(latest().state.tests.catalogue.tests).toHaveLength(3);
+    expect(latest().state.tests.quick).toBeUndefined();
+  });
   it('discovers Scene actions, ignores legacy files, and opens scenes for repair', async () => {
     const descriptor = await enable();
     const legacy = join(fake.workspace, '.flutter-pilot', 'workflows.json');

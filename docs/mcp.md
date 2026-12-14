@@ -168,6 +168,7 @@ Agent 的可调用能力由 `tools/list` 提供，Prompts 是可选的使用指�
 | 工具                                          | 行为                                                                                                          |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `list_scene_actions` / `list_tests`           | 查询已加载 Scene 操作 / 测试定义和路径，不要求 VM 在线                                                        |
+| `save_test` | 在受信任本机项目写入单个用例，新增省略 revision，更新时按 list_tests 返回的 revision 检查冲突 |
 | `run_scene_action` / `run_test`               | 接受 `sessionId`、`sceneId` + `actionId` / `testId`、可选字符串 `inputs` 和 `backend`，显式启动并返回 `runId` |
 | `get_scene_action_run` / `get_test_run`       | 接受 `sessionId`、`runId`，只读查询进度、步骤与证据                                                           |
 | `cancel_scene_action_run` / `cancel_test_run` | 接受 `sessionId`、`runId`，停止后续动作，等待当前动作结束和资源释放                                           |
@@ -362,6 +363,10 @@ MCP 配置和 stdio 连接不需要 macOS 钥匙串。隔离 IDE 验收可能触
 
 ## 独立浏览器运行时
 
+`save_test` 接收 `sessionId` 和完整单条 `definition` 对象。新库默认 v2，可传 `testVersion: 3`。对已有目录按清单版本校验，旧文件先迁移。更新同 ID 时携带读取时的 `revision`，冲突后重读合并。成功返回 `id`、`file`、新 `revision`，执行另调 `run_test`。
+
+首次编写用例可阅读宿主的 `.flutter-pilot/docs/README.md`。list_tests 返回 files.tests 指向 tests/index.json 时按 cases 映射读取单例。工作台支持自动迁移和业务流程图，失败后按[测试指南](testing.md#流程图和用例迁移)修复引用并预览。
+
 Web 业务测试继续使用 `tests.json` v2 与 `run_test`，固定 Page target。setup、主动作与临时 Mock 使用同一冻结快照；主流程按 Worker 源时钟建立 HTTP/WS 观察边界，排除旧在途、setup 和其他页面记录。HTTP 断言支持原始请求、响应 JSON、mocked、ruleId，提取 orderId 后关联 WS 与最终 UI。运行证据包含目标、定义指纹、规则与业务 ID；清理结束后才暴露终态。清理失败保留 `cleanupPending` 并阻止新运行，`cancel_test_run` 重试清理，不重跑动作。只有 passed 代表测试通过，仍须说明 Mock 夹具范围。
 
 Web WS/WSS 在 Page 创建时安装路由；`get_ws_connections` 返回准确 Context/Page/connectionId，`get_ws_messages` 列摘要，`get_browser_ws_message` 读原始/有效正文。复用 Scene `wsRules` 的优先级、方向、replace/drop；`send_ws_message` 经真实连接和 outbound 规则，`inject_ws_message` 仅投递页面并标记 synthetic。submitted 不代表业务确认；取消、断线不重发。vite-hmr 子协议及常见开发端点不算业务连接；二进制和超过 256 KiB 内容不编辑，关闭采集暂停该域 Mock，重新开启不补抓旧消息。
@@ -381,3 +386,5 @@ HTTP direct 使用 Chromium 请求和响应拦截，保留真实 OPTIONS/CORS/TL
 `run_debug_suite` 与 CLI、测试中心共用设备预检。iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。
 
 关闭 IDE 的 Flutter 测试批次不经 MCP 的 `run_test`。用终端的 `pilot-debug` 或本机宿主测试中心运行；在线本机项目可调用 `list_debug_tests`、`run_debug_suite`、`get_debug_batch`、`cancel_debug_batch` 控制同一批次执行器；关闭 MCP 不会停止已经派发的批次。独立入口、v3 步骤与覆盖边界见[独立 Debug runner](testing.md#独立-debug-runner终端和宿主测试中心)。`list_tests` 可查 v2/v3 和关联动作；已有运行目标继续用 `run_test`，显式 `runtime` 热更新步骤只由独立 runner 执行。
+
+测试列表工具 list_tests、list_debug_tests 支持 offset 和 limit（1–200）。按 totalTests 翻页，独立测试还提供 totalSuites。旧库自动迁移失败的处理步骤见[测试规范](testing.md)。

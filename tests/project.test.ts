@@ -1,8 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openProjectBinding } from '../src/project';
+import { ensureProjectDocs, openProjectBinding } from '../src/project';
+import { TestStore } from '../src/testing/store';
+import { readDebugProject, debugSelection } from '../src/testing/debug-runner';
+import { SceneStore } from '../src/scenes';
+import { compileSceneAction } from '../src/workflows/model';
 
 let root: string;
 let workspace: string;
@@ -147,8 +162,106 @@ describe('project-local identity and configuration', () => {
       Array.from({ length: 8 }, () => openProjectBinding(workspace, legacy)),
     );
     expect(new Set(bindings.map((binding) => binding.projectId)).size).toBe(1);
-    const { readdir } = await import('node:fs/promises');
-    expect((await readdir(bindings[0].directory)).sort()).toEqual(['launch.json', 'project.json', 'scenes']);
+    expect((await readdir(bindings[0].directory)).sort()).toEqual([
+      'docs',
+      'launch.json',
+      'project.json',
+      'scenes',
+    ]);
+    expect((await readdir(join(bindings[0].directory, 'docs'))).sort()).toEqual(['README.md', 'example']);
+  });
+
+  it('keeps the guide out of the live catalogue and validates both documented installation paths', async () => {
+    const { directory } = await openProjectBinding(workspace, legacy, { deferScenes: true });
+    const sample = join(directory, 'docs/example');
+    const guide = await readFile(join(directory, 'docs/README.md'), 'utf8');
+    for (const [, path] of guide.matchAll(/\]\((example\/[^)]+)\)/g))
+      expect((await lstat(join(directory, 'docs', path))).isFile()).toBe(true);
+    const snippets = [...guide.matchAll(/```json\n([\s\S]*?)\n```/g)].map((match) => JSON.parse(match[1]));
+    const mapping = snippets.find((item) => item.file);
+    const minimal = snippets.find((item) => item.testVersion);
+    const search = snippets.find((item) => item.id === 'search_help');
+    const tests = new TestStore(directory);
+    expect((await tests.read()).tests).toEqual([]);
+    const scenes = new SceneStore(directory, legacy);
+    await scenes.load();
+    expect(scenes.listScenes().total).toBe(0);
+    const bundle = await json(join(sample, 'scene-package.json'));
+    const [sceneId, mockId] = await scenes.importPackage(bundle);
+    await cp(join(sample, 'tests/cases'), join(directory, 'tests/cases'), { recursive: true });
+    const caseFile = join(directory, 'tests/cases/help_visible.json');
+    const value = await json(caseFile);
+    value.action.sceneId = sceneId;
+    await writeFile(caseFile, JSON.stringify(value));
+    expect(minimal.cases).toEqual([mapping]);
+    await writeFile(join(directory, 'tests/index.json'), JSON.stringify(minimal));
+    const [test] = (await tests.read()).tests;
+    expect(test.id).toBe(mapping.id);
+    const snapshot = await scenes.prepareSnapshot([test.action], null);
+    const compiled = compileSceneAction(snapshot, test.action.sceneId, test.action.actionId, {});
+    expect(compiled.steps.map((step) => step.tool)).toEqual(['wait_for_widget', 'tap']);
+    expect(compiled.steps[1].args.selector).toMatchObject({ source: 'flutter', key: 'home.helpButton' });
+    const mockedFile = join(directory, 'tests/cases/help_mocked.json');
+    const mocked = await json(mockedFile);
+    expect(mocked.action.sceneId).toBe(bundle.scenes[0].id);
+    expect(mocked.sceneId).toBe(bundle.scenes[1].id);
+    mocked.action.sceneId = sceneId;
+    mocked.sceneId = mockId;
+    await writeFile(mockedFile, JSON.stringify(mocked));
+    await cp(join(sample, 'tests/index.json'), join(directory, 'tests/index.json'));
+    await cp(join(sample, 'tests/suites'), join(directory, 'tests/suites'), { recursive: true });
+    const [, registered] = (await tests.read()).tests;
+    const environment = await scenes.prepareSnapshot([registered.action], registered.sceneId);
+    const rule = environment.scenes.find((scene) => scene.id === mockId)!.httpRules[0];
+    expect(rule.enabled).toBe(true);
+    const title = JSON.parse(rule.mock!.body).data.title;
+    expect(registered.expect.http).toMatchObject([
+      { match: rule.match, status: rule.mock!.status, mocked: true, responseJson: { '/data/title': title } },
+    ]);
+    expect(registered.expect.ui).toMatchObject([{ state: 'text_equals', text: title }]);
+    await mkdir(join(workspace, 'lib'));
+    await writeFile(join(workspace, 'lib/pilot_debug.dart'), 'void main() {}');
+    const project = await readDebugProject(workspace);
+    expect(debugSelection(project.config, project.tests, { suite: 'navigation_smoke' }).cases).toMatchObject([
+      { testId: registered.id },
+    ]);
+
+    const navigation = bundle.scenes[0];
+    navigation.targets.searchInput = { source: 'flutter', key: 'help.search' };
+    navigation.targets.searchSubmit = { source: 'flutter', key: 'help.submit' };
+    navigation.actions.push(search);
+    const [searchScene] = await scenes.importPackage(bundle);
+    const actions = await scenes.prepareSnapshot([{ sceneId: searchScene, actionId: search.id }]);
+    const steps = compileSceneAction(actions, searchScene, search.id, { keyword: '退款' }).steps;
+    expect(steps.map((step) => step.tool)).toEqual([
+      'wait_for_widget',
+      'enter_text',
+      'hide_keyboard',
+      'wait_for_widget',
+      'tap',
+    ]);
+    expect(steps[1].args.text).toBe('退款');
+  });
+
+  it('restores missing templates on reopen, preserves edits and rejects external example paths', async () => {
+    const { directory } = await openProjectBinding(workspace, legacy);
+    const guide = join(directory, 'docs/README.md');
+    const template = join(directory, 'docs/example/tests/cases/help_visible.json');
+    await writeFile(guide, 'custom guide');
+    await rm(template);
+    await openProjectBinding(workspace, legacy);
+    expect(await readFile(guide, 'utf8')).toBe(await readFile('resources/testing/docs/README.md', 'utf8'));
+    const backups = join(directory, 'docs/backups');
+    const [saved] = await readdir(backups);
+    expect(await readFile(join(backups, saved, 'README.md'), 'utf8')).toBe('custom guide');
+    await ensureProjectDocs(directory);
+    expect(await readdir(backups)).toEqual([saved]);
+    expect((await json(template)).id).toBe('help_visible');
+    const cases = join(directory, 'docs/example/tests/cases');
+    await rm(cases, { recursive: true });
+    await symlink(legacy, cases);
+    await expect(ensureProjectDocs(directory)).rejects.toThrow('符号链接');
+    await expect(lstat(join(legacy, 'help_visible.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it.each([

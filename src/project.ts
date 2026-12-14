@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
-import { SceneFiles, safePath } from './scene-files';
+import { basename, dirname, join } from 'node:path';
+import { SceneFiles, safePath, readText as readResource } from './scene-files';
 import { validateWebProject, type WebProject } from './discovery';
 import { suggestedLaunchProfiles } from './project-launch';
 
@@ -135,6 +135,45 @@ function serialize(value: unknown) {
   return JSON.stringify(value, null, 2) + '\n';
 }
 
+/** Sync only shipped paths. Preserve divergent copies before atomically installing the current bundle. */
+export async function ensureProjectDocs(directory: string) {
+  const source = join(__dirname, '../resources/testing/docs');
+  const files = [
+    'example/scene-package.json',
+    'example/tests/cases/help_visible.json',
+    'example/tests/cases/help_mocked.json',
+    'example/tests/suites/navigation_smoke.json',
+    'example/tests/index.json',
+    'README.md',
+  ];
+  return new SceneFiles(directory).locked(async () => {
+    const backup = 'docs/backups/' + randomUUID();
+    for (const name of files) {
+      const path = 'docs/' + name;
+      const next = await readFile(join(source, name), 'utf8');
+      const previous = await readResource(directory, path);
+      if (previous === next) continue;
+      const file = await safePath(directory, path, true);
+      if (previous === undefined) {
+        await createOnce(dirname(file), file, next);
+        if ((await readResource(directory, path)) !== next) throw new Error('手册文件已被修改：' + name);
+        continue;
+      }
+      const saved = await safePath(directory, backup + '/' + name, true);
+      await writeFile(saved, previous, { flag: 'wx', mode: 0o600 });
+      const temporary = join(dirname(file), '.docs-' + randomUUID() + '.tmp');
+      try {
+        await writeFile(temporary, next, { flag: 'wx', mode: 0o600 });
+        if ((await readResource(directory, path)) !== previous) throw new Error('手册文件已被修改：' + name);
+        await rename(temporary, file);
+      } finally {
+        await unlink(temporary).catch(() => undefined);
+      }
+    }
+    return safePath(directory, 'docs/README.md');
+  });
+}
+
 export class ProjectBinding {
   readonly file: string;
   readonly launchFile: string;
@@ -260,6 +299,7 @@ export async function openProjectBinding(
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claim.projectId)
   )
     throw new Error('旧项目存储绑定标识无效，请修复后重试');
+  await ensureProjectDocs(directory).catch((error) => console.warn('无法同步项目使用手册', error.message));
   // The IDE loads the library through SceneStore after registering the launcher.
   if (options.deferScenes) return new ProjectBinding(directory, config);
   await new SceneFiles(directory).locked(async () => {

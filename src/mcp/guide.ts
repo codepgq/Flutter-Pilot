@@ -82,7 +82,7 @@ export const sceneStorageGuide = {
   bodies: { 'bodies/response.txt': '{"data":[]}' },
   rules: [
     'list_scenes 使用 offset/limit/search；默认50、最多200。返回目录、清单路径、数量和健康状态，不读取正文。list_scene_actions 返回 targets 和 action 概要、准确文件路径，不加载 Mock 正文。',
-    'scene.json 清单只保存 ID/文件映射和顺序；每条 HTTP/WS 规则及 action 独立文件。名称、文件名与业务 ID 解耦，默认 UUID 文件名。tests.json 独立于 Scene，支持 v2 与 v3。',
+    'scene.json 清单只保存 ID/文件映射和顺序；每条 HTTP/WS 规则及 action 独立文件。名称、文件名与业务 ID 解耦，默认 UUID 文件名。tests/index.json 或旧 tests.json 独立于 Scene，支持 v2 与 v3。',
     'HTTP request/response/mock 的 bodyFile 与 body 互斥；WS action.textFile 与 text 互斥。引用只能为所属 Scene 的 bodies/<普通文件名>，UTF-8 原文，不允许越界和符号链接。空字符串允许内联。',
     '编辑后 reload_rules。保存冲突需重新读取，不覆盖外部修改；坏 Scene 禁止新激活和运行，依赖动作阻塞，其余 Scene 可用。当前快照损坏保留最后有效运行状态并标记 stale，根清单损坏保留上版目录。',
     '激活状态位于按工作区隔离的 IDE 私有存储；切换不会修改 Git 文件。摘要缓存也在私有目录，可删除重建。运行前收集所需操作、递归 call、targets 与 Mock 为不可变快照。',
@@ -201,6 +201,8 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     ],
     files: {
       scenes: '.flutter-pilot/scenes/index.json',
+      manual: '.flutter-pilot/docs/README.md',
+      testIndex: '.flutter-pilot/tests/index.json',
       tests: '.flutter-pilot/tests.json',
     },
     boundaries: [
@@ -499,19 +501,24 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     testing: {
       title: '复用 Scene 操作的 Test Case 与本轮关联断言',
       independentFlutter:
-        '关闭 IDE 使用 pilot-debug list/run/center；iOS 批次只复用唯一已启动的 Flutter Pilot Test，按完整 UDID 指定，不按用例创建或克隆模拟器。在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。保留已有目标的 run_test，两类执行入口不混用。',
+        'list_tests 和 list_debug_tests 支持 offset 和 limit（1–200），返回 totalTests，独立批次列表还返回 totalSuites。CLI list 可用 --offset 和 --limit。关闭 IDE 使用 pilot-debug list/run/center；iOS 批次只复用唯一已启动的 Flutter Pilot Test，按完整 UDID 指定，不按用例创建或克隆模拟器。在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。保留已有目标的 run_test，两类执行入口不混用。',
       independentFlutterLaunch:
-        'Monorepo 在项目根保留 .flutter-pilot 目录；suites.json 可用 flutterRoot 选子包、entry 选子包内 Debug 入口，另可设置 flavor、非秘密 dartDefines 和 startupTimeoutMs；项目与套件级 commonScenes 共同冻结，network.wsReplyRules 引用需要原连接应答的 outbound replace 规则。',
-      files: { tests: '.flutter-pilot/tests.json', scenes: '.flutter-pilot/scenes/index.json' },
+        'Monorepo 在项目根保留 .flutter-pilot 目录；目录库的 tests/index.json 在 launch 中配置启动项，旧版为 suites.json 顶层。可用 flutterRoot 选子包、entry 选子包内 Debug 入口，另可设置 flavor、非秘密 dartDefines 和 startupTimeoutMs；项目与套件级 commonScenes 共同冻结，network.wsReplyRules 引用需要原连接应答的 outbound replace 规则。',
+      files: {
+        manual: '.flutter-pilot/docs/README.md',
+        testIndex: '.flutter-pilot/tests/index.json',
+        tests: '.flutter-pilot/tests.json',
+        scenes: '.flutter-pilot/scenes/index.json',
+      },
       exampleDocument: testExample,
       authoring: [
-        '先 list_tests 获取 files.tests 准确路径，list_scene_actions(sceneId) 确认 actionId。增量保存严格 JSON {version:2,tests:[...]} 或 {version:3,tests:[...]}；有序 await 及 .dispatch/.passed 检查点、请求次数、同一快照组合 UI 只属于 v3。缺文件返回空列表，读取不创建文件，保存后无需 reload_rules。',
+        '首次编写参考宿主 .flutter-pilot/docs/README.md。save_test 接收单条 definition，新增省略 revision，更新传 list_tests 返回的该用例 revision。CLI 使用 save-test --project DIR --file FILE，可选 --revision HASH。先 list_tests 获取 files.tests 准确路径，list_scene_actions(sceneId) 确认 actionId。目录库按 tests/index.json 的 cases 和 suites 映射编辑单个文件。工作台自动迁移失败时，按提示修复引用，先 migrate-tests --mode preview 再 --mode apply。旧文件增量保存严格 JSON {version:2,tests:[...]} 或 {version:3,tests:[...]}；有序 await 及 .dispatch/.passed 检查点、请求次数、同一快照组合 UI 只属于 v3。缺文件返回空列表，读取不创建文件，保存后无需 reload_rules。',
         '用例包含 id/name/action:{sceneId,actionId}、字符串 inputs、可选 setup 子流程、sceneId 或 mock、timeoutMs、expect 和 events。每次运行校验文件并冻结定义；示例协议、URL 和 Key 为占位，必须替换为实际已验证内容。',
         'setup 显式准备登录和页面，每项 {action:{sceneId,actionId},inputs?}，登录流程必须核对账号。主流程应只提交操作，不绑定成功结果；成功、拒绝和确认取消使用各自断言。',
       ],
       fields: {
         action:
-          'action:{sceneId,actionId} 指定操作来源；外层 sceneId 选择测试 Mock，省略沿用当前激活场景。setup 使用相同引用和显式 inputs 映射。旧 version:1/workflowId 明确报错，不迁移。',
+          'action:{sceneId,actionId} 指定操作来源；外层 sceneId 选择测试 Mock，省略沿用当前激活场景。setup 使用相同引用和显式 inputs 映射。工作台迁移 version:1 时，workflowId 须唯一匹配健康 Scene action，主操作和 setup 均须核对。',
         inputs:
           '测试 inputs 为主流程字符串参数，run_test.inputs 可覆盖；金额和数量不转浮点数。模板仅支持 ${inputs.name}、${run.id} 和已提取的 ${vars.name}，不执行表达式。Mock 和 JSON 事件模板先解析 JSON、按字符串值绑定再序列化，避免参数引号破坏协议。',
         http: 'expect.http:[{id,match:{method?,host?,path?},requestJson?,responseJson?,status?,mocked?,extract?,timeoutMs?}]。match 至少有一个条件；JSON 断言字典以 JSON Pointer 为键，指向请求/响应正文。requestJson 检查 App 原始提交；extract 例如 {orderId:"/response/body/data/orderId"}。',

@@ -5,8 +5,33 @@ Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输�
 | 定义      | 保存位置                    | 职责                                      |
 | --------- | --------------------------- | ----------------------------------------- |
 | Scene     | `.flutter-pilot/scenes/`    | HTTP/WS Mock、共享 targets 和命名 actions |
-| Test Case | `.flutter-pilot/tests.json` | 环境、前置流程、本轮 HTTP/WS/UI 关联断言  |
+| Test Case | `.flutter-pilot/tests/index.json` | 环境、前置流程、本轮 HTTP/WS/UI 关联断言  |
 | Run       | 当前插件会话                | 步骤、断言、耗时、失败证据及清理结果      |
+
+## 在宿主项目创建第一条用例
+
+打开工作台「测试 → 单条调试 → 使用手册」，或直接阅读宿主的 `.flutter-pilot/docs/README.md`。[使用手册](../resources/testing/docs/README.md) 以帮助页为例，介绍 Scene、HTTP 和 WebSocket Mock、UI 操作、断言、批次与报告。配套文件在宿主的 `.flutter-pilot/docs/example/`。项目初始化、打开手册和独立测试中心启动时同步随包内容，替换前将差异文件备份到 `docs/backups/<批次 ID>/`。将用例副本放入正式目录、替换实际 Scene ID 与 Flutter Key 并登记后，再刷新验证。SQLite 缓存由测试中心维护。
+
+在 Flutter Pilot 仓库构建后执行 `node dist/pilot-debug.mjs save-test --project DIR --file FILE`。FILE 指向完整单条用例副本。首次创建默认 v2，v3 新库加 `--test-version 3`。修改已有用例须附 `--revision HASH`，指纹从 CLI list、MCP list_tests 或上次保存结果取得。对应 MCP 工具为 `save_test`。独立测试中心表单、CLI 和 MCP 更新同 ID 的单条用例时共用项目写锁、版本校验和文件原子替换。遇到 EDIT_CONFLICT 先重读合并。
+
+## 流程图和用例迁移
+
+[性能矩阵、端到端测试与设备验收](test-flow-validation.md)
+
+目录模式中编辑一条已有用例或套件时按资源版本保存，其他条目的并发更新可保留。增删、重排、修改格式版本及批量编辑使用清单版本检查。跨页时点击“上游”回到父节点。选择共享节点后可比较关联用例的配置编号、环境与逐步执行统计，编号在当前查询内有效。
+
+打开宿主项目测试中心，在业务流程图按名称、ID、标签 tags 或分组搜索。用例可写可选的 groupId，默认使用入口 Action Scene。点击分组查看共享路径，点击节点筛选关联用例，选择单例查看断言、事件、清理和最近一次报告。Action 详情展开公共调用，参数值脱敏。点击节点可折叠和展开分支。IDE 的来源详情可打开 Scene 和 Action 文件。历史记录按套件和执行实例筛选。单例运行可指定套件环境，多选按选择顺序逐项加入独立批次队列，队列容量 20，每个套件最多 100 次执行。
+
+list_tests 和 list_debug_tests 支持 offset 和 limit（1–200），返回 totalTests，独立批次列表还返回 totalSuites。CLI list 可用 --offset 和 --limit。省略两个参数时保留全量返回，只传 offset 时默认每页 100 条。受信任工作区进入单条调试页或启动测试中心时会自动迁移旧 tests.json 和可选 suites.json。v1 的主操作和 setup 在 workflowId 唯一匹配健康 Scene action 时转为 v2。v2/v3 保留原始步骤。迁移先校验再发布整个目录，原文件作为回滚备份。只读 MCP、CLI list 无需触发迁移。
+
+目录入口为 .flutter-pilot/tests/index.json，version 为 1，testVersion 为 2 或 3，launch 保存套件公共启动配置。cases 和 suites 是有序的 {id,file} 数组，对应同名子目录里的独立 JSON。用例和套件文件各自最多 2 MiB，资源 ID 与清单一致。手工增量编辑时先写资源，最后更新清单。测试中心编辑单条同 ID 用例时原子替换该文件，增删或重排时最后切换清单。独立中心在用户目录 .flutter-pilot/test-index 缓存完整用例 JSON、文件指纹和执行历史摘要。搜索支持中文、标签、分组及直接引用的操作、场景与套件 ID。SQLite 不可用时在内存查询。单例详情按当前套件筛选历史，统计 passed / (passed + failed) 和有记录的平均运行耗时。执行始终重读正式定义。
+
+工作台报告迁移失败时，将提示交给 Agent，核对损坏字段、重复 ID、套件成员及旧操作映射。按真实 Scene 显式填写 action 的 sceneId 和 actionId，修复所有 setup 后改为 version 2。保留断言和夹具。构建后在 Flutter Pilot 仓库执行下列命令，DIR 指向宿主项目根目录。
+
+    npm run pilot-debug -- migrate-tests --project DIR --mode preview
+    npm run pilot-debug -- migrate-tests --project DIR --mode apply
+
+刷新工作台核对用例和套件。需要回滚时执行 npm run pilot-debug -- migrate-tests --project DIR --mode rollback。校验旧文件指纹后，目录库移动到 tests-backup-UUID，tests.keep-legacy 阻止重复自动迁移。显式 apply 可重新迁移旧定义。
 
 Scene 激活、VM 重连及 IDE 重开不会执行 UI 或重跑测试。运行器使用当前已运行的 Debug App，单设备串行；不启动 App、清数据或替用户创建测试账号。
 
@@ -39,7 +64,7 @@ HTTP 环境先于 `setup` 应用。若登录等前置流程负责创建 WS 连�
 
 ## 用例结构
 
-文件严格使用 `{ "version": 2, "tests": [...] }`。每个用例包含 `id`、`name`、`action:{sceneId,actionId}` 和至少一项 `expect` 业务断言；可配置 `inputs`、`setup`、`sceneId`、`mock`、`events` 和 `timeoutMs`。
+目录库中每个文件保存单条用例对象。旧版 v2 文件使用 `{ "version": 2, "tests": [...] }`。每个用例包含 `id`、`name`、`action:{sceneId,actionId}` 和至少一项 `expect` 业务断言；可配置 `inputs`、`setup`、`sceneId`、`mock`、`events` 和 `timeoutMs`。
 
 完整示例见 [example.tests.json](../resources/example.tests.json)，与 [example.scenes.json](../resources/example.scenes.json) 配套，演示同一提交流程的 pending 成功和 HTTP 200 业务拒绝。**示例 Key、URL、JSON 字段和页面结构都是占位，必须依据实际 App 和协议调整。不要将示例当作已有业务能力。**
 
@@ -101,7 +126,7 @@ HTTP 断言 ID 唯一，`extract` 变量名不能重复；提取指针从包含 
 
 ## 运行范围的有状态 Mock
 
-外层 `sceneId` 选择测试 Mock 环境，省略沿用当前激活场景；`action.sceneId` 则选择操作定义来源，两者可以不同。主操作例如 `action:{sceneId:"common_operations",actionId:"submit_order"}`。旧 version:1 或 workflowId 格式明确报错，不迁移。测试以临时内存覆盖应用，不改写持久激活 ID。`mock` 则声明本轮状态机：
+外层 `sceneId` 选择测试 Mock 环境，省略沿用当前激活场景；`action.sceneId` 则选择操作定义来源，两者可以不同。主操作例如 `action:{sceneId:"common_operations",actionId:"submit_order"}`。旧 version:1 请先按上方说明迁移。测试以临时内存覆盖应用，不改写持久激活 ID。`mock` 则声明本轮状态机：
 
 ```json
 {
@@ -211,7 +236,7 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 
 ### 宿主接入
 
-- 在 `.flutter-pilot/suites.json` 声明 `version:1`、项目内 Debug Dart `entry`、可选 `flutterBin`/`device`/`appId`/`androidAppId`、公共启动 Mock 的 `commonScenes`、`suites:[{id,betweenCases:"hot_restart",cases:[...]}]`。`cases` 可写用例 ID 或 `{testId,delayMs?,permissions?}`；`delayMs` 是测试夹具延迟，不是固定等待。`permissions` 为逐例 `granted` / `denied` 值，宿主的测试权限接口按该配置返回；默认不触碰系统权限。
+- 目录库在 `.flutter-pilot/tests/index.json` 的 `launch` 中声明启动字段，每个套件按清单映射写入 `tests/suites/`。旧版在 `.flutter-pilot/suites.json` 声明 `version:1`、项目内 Debug Dart `entry`、可选 `flutterBin`/`device`/`appId`/`androidAppId`、公共启动 Mock 的 `commonScenes`、`suites:[{id,betweenCases:"hot_restart",cases:[...]}]`。`cases` 可写用例 ID 或 `{testId,delayMs?,permissions?}`；`delayMs` 是测试夹具延迟，不是固定等待。`permissions` 为逐例 `granted` / `denied` 值，宿主的测试权限接口按该配置返回；默认不触碰系统权限。
 - Monorepo 可以在根目录保留同一份 Scene、用例及套件目录，`flutterRoot` 指定项目内相对包目录，`entry` 相对于该包；`flavor` 选择 Flutter flavor，`dartDefines` 仅填写非秘密的编译值，首次构建较慢时可调整 `startupTimeoutMs`（默认 240 秒，最长 1200 秒）。请先在宿主解析依赖。浏览器编辑套件顺序不会更改这些启动字段。
 - 复制[薄测试入口](../examples/flutter/lib/pilot_debug_bootstrap.dart)的握手契约，参照[完整示例 App](../examples/flutter/lib/pilot_debug_example.dart)。在 Debug main 中先注册 `ext.flutterPilot.bootstrap`，不提前调用业务入口。Runner 用 machine protocol 持有一次 `flutter run`；冻结配置后，在 VM 上下发用例 ID、启动代次、当前通道及权限夹具。`prepare` 安装传输和数据空间，`adapter_ready` 后 runner 检查实际探针，显式 `start` 才开启正式业务；页面初始化完成后报告 `ready`。iOS 模拟器建议填写 `appId`（Bundle ID），以便用 VM PID 与模拟器进程交叉确认启动归属和最终退出；身份不符不终止其他 App。
 - 让所有必须 Mock 的 Dart 客户端走测试传输，含懒加载客户端。[Dio 示例 adapter](../examples/flutter/lib/pilot_debug_dio.dart) 保留标准 Dio 请求选项、拦截器和状态校验，将转换后的 UTF-8 请求发给夹具；示例启动、下单、惰性 deposit 客户端均复用该工厂。当前 demo adapter 不支持非 UTF-8 上传，超限或不支持的正文直接失败。保留真实业务 URL / method / body 作匹配输入，但桥接器只回复本机夹具，永不代理到目标域名。示例在启动钩子安装 `HttpOverrides`，拒绝该 isolate 中新建的 Dart HttpClient 连接到非夹具 socket；它不是设备防火墙，不覆盖 raw socket、独立 isolate、WebView 和原生 SDK。宿主必须自行禁用或接入这些通道，不能用示例结果证明整个项目零外发。初次启动和例间重启都先装夹具；未命中报 `missing_mock`，附阶段、方法、脱敏路径和候选规则。显式 401 或业务拒绝仍是有命中的夹具响应，另行判断。
@@ -242,7 +267,7 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 
 **报告边界：** 默认省略断言实际值、原始正文、认证头和截图；项目显式设置 `reportAssertionValues:true` 可保留选中断言的有限标量，已知秘密和敏感字段仍脱敏。`definition.json` 保留 Git 基准（若存在）、定义引用和冻结配置哈希，不复制原始夹具或秘密。可在独立 checkout 恢复该 Git 基准和合法的宿主夹具，然后运行 `node dist/pilot-debug.mjs verify-definition <批次 ID> --project <恢复目录> --reports <原报告目录>`。只有 `matches:true` 才说明套件、用例和本次选中的 Scene 与历史报告一致。未提交文件不一定能从 Git 恢复；定义校验不等于 App 源码、编译环境或二进制相同。平台实测只证明示例和指定模拟器，不代表真实资金、认证后端或整个设备零外发。
 
-在 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true` 可保存 Flutter 页面截图。运行器在 UI 断言通过时采集，失败时尝试保存清理前现场。没有保存 UI 检查点截图的通过用例会补拍结束画面。每例最多五个断言截图，另留一个位置记录失败或结束画面。点击 HTML 报告的缩略图可在当前页居中查看原图，逐例 JSON 记录检查点、启动代次和采集结果。截图包含页面上可见的内容，适用于使用合成数据的测试。截图发生在检查点之后，截图结果独立于业务断言。
+在 `.flutter-pilot/tests/index.json` 的 `launch` 中或旧版 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true` 可保存 Flutter 页面截图。运行器在 UI 断言通过时采集，失败时尝试保存清理前现场。没有保存 UI 检查点截图的通过用例会补拍结束画面。每例最多五个断言截图，另留一个位置记录失败或结束画面。点击 HTML 报告的缩略图可在当前页居中查看原图，逐例 JSON 记录检查点、启动代次和采集结果。截图包含页面上可见的内容，适用于使用合成数据的测试。截图发生在检查点之后，截图结果独立于业务断言。
 
 ### 同项目排队
 

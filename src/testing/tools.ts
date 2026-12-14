@@ -21,8 +21,29 @@ const inputs = z
 export const testMcpTools = {
   list_tests: {
     description:
-      '读取项目 v2/v3 Test Case、关联 Scene 操作及 files.tests 路径；离线也可查询定义。测试组合 Scene 操作、临时 Mock 和本轮 HTTP/WS/UI 断言；保存或重连不会执行 UI。',
-    schema: z.object(session).strict(),
+      '可用 offset 和 limit（1–200）分页读取 tests/index.json 目录库或旧 tests.json 的 v2/v3 Test Case、关联 Scene 操作、目录用例 revision 及 files.tests 路径；离线也可查询定义。测试组合 Scene 操作、临时 Mock 和本轮 HTTP/WS/UI 断言；保存或重连不会执行 UI。',
+    schema: z
+      .object({
+        ...session,
+        offset: z.number().int().nonnegative().optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      })
+      .strict(),
+  },
+  save_test: {
+    description:
+      '在受信任本机项目新增或更新一条测试用例，校验 Scene 引用并登记目录。definition 为单个用例对象。新增省略 revision，更新须传 list_tests 返回的该用例 revision。首次建库可选 testVersion 2 或 3，默认 2。保存后不运行。',
+    schema: z
+      .object({
+        sessionId: session.sessionId,
+        definition: z.record(z.string(), z.unknown()),
+        revision: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+        testVersion: z.union([z.literal(2), z.literal(3)]).optional(),
+      })
+      .strict(),
   },
   run_test: {
     description:
@@ -54,8 +75,14 @@ const batch = z.object({ ...debugSession, batchId: z.string().uuid() }).strict()
 export const debugTestMcpTools = {
   list_debug_tests: {
     description:
-      '读取项目独立 Flutter Debug 测试套件、用例及设备设置；不需要连接 Flutter VM，不执行 App 或用例。',
-    schema: z.object(debugSession).strict(),
+      '可用 offset 和 limit（1–200）分页。从 tests/index.json 目录库或旧清单读取项目独立 Flutter Debug 测试套件、用例及设备设置；不需要连接 Flutter VM，不执行 App 或用例。',
+    schema: z
+      .object({
+        ...debugSession,
+        offset: z.number().int().nonnegative().optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      })
+      .strict(),
   },
   run_debug_suite: {
     description:

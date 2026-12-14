@@ -1,0 +1,5 @@
+{
+  "id": "navigation_smoke",
+  "betweenCases": "hot_restart",
+  "cases": ["help_mocked"]
+}

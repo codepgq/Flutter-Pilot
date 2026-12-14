@@ -1,6 +1,6 @@
 # Scene 目录存储 v2
 
-Mock、targets 与 actions 的持久来源是 `.flutter-pilot/scenes/`。旧 `scenes.json` 只由显式迁移工具读取；运行器不回退到旧文件。用例继续保存在独立的 `tests.json`；既有 v2 兼容，独立 runner 另支持 v3，见 [测试指南](testing.md#v3-如何等待与判断成功)。
+Mock、targets 与 actions 的持久来源是 `.flutter-pilot/scenes/`。旧 `scenes.json` 只由显式迁移工具读取；运行器不回退到旧文件。用例使用独立的 tests/index.json 目录库或旧 `tests.json`；既有 v2 兼容，独立 runner 另支持 v3，见 [测试指南](testing.md#v3-如何等待与判断成功)。
 
 ```text
 .flutter-pilot/

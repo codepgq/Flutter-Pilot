@@ -187,11 +187,11 @@ export const capabilityRoutes = [
     id: 'test',
     title: '业务测试与关联断言',
     requests: ['运行测试用例', '验证下单结果', '回归测试', '关联 HTTP WS UI', '取消测试'],
-    tools: ['list_tests', 'run_test', 'get_test_run', 'cancel_test_run'],
+    tools: ['list_tests', 'save_test', 'run_test', 'get_test_run', 'cancel_test_run'],
     prompt: 'run_test',
     topics: ['workflow'],
     workflow:
-      'list_tests 读取 tests.json v2/v3，复用 Scene action 和本轮 HTTP/WS/UI 断言；run_test 显式运行，get_test_run 查询证据与清理，仅 passed 表示通过。MCP 运行使用已有 Debug App；关闭 IDE 的 Flutter 批次和 runtime 步骤走 pilot-debug CLI，不自动重放。',
+      'list_tests 读取 tests/index.json 目录库或旧 tests.json v2/v3，save_test 按 revision 新增或更新单条用例，编写示例见宿主 .flutter-pilot/docs/README.md，宿主测试中心提供业务流程图及自动迁移诊断，复用 Scene action 和本轮 HTTP/WS/UI 断言；run_test 显式运行，get_test_run 查询证据与清理，仅 passed 表示通过。MCP 运行使用已有 Debug App；关闭 IDE 的 Flutter 批次和 runtime 步骤走 pilot-debug CLI，不自动重放。',
   },
   {
     id: 'help',

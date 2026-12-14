@@ -10,10 +10,14 @@
 项目根目录/
 └── .flutter-pilot/
     ├── project.json    # 格式版本、项目 UUID、显示名称、接入配置与项目设置
-    └── scenes.json     # 当前目录的 HTTP/WS 场景及激活状态
+    ├── launch.json     # IDE 命名启动项
+    ├── docs/README.md  # 宿主项目使用手册
+    ├── docs/example/   # 参考场景、用例、套件和清单
+    ├── scenes/         # HTTP/WS 规则、控件定位和操作
+    └── tests/          # 创建用例或迁移后使用的测试目录
 ```
 
-请求历史、API 目录、CA 私钥和设备相关的本机连接记录不写入这两个文件。Flutter VM WS 仅在当前会话内使用，不写入项目或本机配置。
+安装或升级后首次初始化项目时同步[使用手册和示例](../resources/testing/docs/README.md)。同名文件内容有差异时，先备份到 `docs/backups/<批次 ID>/`，再更新为随包版本。请求历史、API 目录、CA 私钥和设备相关的连接记录保存在本机。Flutter VM WS 仅在当前会话内使用，不写入项目或本机配置。
 
 是否将 `.flutter-pilot/` 纳入 Git 由项目自行决定。插件创建和更新文件，但不会自动暂存、提交或推送。若纳入版本控制，同事或其他 IDE 可以读取同一份配置和规则；各自的请求历史与 CA 仍保持独立。
 
@@ -71,68 +75,18 @@
 
 未激活场景时，VM 默认连接后只记录 API；在工作台激活场景后统一开启所需 HTTP/WS Mock，激活状态持久保存并在重连和重开 IDE 后恢复。`autoStart: true` 不会保存认证 WS，也不代表在重新打开 IDE 后自动连接到上一次 App。
 
-## scenes.json
+## 场景与用例目录
 
-场景独立持有 HTTP 和 WS 规则，同一时间只激活一个场景，`activeSceneId: null` 表示全部停用。导入追加新场景，保留规则启停但重新生成 ID，不改变当前激活场景。
+`scenes/index.json` 按 ID 映射到场景子目录。每个场景的 `scene.json` 登记 HTTP、WS 规则和 UI 操作。激活状态按工作区保存在 IDE 私有目录。旧 `scenes.json` 通过命令 **Flutter Pilot: 迁移 Scene v1 到 v2** 显式迁移。资源路径、导入导出和迁移过程见[目录存储](scene-storage.md)。
 
-```json
-{
-  "version": 1,
-  "activeSceneId": null,
-  "scenes": [
-    {
-      "id": "example-orders",
-      "name": "订单空数据",
-      "httpRules": [
-        {
-          "id": "example-orders-empty",
-          "name": "示例：订单列表空数据",
-          "enabled": true,
-          "priority": 10,
-          "match": {
-            "method": "GET",
-            "host": "api.example.com",
-            "path": "/v1/orders"
-          },
-          "mock": {
-            "status": 200,
-            "headers": {
-              "content-type": "application/json"
-            },
-            "body": "{\"data\":[]}"
-          }
-        }
-      ],
-      "wsRules": [
-        {
-          "id": "example-order-events",
-          "name": "订单事件替换",
-          "enabled": true,
-          "priority": 10,
-          "match": {
-            "url": "wss://api.example.com/orders*",
-            "direction": "inbound",
-            "contains": "order_status"
-          },
-          "action": {
-            "type": "replace",
-            "text": "{\"type\":\"order_status\",\"status\":\"paid\"}"
-          }
-        }
-      ]
-    }
-  ]
-}
-```
-
-首次没有场景文件时，项目当前 rules.json / ws-rules.json 一次性归入默认场景，默认不激活；旧文件保留但不再参与加载。所有编辑通过场景文件保存，规则需启用且所属场景激活才会应用。手动修改后读取项目文件，非法文件保留上次有效配置，外部改动未读取前禁止工作台覆盖。
+正式用例与套件在 `tests/index.json` 登记。工作台「测试 → 单条调试 → 使用手册」打开宿主的 `docs/README.md`。首次建库或向已有清单追加用例可参考 `docs/example/`。旧测试配置的迁移和恢复见[测试指南](testing.md#流程图和用例迁移)。
 
 ## 读取与配置修改
 
 连接页的项目绑定卡显示项目名称与 UUID，并提供三个操作：
 
 - **项目配置**：打开 `.flutter-pilot/project.json`。
-- **规则文件**：打开 `.flutter-pilot/scenes.json`。
+- **规则文件**：打开 `.flutter-pilot/scenes/index.json`。
 - **读取项目文件**：重新校验并读取磁盘文件，加载规则并同步到运行中的会话。
 
 打开工作区时读取项目文件。已有配置或规则不是合法 JSON、格式版本不支持或字段值无效时，插件显示配置错误，保留原文件，不重新生成 UUID 或用空规则覆盖。

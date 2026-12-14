@@ -23,7 +23,7 @@ import {
   type PermissionState,
 } from './system-permission';
 import { SceneStore } from '../scenes';
-import { hash, readText } from '../scene-files';
+import { hash, readText, SceneFiles } from '../scene-files';
 import type { SceneDocument } from '../scene-model';
 import { VmServiceClient } from '../vm/client';
 import { VmUiController } from '../vm/ui';
@@ -33,7 +33,17 @@ import { TestController, type TestRun } from './controller';
 import { FlutterMachine } from './flutter-machine';
 import { TestError, testActionReferences, validateTestDocument } from './model';
 import { compileTestMock } from './mock-model';
-import { TestStore } from './store';
+import {
+  TestStore,
+  type DefinitionFile,
+  type TestRepository,
+  configText,
+  directoryMode,
+  saveDirectory,
+  prepareCaseLibrary,
+  writeCase,
+  migrateStorage,
+} from './store';
 import { StrictHttp, runnerClock } from './strict-http';
 import { debugWsReplies, debugWsUrl } from './strict-ws';
 
@@ -119,8 +129,7 @@ const spec = z
           })
           .strict(),
       )
-      .min(1)
-      .max(100),
+      .min(1),
   })
   .strict();
 const safeMessage = (error: unknown) =>
@@ -128,16 +137,123 @@ const safeMessage = (error: unknown) =>
     ? error.message
     : '独立运行环境出错；核对 Flutter SDK、设备及配置。';
 
-type DefinitionFile = 'tests.json' | 'suites.json';
+export async function autoMigrateTests(workspace: string) {
+  const root = join(workspace, '.flutter-pilot');
+  try {
+    if (directoryMode(root)) {
+      if (!(await readText(root, 'tests/index.json')))
+        throw new TestError('INVALID_TEST_FILE', '已有 tests 目录缺少 index.json，请先核对目录内容');
+      return;
+    }
+    if (
+      (await readText(root, 'tests.keep-legacy')) !== undefined ||
+      (await readText(root, 'tests.json', 64 * 1024 * 1024)) === undefined
+    )
+      return;
+    await migrateTests(workspace, 'apply');
+  } catch (error) {
+    const reason =
+      error instanceof TestError
+        ? error.message
+        : error instanceof z.ZodError
+          ? '套件字段 ' + error.issues[0]?.path.join('.') + ' 校验失败'
+          : error instanceof SyntaxError
+            ? 'JSON 语法错误'
+            : '请检查文件权限、容量、测试入口和资源引用';
+    return (
+      '测试用例自动迁移失败。' +
+      reason +
+      '。请让 Agent 检查 .flutter-pilot/tests.json 和 suites.json，按现有 Scene action 修复 v2/v3 引用并保留用例 ID、夹具及断言。运行 pilot-debug migrate-tests --mode preview 校验，再用 --mode apply 迁移，完成后刷新。'
+    );
+  }
+}
 const limit = 2 * 1024 * 1024;
-const configText = (root: string, file: DefinitionFile) => readText(root, file, limit);
-
-export async function readDebugProject(workspace: string, candidate?: { file: DefinitionFile; raw: string }) {
+export async function migrateTests(workspace: string, mode: 'preview' | 'apply' | 'rollback') {
+  const root = join(await realpath(workspace), '.flutter-pilot');
+  const store = new SceneStore(root, join(root, '.debug-center-cache'));
+  const hasScenes = !!(await readText(root, 'scenes/index.json'));
+  const migrate = () =>
+    migrateStorage(root, mode, async (raw, suites) => {
+      const doc = JSON.parse(raw);
+      const actions = new Map<string, string[]>();
+      const validScenes = new Set<string>();
+      if (hasScenes) {
+        for (let offset = 0; ; offset += 200) {
+          const page = store.listScenes({ offset, limit: 200 });
+          for (const scene of page.scenes) {
+            const detail = store.getScene(scene.id);
+            if (detail.health === 'error') continue;
+            validScenes.add(scene.id);
+            for (const { id } of detail.actions) {
+              const refs = actions.get(id) ?? [];
+              refs.push(scene.id);
+              actions.set(id, refs);
+            }
+          }
+          if (offset + 200 >= page.total) break;
+        }
+      }
+      if ((doc?.version === 1 || doc?.version === 2) && Array.isArray(doc.tests)) {
+        for (const [index, test] of doc.tests.entries()) {
+          for (const part of [test, ...(Array.isArray(test?.setup) ? test.setup : [])]) {
+            if (!part?.workflowId) continue;
+            const matches = actions.get(part.workflowId);
+            if (matches?.length !== 1 || part.action)
+              throw new TestError(
+                'INVALID_TEST',
+                'tests.' + index + ' 的 workflowId 无法唯一映射到已验证的 Scene action',
+              );
+            part.action = { sceneId: matches[0], actionId: part.workflowId };
+            delete part.workflowId;
+          }
+        }
+        doc.version = 2;
+      }
+      const parsed = validateTestDocument(doc);
+      for (const test of parsed.tests)
+        for (const ref of testActionReferences(test))
+          if (!actions.get(ref.actionId)?.includes(ref.sceneId))
+            throw new TestError('INVALID_TEST', '用例 ' + test.id + ' 引用的 Scene action 缺失或不可用');
+      const converted = JSON.stringify(doc);
+      const referenced = new Set(
+        parsed.tests.flatMap((test) => (test.sceneId && !test.sceneId.includes('${') ? [test.sceneId] : [])),
+      );
+      if (suites !== undefined) {
+        const { config } = await readDebugProject(workspace, { file: 'tests.json', raw: converted });
+        for (const id of [...config.commonScenes, ...config.suites.flatMap((s) => s.commonScenes)])
+          referenced.add(id);
+      }
+      for (const id of referenced)
+        if (!validScenes.has(id))
+          throw new TestError('INVALID_SCENE', '测试环境 Scene ' + id + ' 缺失或不可用');
+      return converted;
+    });
+  if (mode === 'rollback') return new SceneFiles(root).locked(migrate);
+  if (hasScenes) return store.withFreshCatalogue(migrate);
+  return mode === 'preview' ? migrate() : new SceneFiles(root).locked(migrate);
+}
+export function executionContextHash(config: z.infer<typeof spec>, suiteId?: string, testId?: string) {
+  const { suites, ...launch } = config;
+  const context = suiteId
+    ? suites.find((s) => s.id === suiteId)
+    : suites.flatMap(({ cases, commonScenes }) =>
+        cases
+          .filter((item) => (typeof item === 'string' ? item : item.testId) === testId)
+          .map((item) => ({ item, commonScenes })),
+      );
+  return hash(JSON.stringify([launch, context]));
+}
+export async function readDebugProject(
+  workspace: string,
+  candidate?: { file: DefinitionFile; raw: string },
+  cache?: TestRepository,
+) {
   const root = await realpath(workspace),
     project = join(root, '.flutter-pilot');
+  const indexBefore = directoryMode(project) ? await readText(project, 'tests/index.json') : undefined;
   const manifest =
     candidate?.file === 'suites.json' ? candidate.raw : await configText(project, 'suites.json');
-  if (!manifest || Buffer.byteLength(manifest) > limit)
+  if (!manifest || (!directoryMode(project) && Buffer.byteLength(manifest) > limit))
     throw new TestError('INVALID_SUITE', '缺少套件清单，或清单超过 2 MiB。');
   const config = spec.parse(JSON.parse(manifest));
   if (new Set(config.suites.map(({ id }) => id)).size !== config.suites.length)
@@ -166,24 +282,89 @@ export async function readDebugProject(workspace: string, candidate?: { file: De
   const tests =
     candidate?.file === 'tests.json'
       ? validateTestDocument(JSON.parse(candidate.raw))
-      : await new TestStore(project).read();
+      : await new TestStore(project).read(cache);
+  const byId = new Map(tests.tests.map((test) => [test.id, test]));
   for (const suite of config.suites)
     for (const item of suite.cases) {
-      const test = tests.tests.find(({ id }) => id === (typeof item === 'string' ? item : item.testId));
+      const test = byId.get(typeof item === 'string' ? item : item.testId);
       if (!test)
         throw new TestError(
           'INVALID_SUITE',
           `套件 ${suite.id} 引用不存在的用例：${typeof item === 'string' ? item : item.testId}。`,
         );
-      if (typeof item !== 'string' && item.systemPermission) {
-        const { id, trigger } = item.systemPermission;
-        if (Object.hasOwn(item.permissions, id))
-          throw new TestError('INVALID_SUITE', '同一权限不能同时使用系统交互和模拟夹具。');
-        if (trigger !== 'startup' && !test.steps?.some((step) => 'action' in step && step.id === trigger))
-          throw new TestError('INVALID_SUITE', '系统权限触发点必须是 startup 或已声明的 v3 action 步骤。');
-      }
+      validateSuiteTrigger(item, test);
     }
+  if ((directoryMode(project) ? await readText(project, 'tests/index.json') : undefined) !== indexBefore)
+    throw new TestError('EDIT_CONFLICT', '读取期间测试库已改变，请刷新。');
   return { root, project, flutterRoot, config, tests, entry: local };
+}
+
+function validateSuiteTrigger(
+  item: z.infer<typeof spec>['suites'][number]['cases'][number],
+  test: import('./model').TestCase,
+) {
+  if (typeof item !== 'string' && item.systemPermission) {
+    const { id, trigger } = item.systemPermission;
+    if (Object.hasOwn(item.permissions, id))
+      throw new TestError('INVALID_SUITE', '同一权限不能同时使用系统交互和模拟夹具。');
+    if (trigger !== 'startup' && !test.steps?.some((step) => 'action' in step && step.id === trigger))
+      throw new TestError('INVALID_SUITE', '系统权限触发点必须是 startup 或已声明的 v3 action 步骤。');
+  }
+}
+
+// The form, CLI and MCP share the same project lock, validation and atomic write.
+export async function saveTestCase(
+  workspace: string,
+  definition: unknown,
+  revision?: string,
+  version?: 2 | 3,
+) {
+  const root = join(await realpath(workspace), '.flutter-pilot');
+  if (!(await readText(root, 'scenes/index.json')))
+    throw new TestError('INVALID_SCENE', '缺少 Scene 目录清单。');
+  const scenes = new SceneStore(root, join(root, '.debug-center-cache'));
+  return scenes.withFreshCatalogue(async () => {
+    const library = await prepareCaseLibrary(root, version ?? 2);
+    if (version !== undefined && version !== library.data.testVersion)
+      throw new TestError('INVALID_TEST', '用例版本和清单不一致。');
+    const [test] = validateTestDocument({ version: library.data.testVersion, tests: [definition] }).tests;
+    const suites = library.data.launch ? await configText(root, 'suites.json') : undefined;
+    if (suites) {
+      const config = spec.parse(JSON.parse(suites));
+      for (const suite of config.suites)
+        for (const member of suite.cases) {
+          if (typeof member !== 'string' && member.testId === test.id) validateSuiteTrigger(member, test);
+        }
+    }
+    for (const ref of testActionReferences(test)) await scenes.getAction(ref.sceneId, ref.actionId);
+    if (test.sceneId && !test.sceneId.includes('${') && scenes.getScene(test.sceneId).health === 'error')
+      throw new TestError('INVALID_SCENE', '测试环境 Scene 不可用。');
+    return writeCase(root, library, definition as { id: string }, revision);
+  });
+}
+
+export async function listTestDefinitions(workspace: string, offset: number, limit?: number) {
+  const root = join(await realpath(workspace), '.flutter-pilot');
+  const before = directoryMode(root) ? await readText(root, 'tests/index.json') : undefined;
+  const [page, raw] = await Promise.all([
+    new TestStore(root).page(offset, limit),
+    configText(root, 'suites.json'),
+  ]);
+  const suites = raw ? spec.parse(JSON.parse(raw)).suites : [];
+  if ((directoryMode(root) ? await readText(root, 'tests/index.json') : undefined) !== before)
+    throw new TestError('EDIT_CONFLICT', '目录已变化，请重读。');
+  return {
+    totalSuites: suites.length,
+    totalTests: page.totalTests,
+    suites: suites.slice(offset, limit === undefined ? undefined : offset + limit),
+    tests: page.tests.map(({ id, name, groupId, tags }, i) => ({
+      id,
+      name,
+      groupId,
+      tags,
+      revision: page.revisions[i],
+    })),
+  };
 }
 
 export async function readDebugDefinitions(workspace: string) {
@@ -207,9 +388,11 @@ export async function readDebugDefinitions(workspace: string) {
     actions: store.getScene(id).actions.map(({ id, name }) => ({ id, name })),
   }));
   const config = spec.parse(JSON.parse(suites));
+  const revisions = (items: unknown[]) =>
+    directoryMode(root) ? items.map((item) => hash(JSON.stringify(item))) : undefined;
   return {
-    tests: { raw: tests, revision: hash(tests) },
-    suites: { value: config.suites, revision: hash(suites) },
+    tests: { raw: tests, revision: hash(tests), revisions: revisions(JSON.parse(tests).tests) },
+    suites: { value: config.suites, revision: hash(suites), revisions: revisions(JSON.parse(suites).suites) },
     catalogue,
     commonScenes: config.commonScenes,
   };
@@ -225,6 +408,8 @@ export async function updateDebugDefinitions(workspace: string, request: unknown
           file: z.literal('tests.json'),
           revision: z.string().regex(/^[a-f0-9]{64}$/),
           raw: z.string(),
+          resourceId: z.string().optional(),
+          documentRevision: z.string().optional(),
         })
         .strict(),
       z
@@ -232,28 +417,74 @@ export async function updateDebugDefinitions(workspace: string, request: unknown
           file: z.literal('suites.json'),
           revision: z.string().regex(/^[a-f0-9]{64}$/),
           suites: z.unknown(),
+          resourceId: z.string().optional(),
+          documentRevision: z.string().optional(),
         })
         .strict(),
     ])
     .parse(request);
   const scenes = new SceneStore(root, join(root, '.debug-center-cache'));
+  if (patch.file === 'tests.json' && patch.resourceId !== undefined) {
+    const value = JSON.parse(patch.raw);
+    if (value?.id !== patch.resourceId || !directoryMode(root))
+      throw new TestError('EDIT_CONFLICT', '用例 ID 或存储格式已变化。');
+    const saved = await saveTestCase(workspace, value, patch.revision);
+    return { ...saved, revision: undefined, documentMatches: false };
+  }
   if (!(await readText(root, 'scenes/index.json')))
     throw new TestError('INVALID_SCENE', '缺少 Scene 目录清单。');
   return scenes.withFreshCatalogue(async () => {
     const current = await configText(root, patch.file);
-    if (!current || hash(current) !== patch.revision)
-      throw new TestError('EDIT_CONFLICT', '定义已被修改，重新读取后再保存。');
+    const conflict = () => new TestError('EDIT_CONFLICT', '定义已被修改，重新读取后再保存。');
+    if (!current) throw conflict();
     const other = patch.file === 'tests.json' ? 'suites.json' : 'tests.json';
     const otherBefore = await configText(root, other);
-    const raw =
-      patch.file === 'tests.json' ? patch.raw : text({ ...JSON.parse(current), suites: patch.suites });
-    if (Buffer.byteLength(raw) > limit) throw new TestError('INVALID_CONFIG', '定义超过 2 MiB。');
+    const doc = JSON.parse(current);
+    let raw: string;
+    let resourceRevision: string | undefined;
+    if (patch.resourceId !== undefined) {
+      if (!directoryMode(root)) throw conflict();
+      const rows = patch.file === 'tests.json' ? doc.tests : doc.suites;
+      const position = rows.findIndex((row: { id: string }) => row.id === patch.resourceId);
+      const value = patch.file === 'tests.json' ? JSON.parse(patch.raw) : patch.suites;
+      if (
+        position < 0 ||
+        value?.id !== patch.resourceId ||
+        hash(JSON.stringify(rows[position])) !== patch.revision
+      )
+        throw conflict();
+      rows[position] = value;
+      resourceRevision = hash(JSON.stringify(value));
+      raw = text(doc);
+    } else {
+      if (hash(current) !== patch.revision) throw conflict();
+      raw = patch.file === 'tests.json' ? patch.raw : text({ ...doc, suites: patch.suites });
+    }
+    if (!directoryMode(root) && Buffer.byteLength(raw) > limit)
+      throw new TestError('INVALID_CONFIG', '定义超过 2 MiB。');
     const parsed = await readDebugProject(workspace, { file: patch.file, raw });
     // Reject dangling action or Mock references before the write, but do not load business bodies.
-    for (const id of parsed.config.commonScenes) scenes.getScene(id);
+    const environments = new Set([
+      ...parsed.config.commonScenes,
+      ...parsed.config.suites.flatMap((suite) => suite.commonScenes),
+    ]);
+    const checked = new Set<string>();
     for (const test of parsed.tests.tests) {
-      for (const ref of testActionReferences(test)) await scenes.getAction(ref.sceneId, ref.actionId);
-      if (test.sceneId && !test.sceneId.includes('${')) scenes.getScene(test.sceneId);
+      for (const ref of testActionReferences(test)) {
+        const key = JSON.stringify(ref);
+        if (!checked.has(key)) {
+          await scenes.getAction(ref.sceneId, ref.actionId);
+          checked.add(key);
+        }
+      }
+      if (test.sceneId && !test.sceneId.includes('${')) environments.add(test.sceneId);
+    }
+    for (const id of environments)
+      if (scenes.getScene(id).health === 'error')
+        throw new TestError('INVALID_SCENE', '测试环境 Scene ' + id + ' 不可用');
+    if (directoryMode(root)) {
+      const saved = await saveDirectory(root, patch.file, raw, current, otherBefore);
+      return { ...saved, resourceRevision, documentMatches: patch.documentRevision === hash(current) };
     }
     const file = join(root, patch.file),
       temporary = `${file}.${randomUUID()}.tmp`;
@@ -398,6 +629,9 @@ export interface DebugCaseReport {
   status: TestRun['status'] | 'skipped';
   generation?: number;
   occurrence: string;
+  caseHash?: string;
+  contextHash?: string;
+  sceneHash?: string;
   skippedReason?: string;
   permissionFixture?: Record<string, 'granted' | 'denied'>;
   systemPermission?: PermissionReceipt;
@@ -473,11 +707,12 @@ export function debugSelection(
   return { suite, cases: [matches[0] ?? asCase(testId)] };
 }
 
-async function freezeDebugDefinition(
-  { project, config, tests }: Awaited<ReturnType<typeof readDebugProject>>,
+export function debugSceneDependencies(
+  { config, tests }: Awaited<ReturnType<typeof readDebugProject>>,
   cases: ReturnType<typeof debugSelection>['cases'],
 ) {
-  const selected = tests.tests.filter((item) => cases.some(({ testId }) => testId === item.id));
+  const caseIds = new Set(cases.map(({ testId }) => testId));
+  const selected = tests.tests.filter((item) => caseIds.has(item.id));
   const commonScenes = [...new Set([...config.commonScenes, ...cases.flatMap((item) => item.commonScenes)])];
   const ids = [
     ...new Set([
@@ -488,6 +723,15 @@ async function freezeDebugDefinition(
       ]),
     ]),
   ];
+  return { selected, commonScenes, ids };
+}
+
+export async function freezeDebugDefinition(
+  definition: Awaited<ReturnType<typeof readDebugProject>>,
+  cases: ReturnType<typeof debugSelection>['cases'],
+) {
+  const { project, config, tests } = definition;
+  const { selected, commonScenes, ids } = debugSceneDependencies(definition, cases);
   const cache = await mkdtemp(join(tmpdir(), 'pilot-debug-scenes-'));
   try {
     const store = new SceneStore(project, cache);
@@ -575,6 +819,8 @@ export async function runDebugSuite(options: {
       testId,
       status: 'skipped',
       occurrence: randomUUID(),
+      contextHash: executionContextHash(config, suite?.id, testId),
+      caseHash: hash(JSON.stringify(tests.tests.find((test) => test.id === testId))),
       permissionFixture: permissions,
     })),
   };
@@ -1177,6 +1423,8 @@ export async function runDebugSuite(options: {
     } = await freezeDebugDefinition(definition, cases);
     snapshot = frozen;
     batch.configHash = configHash;
+    const sceneHash = hash(JSON.stringify(snapshot.scenes));
+    for (const item of batch.cases) item.sceneHash = sceneHash;
     const fixtureIds = new Set([
       ...commonScenes,
       ...selected.flatMap(({ sceneId }) => (sceneId ? [sceneId] : [])),

@@ -14,7 +14,12 @@ const casesafe = /^(?:[1-9]\d?|100)(?:\.html|\.jsonl?|\.evidence\.json|\.screen-
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
+    offset: { type: 'string' },
+    limit: { type: 'string' },
     mode: { type: 'string' },
+    file: { type: 'string' },
+    revision: { type: 'string' },
+    'test-version': { type: 'string' },
     project: { type: 'string' },
     'batch-id': { type: 'string' },
     'continue-on-error': { type: 'boolean' },
@@ -59,7 +64,7 @@ const expose = async (handle) => {
     res.setHeader('referrer-policy', 'no-referrer');
     res.setHeader(
       'content-security-policy',
-      "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; worker-src blob:; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
     );
     if (req.headers.host !== new URL(base).host || (req.headers.origin && req.headers.origin !== base)) {
       json(res, 403, { error: '只允许本机同源访问。' });
@@ -96,7 +101,23 @@ const launch = (id, signal, onChange, selection = { suite: values.suite, testId:
   });
 
 async function main() {
-  if (command === 'quick') {
+  if (command === 'save-test') {
+    const version = values['test-version'] === undefined ? undefined : Number(values['test-version']);
+    if (
+      !values.file ||
+      (version !== undefined && ![2, 3].includes(version)) ||
+      (values.revision !== undefined && !/^[a-f0-9]{64}$/.test(values.revision))
+    )
+      throw Error('请指定 --file FILE，版本为 2 或 3，更新时附带 --revision HASH。');
+    const value = await readJson(values.file);
+    const saved = await api().saveTestCase(workspace, value, values.revision, version);
+    console.log(JSON.stringify({ id: saved.id, revision: saved.resourceRevision, file: saved.file }));
+  } else if (command === 'migrate-tests') {
+    const mode = values.mode ?? 'preview';
+    if (!['preview', 'apply', 'rollback'].includes(mode))
+      throw Error('迁移模式应为 preview、apply 或 rollback。');
+    console.log(JSON.stringify(await api().migrateTests(workspace, mode)));
+  } else if (command === 'quick') {
     const result = await api().runQuickTest(
       workspace,
       fileURLToPath(import.meta.url),
@@ -106,14 +127,12 @@ async function main() {
     console.log(JSON.stringify(result));
     if (!result.passed) process.exitCode = 1;
   } else if (command === 'list') {
-    const { config, tests } = await api().readDebugProject(workspace);
-    console.log(
-      JSON.stringify(
-        { suites: config.suites, tests: tests.tests.map(({ id, name }) => ({ id, name })) },
-        null,
-        2,
-      ),
-    );
+    const offset = Number(values.offset ?? 0);
+    const limit = Number(values.limit ?? 100);
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 200)
+      throw Error('offset 须为非负整数，limit 须为 1 到 200。');
+    const count = values.limit || values.offset ? limit : undefined;
+    console.log(JSON.stringify(await api().listTestDefinitions(workspace, offset, count), null, 2));
   } else if (command === 'verify-definition') {
     if (!uuid.test(batchId ?? '')) throw new Error('需要有效的批次 ID。');
     const saved = await readJson(join(reportDir, batchId, 'definition.json'));
@@ -285,15 +304,51 @@ async function main() {
       await stopServer(server);
     }
   } else if (command === 'center') {
-    const project = await api().readDebugProject(workspace);
-    const projectKey = createHash('sha256').update(project.root).digest('hex');
-    const directories = [...new Set([reportDir, join(project.project, 'reports')])];
+    const root = await realpath(workspace);
+    const project = join(root, '.flutter-pilot');
+    await api()
+      .ensureProjectDocs(project)
+      .catch((error) => console.warn('无法同步项目使用手册', error.message));
+    let migration = await api().autoMigrateTests(root);
+    let flow, opening;
+    async function openFlow() {
+      if (flow) return flow;
+      opening ??= api().createFlowIndex(root);
+      try {
+        flow = await opening;
+        return flow;
+      } finally {
+        opening = undefined;
+      }
+    }
+    if (!migration) {
+      try {
+        await openFlow();
+      } catch (error) {
+        if (!(await lstat(join(project, 'tests')).catch(() => undefined))) throw error;
+        migration =
+          '无法读取测试目录，请核对 tests/index.json、用例、套件引用和 launch 启动配置。修复后页面会自动刷新。';
+      }
+    }
+    const projectKey = createHash('sha256').update(root).digest('hex');
+    const directories = [...new Set([reportDir, join(project, 'reports')])];
+    const completedReports = new Map();
     const locateReport = async (id) => {
       for (const directory of directories) {
         const folder = await lstat(join(directory, id)).catch(() => undefined);
         if (!folder?.isDirectory()) continue;
-        const report = await readJson(join(directory, id, 'batch.json')).catch(() => undefined);
-        if (report?.projectKey === projectKey && report.id === id) return { directory, report };
+        const path = join(directory, id, 'batch.json');
+        const info = await lstat(path).catch(() => undefined);
+        if (!info?.isFile()) continue;
+        const saved = completedReports.get(path);
+        if (saved && info.mtimeMs === saved.modified && info.size === saved.size) return saved.entry;
+        const report = await readJson(path).catch(() => undefined);
+        if (report?.projectKey === projectKey && report.id === id) {
+          const entry = { directory, report };
+          if (report.status !== 'running')
+            completedReports.set(path, { modified: info.mtimeMs, size: info.size, entry });
+          return entry;
+        }
       }
     };
     const knownReports = async () => {
@@ -400,9 +455,17 @@ async function main() {
             .end(await readFile(join(here, 'resources', 'testing', file)));
         }
         if (route === 'definitions') return json(res, 200, await api().readDebugDefinitions(workspace));
-        if (route === 'api') {
-          const { config, tests } = await api().readDebugProject(workspace);
-          const history = (await knownReports())
+        if (/^api(?:\?suiteOffset=\d+)?$/.test(route)) {
+          const offset = Number(route.split('=')[1] ?? 0);
+          if (migration) {
+            if (await lstat(join(project, 'tests/index.json')).catch(() => undefined))
+              await openFlow().catch(() => undefined);
+            if (!flow) return json(res, 200, { projectKey, migration, tests: [], suites: [], history: [] });
+            migration = undefined;
+          }
+          const { config, tests } = await flow.current();
+          const allReports = (await knownReports()).sort((a, b) => b.report.startedAt - a.report.startedAt);
+          const history = allReports
             .map(({ report: { id, status, startedAt, suiteId, coldStarts, cases } }) => ({
               id,
               status,
@@ -442,10 +505,29 @@ async function main() {
                 };
             }
           }
+          flow.reports([
+            ...(current ? [current] : []),
+            ...allReports
+              .map(({ report }) => {
+                if (report.status !== 'running' || report.id === current?.id) return report;
+                const recovered = interrupted?.report.id === report.id ? interrupted.report : report;
+                return {
+                  ...recovered,
+                  status: 'uncertain',
+                  cases: recovered.cases.map((item) =>
+                    item.status === 'running' ? { ...item, status: 'uncertain' } : item,
+                  ),
+                };
+              })
+              .filter((report) => report.id !== current?.id),
+          ]);
           return json(res, 200, {
+            revision: flow.revision,
+            totalTests: tests.tests.length,
             projectKey,
-            suites: config.suites,
-            tests: tests.tests.map(({ id, name }) => ({ id, name })),
+            totalSuites: config.suites.length,
+            suites: config.suites.slice(offset, offset + 100),
+            tests: tests.tests.slice(0, 100).map(({ id, name }) => ({ id, name })),
             active: current ?? (launching ? { id: launching, status: 'launching' } : undefined),
             launchFailure,
             interrupted,
@@ -514,12 +596,49 @@ async function main() {
             .end(contents);
         }
       } else if (req.method === 'POST' && req.headers['x-pilot-center'] === '1') {
+        if (route === 'flow-run') {
+          let body = '';
+          for await (const chunk of req) {
+            body += chunk;
+            if (body.length > 8192) return json(res, 413, { error: '选择项过多。' });
+          }
+          const selections = JSON.parse(body);
+          if (!Array.isArray(selections) || !selections.length || selections.length + queue.length > 20)
+            return json(res, 429, { error: '选择项超过队列剩余容量（最多 20 项）。' });
+          const { config, tests } = await api().readDebugProject(workspace);
+          if (!(values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device))
+            return json(res, 400, { error: '请先配置测试设备。' });
+          const pending = [];
+          for (const { testId, suite } of selections) {
+            if (
+              typeof testId !== 'string' ||
+              !testId ||
+              (suite !== undefined && (typeof suite !== 'string' || !suite))
+            )
+              return json(res, 400, { error: '无效测试选择。' });
+            const selection = { testId, suite };
+            api().debugSelection(config, tests, selection);
+            pending.push({ id: randomUUID(), selection, queuedAt: Date.now() });
+          }
+          if (pending.length + queue.length > 20) return json(res, 429, { error: '批次队列已满。' });
+          queue.push(...pending);
+          tick();
+          return json(res, 202, { ids: pending.map((item) => item.id) });
+        }
+        if (route === 'flow' && flow) {
+          let body = '';
+          for await (const chunk of req) {
+            body += chunk;
+            if (body.length > 4096) return json(res, 413, {});
+          }
+          return json(res, 200, await flow.get(JSON.parse(body)));
+        }
         if (route === 'definitions') {
           const chunks = [];
           let size = 0;
           for await (const chunk of req) {
             size += chunk.length;
-            if (size > 4 * 1024 * 1024) return json(res, 413, { error: '定义超过容量上限。' });
+            if (size > 64 * 1024 * 1024) return json(res, 413, { error: '定义超过容量上限。' });
             chunks.push(chunk);
           }
           try {
@@ -610,7 +729,7 @@ async function main() {
       json(res, 404, { error: '入口不可用或已有批次执行中。' });
     });
     const url = `${base}/${token}/`;
-    const discovery = join(project.project, 'test-center.local.json');
+    const discovery = join(project, 'test-center.local.json');
     const registration = JSON.stringify({ url, pid: process.pid });
     try {
       await writeFile(discovery, registration, { mode: 0o600, flag: 'wx' });
@@ -620,6 +739,7 @@ async function main() {
     }
     const queueTimer = setInterval(tick, 750);
     const stop = async () => {
+      flow?.close();
       stopping = true;
       clearInterval(queueTimer);
       if ((await readFile(discovery, 'utf8').catch(() => undefined)) === registration)
@@ -631,7 +751,7 @@ async function main() {
     console.log(url);
   } else {
     console.log(
-      '用法：npm run pilot-debug -- [list|quick|run|center|status ID|cancel ID|report ID|next ID|verify-definition ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]',
+      '用法：npm run pilot-debug -- [list|save-test|quick|run|center|migrate-tests|status ID|cancel ID|report ID|next ID|verify-definition ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]',
     );
   }
 }

@@ -170,6 +170,8 @@ const test = z
   .object({
     id: name,
     name: z.string().trim().min(1).max(256),
+    tags: z.array(z.string().trim().min(1).max(64)).max(64).optional(),
+    groupId: z.string().trim().min(1).max(128).optional(),
     action: actionReference.optional(),
     steps: z
       .array(
@@ -353,7 +355,7 @@ export function validateTestDocument(value: unknown): TestDocument {
       );
   }
   const parsed = z
-    .object({ version: z.union([z.literal(2), z.literal(3)]), tests: z.array(test).max(200) })
+    .object({ version: z.union([z.literal(2), z.literal(3)]), tests: z.array(test) })
     .strict()
     .safeParse(value);
   if (!parsed.success)

@@ -1,3 +1,5 @@
 export * from './debug-runner';
+export { ensureProjectDocs } from '../project';
 export { debugCenterRequest, enqueueDebugBatch, findDebugCenter } from './debug-client';
 export { runQuickTest } from './quick-test';
+export { createFlowIndex } from './flow';

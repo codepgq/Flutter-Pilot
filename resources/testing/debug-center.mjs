@@ -22,6 +22,7 @@ async function post(route, headers = hdr) {
   await refresh();
 }
 const statuses = {
+  stale: '历史版本',
   running: '运行中',
   launching: '启动中',
   passed: '通过',
@@ -35,16 +36,28 @@ const badge = (status) =>
   Object.assign(make('span', statuses[status] ?? status), { className: `badge ${status}` });
 const withClass = (tag, className, text) => Object.assign(make(tag, text), { className });
 const empty = (text) => withClass('li', 'empty', text);
+let suiteOffset = 0;
 let caseListKey, historyListKey, queueListKey;
 function draw(data) {
   state = data;
+  updateFlow(data);
+  el('migration').textContent = data.migration ?? '';
   const active = data.active?.status === 'running';
   const busy = active || data.active?.status === 'launching';
   const connection = el('center-status');
   connection.textContent = statuses[data.active?.status] ?? '本机已连接';
   connection.className = `badge ${busy ? data.active.status : 'passed'}`;
-  el('suite-count').textContent = data.suites.length;
-  el('case-count').textContent = data.tests.length;
+  el('suite-count').textContent = data.totalSuites ?? data.suites.length;
+  const pages = el('suite-pages');
+  pages.replaceChildren();
+  function changeSuitePage(offset) {
+    suiteOffset = offset;
+    void refresh();
+  }
+  if (suiteOffset) pages.append(button('上一页套件', () => changeSuitePage(suiteOffset - 100)));
+  if (data.totalSuites > suiteOffset + 100)
+    pages.append(button('下一页套件', () => changeSuitePage(suiteOffset + 100)));
+  el('case-count').textContent = data.totalTests ?? data.tests.length;
   el('report-count').textContent = data.history.length;
   setOptions(el('suites'), data.suites);
   const waiting = data.queue ?? [];
@@ -72,6 +85,8 @@ function draw(data) {
       return item;
     });
     el('tests').replaceChildren(...(tests.length ? tests : [empty('暂无用例')]));
+    if (data.totalTests > data.tests.length)
+      el('tests').append(button('搜索全部 ' + data.totalTests + ' 条用例', () => el('flow-search').focus()));
   }
   const queueKey = JSON.stringify(waiting);
   if (queueListKey !== queueKey) {
@@ -200,7 +215,7 @@ async function refresh() {
   if (polling) return;
   polling = true;
   try {
-    const res = await request('api');
+    const res = await request(suiteOffset ? 'api?suiteOffset=' + suiteOffset : 'api');
     if (!res.ok) throw Error();
     draw(await res.json());
   } catch {
@@ -262,7 +277,7 @@ const move = (list, from, to) => {
   render();
 };
 const refs = (id) =>
-  state.suites.flatMap((suite) =>
+  (draft?.allSuites ?? state.suites).flatMap((suite) =>
     suite.cases.flatMap((item, i) => ((item.testId ?? item) === id ? [`${suite.id} #${i + 1}`] : [])),
   );
 function actionEditor(ref, redraw) {
@@ -699,7 +714,7 @@ function render(sync = true) {
       box.append(
         make('legend', `第 ${i + 1} 例`),
         row(
-          field('用例', fixture.testId, (v) => set('testId', v), state.tests),
+          field('用例', fixture.testId, (v) => set('testId', v), draft.caseOptions ?? state.tests),
           field('Mock 延迟 ms', fixture.delayMs ?? 0, (v) => set('delayMs', Number(v))),
           button('上移', () => move(item.cases, i, i - 1)),
           button('下移', () => move(item.cases, i, i + 1)),
@@ -828,6 +843,22 @@ function render(sync = true) {
   } else {
     fields.append(
       row(
+        field('标签（逗号分隔）', item.tags?.join(', ') ?? '', (v) => {
+          const tags = [
+            ...new Set(
+              v
+                .split(/[,，]/)
+                .map((t) => t.trim())
+                .filter(Boolean),
+            ),
+          ];
+          if (tags.length) item.tags = tags;
+          else delete item.tags;
+        }),
+        field('业务分组', item.groupId ?? '', (v) => {
+          if (v) item.groupId = v;
+          else delete item.groupId;
+        }),
         field('名称', item.name, (v) => {
           item.name = v;
         }),
@@ -989,7 +1020,14 @@ el('read').onclick = async () => {
     draft = {
       file,
       revision: item.revision,
+      revisions: item.revisions,
+      baseline: item.raw ? JSON.parse(item.raw) : structuredClone(item.value),
       value: item.raw ? JSON.parse(item.raw) : item.value,
+      caseOptions:
+        file === 'suites.json'
+          ? JSON.parse(data.tests.raw).tests.map(({ id, name }) => ({ id, name }))
+          : undefined,
+      allSuites: data.suites.value,
       catalogue: data.catalogue,
       commonScenes: data.commonScenes,
     };
@@ -1068,10 +1106,54 @@ el('save').onclick = async () => {
       revision: current.revision,
       ...(current.file === 'tests.json' ? { raw } : { suites: JSON.parse(raw) }),
     };
+    const tests = current.file === 'tests.json';
+    const next = JSON.parse(raw);
+    const rows = tests ? next.tests : next;
+    const base = tests ? current.baseline.tests : current.baseline;
+    let changed = -1;
+    if (
+      current.revisions &&
+      Array.isArray(rows) &&
+      rows.length === base.length &&
+      (!tests || (next.version === current.baseline.version && Object.keys(next).length === 2))
+    ) {
+      const edits = rows.flatMap((row, i) => (JSON.stringify(row) === JSON.stringify(base[i]) ? [] : [i]));
+      if (edits.length === 1 && rows[edits[0]]?.id === base[edits[0]].id) {
+        changed = edits[0];
+        payload.documentRevision = current.revision;
+        payload.resourceId = rows[changed].id;
+        payload.revision = current.revisions[changed];
+        if (tests) payload.raw = JSON.stringify(rows[changed]);
+        else payload.suites = rows[changed];
+      }
+    }
+    if (changed < 0 && tests && current.checkBaseline) {
+      const saved = await request('definitions');
+      if (!saved.ok) throw Error();
+      const latest = (await saved.json()).tests;
+      if (JSON.stringify(JSON.parse(latest.raw)) !== JSON.stringify(current.baseline)) {
+        el('definition-status').textContent = '定义已被修改，重新读取后再保存。';
+        return;
+      }
+      payload.revision = latest.revision;
+    }
     const res = await request('definitions', { method: 'POST', headers: hdr, body: JSON.stringify(payload) });
     const response = await res.json();
     el('definition-status').textContent = response.error ?? '已通过校验并保存。';
-    if (res.ok && draft === current) current.revision = response.revision;
+    if (res.ok && draft === current) {
+      if (changed >= 0) {
+        current.revisions[changed] = response.resourceRevision;
+        current.baseline = next;
+        current.checkBaseline = tests && !response.documentMatches;
+        // Structural edits require a fresh snapshot if another resource changed.
+        current.revision = response.documentMatches ? response.revision : current.revision;
+      } else {
+        current.baseline = next;
+        current.revision = response.revision;
+        current.revisions = undefined;
+        current.checkBaseline = false;
+      }
+    }
     await refresh();
   } catch {
     el('definition-status').textContent = 'JSON 无效或中心不可用。';
@@ -1081,5 +1163,584 @@ el('save').onclick = async () => {
   }
 };
 render();
+
+// Layout only the requested page. Keep coordinates independent of zoom and the DOM.
+function layoutFlow({ data: { nodes, version, total } }) {
+  if (nodes[0]?.kind === '业务') {
+    for (const [i, node] of nodes.entries()) {
+      node.x = i % 2 ? 250 : 0;
+      node.y = 96 + Math.floor(i / 2) * 84;
+    }
+    nodes.unshift({ index: -2, x: 125, y: 0, kind: '概览', label: '全部匹配用例', count: total });
+    self.postMessage({ nodes, version });
+    return;
+  }
+  const byIndex = new Map(nodes.map((node) => [node.index, node]));
+  const roots = [];
+  for (const node of nodes) {
+    node.children = [];
+    const parent = byIndex.get(node.parent);
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  let column = 0;
+  function position(node, depth) {
+    const start = column;
+    for (const child of node.children) position(child, depth + 1);
+    if (!node.children.length) column++;
+    node.x = (start + column - 1) * 113;
+    node.y = depth * 100;
+    delete node.children;
+  }
+  for (const node of roots) position(node, 0);
+  for (const node of nodes) {
+    const parent = byIndex.get(node.parent);
+    if (parent) node.y = parent.y + 100;
+    if (node.kind === '汇合') {
+      const tails = node.dependencies?.map((id) => byIndex.get(id)).filter(Boolean) ?? [];
+      node.y = Math.max(node.y, ...tails.map((n) => n.y + 100));
+      if (parent) node.x = parent.x;
+    }
+  }
+  self.postMessage({ nodes, version });
+}
+function flowView() {
+  const canvas = el('flow-canvas'),
+    context = canvas.getContext('2d');
+  const workerUrl = URL.createObjectURL(
+    new Blob(['self.onmessage=' + layoutFlow.toString()], { type: 'text/javascript' }),
+  );
+  const worker = new Worker(workerUrl);
+  URL.revokeObjectURL(workerUrl);
+  const choices = new Map();
+  const collapsed = new Map();
+  const branchKey = () => JSON.stringify([query.group, query.test]);
+  let query = {},
+    version = 0,
+    signature,
+    graph = [],
+    zoom = 1,
+    x = 0,
+    y = 0,
+    drag,
+    focus,
+    frame,
+    timer,
+    reset = true;
+  const details = el('flow-details'),
+    error = el('flow-error');
+  const entry = (label, action) => Object.assign(button(label, action), { className: 'entry' });
+  const statusName = (value) =>
+    ({ completed: '完成', pending: '等待', sent: '已发送', dispatching: '发送中', ...statuses })[value] ??
+    value;
+  function paint() {
+    frame = undefined;
+    const width = canvas.clientWidth,
+      height = canvas.clientHeight,
+      ratio = devicePixelRatio;
+    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+    }
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    context.translate(x, y);
+    context.scale(zoom, zoom);
+    const map = new Map(graph.map((node) => [node.index, node]));
+    const highlighted = new Set();
+    for (let current = map.get(focus); current; current = map.get(current.parent))
+      highlighted.add(current.index);
+    if (graph[0]?.kind === '概览') {
+      context.strokeStyle = '#afa2d1';
+      context.lineWidth = 1.5;
+      context.beginPath();
+      context.moveTo(227, 64);
+      context.lineTo(227, graph.at(-1).y + 32);
+      for (const node of graph.slice(1)) {
+        context.moveTo(227, node.y + 32);
+        context.lineTo(node.x ? 250 : 204, node.y + 32);
+      }
+      context.stroke();
+    }
+    for (const node of graph) {
+      for (const source of node.dependencies ?? []) {
+        const from = map.get(source);
+        if (!from || from.index === node.parent) continue;
+        context.beginPath();
+        context.strokeStyle = from.status === 'passed' ? '#138367' : '#aaa0cb';
+        context.setLineDash(node.kind === '汇合' ? [] : [4, 5]);
+        context.moveTo(from.x + 102, from.y + 64);
+        context.lineTo(node.x + 102, node.y);
+        context.stroke();
+        context.setLineDash([]);
+      }
+      if (node.kind === '汇合') continue;
+      const parent = map.get(node.parent);
+      if (!parent && node.previous) {
+        context.fillStyle = '#5439bb';
+        context.font = '12px system-ui';
+        context.fillText('↥ ' + node.previous.label, node.x + 10, node.y - 6, 180);
+      }
+      if (!parent) continue;
+      if (node.y * zoom + y < 0 || parent.y * zoom + y > height) continue;
+      context.strokeStyle = highlighted.has(node.index) ? '#5439bb' : '#aaa0cb';
+      context.lineWidth = 1.6;
+      context.beginPath();
+      context.moveTo(parent.x + 102, parent.y + 64);
+      context.bezierCurveTo(parent.x + 102, parent.y + 88, node.x + 102, node.y - 24, node.x + 102, node.y);
+      context.stroke();
+    }
+    for (const node of graph) {
+      if (
+        (node.x + 204) * zoom + x < 0 ||
+        node.x * zoom + x > width ||
+        (node.y + 64) * zoom + y < 0 ||
+        node.y * zoom + y > height
+      )
+        continue;
+      const color =
+        {
+          passed: '#138367',
+          completed: '#138367',
+          failed: '#c4363c',
+          error: '#c4363c',
+          uncertain: '#985307',
+          running: '#1368bc',
+          skipped: '#888399',
+        }[node.status] ?? '#5439bb';
+      context.beginPath();
+      context.roundRect(node.x, node.y, 204, 64, 11);
+      context.fillStyle = highlighted.has(node.index) ? '#efebfc' : 'white';
+      context.fill();
+      context.strokeStyle = focus === node.index || node.status ? color : '#d6cfee';
+      context.lineWidth = focus === node.index ? 2.5 : 1.25;
+      context.stroke();
+      context.fillStyle = color;
+      context.font = '600 12px system-ui';
+      context.fillText(
+        [node.kind, node.count && node.count + ' 条', statusName(node.status)].filter(Boolean).join(' · '),
+        node.x + 12,
+        node.y + 22,
+        180,
+      );
+      context.fillStyle = '#201c30';
+      context.font = '600 14px system-ui';
+      context.fillText((node.folded ? '＋ ' : '') + node.label, node.x + 12, node.y + 46, 180);
+    }
+  }
+  function schedule() {
+    frame ??= requestAnimationFrame(paint);
+  }
+  function center(node = graph[0]) {
+    if (!node) return;
+    x = canvas.clientWidth / 2 - (node.x + 102) * zoom;
+    y = node.y ? canvas.clientHeight / 2 - (node.y + 32) * zoom : 24;
+    schedule();
+  }
+  function scale(amount, cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2) {
+    const old = zoom;
+    zoom = Math.min(2, Math.max(0.15, zoom * amount));
+    x = cx - ((cx - x) * zoom) / old;
+    y = cy - ((cy - y) * zoom) / old;
+    schedule();
+  }
+  el('flow-zoom').append(
+    button('−', () => scale(0.8)),
+    button('＋', () => scale(1.25)),
+    button('适应画布', () => {
+      zoom = Math.min(
+        1,
+        (canvas.clientWidth - 36) / Math.max(204, ...graph.map((n) => n.x + 204)),
+        (canvas.clientHeight - 72) / Math.max(64, ...graph.map((n) => n.y + 64)),
+      );
+      x = 18;
+      y = 20;
+      schedule();
+    }),
+  );
+  worker.onmessage = ({ data }) => {
+    if (data.version !== version) return;
+    graph = data.nodes;
+    if (reset) {
+      zoom = graph[0]?.kind === '概览' ? Math.min(1, (canvas.clientWidth - 32) / 454) : 1;
+      center(graph.find((n) => n.index === focus) ?? graph.find((n) => n.status === 'failed') ?? graph[0]);
+      reset = false;
+    }
+    schedule();
+  };
+  new ResizeObserver(schedule).observe(canvas);
+  canvas.onwheel = (event) => {
+    event.preventDefault();
+    scale(Math.exp(-event.deltaY * 0.0015), event.offsetX, event.offsetY);
+  };
+  canvas.onpointerdown = (event) => {
+    canvas.setPointerCapture(event.pointerId);
+    drag = { x, y, startX: event.clientX, startY: event.clientY };
+  };
+  canvas.onpointermove = (event) => {
+    if (!drag) return;
+    x = drag.x + event.clientX - drag.startX;
+    y = drag.y + event.clientY - drag.startY;
+    schedule();
+  };
+  canvas.onpointercancel = () => {
+    drag = undefined;
+  };
+  canvas.onpointerup = (event) => {
+    if (!drag) return;
+    const moved = Math.hypot(x - drag.x, y - drag.y);
+    drag = undefined;
+    if (moved > 4) return;
+    const node = graph.find((n) => {
+      const a = (event.offsetX - x) / zoom - n.x,
+        b = (event.offsetY - y) / zoom - n.y;
+      return a >= 0 && a <= 204 && b >= 0 && b <= 64;
+    });
+    if (node) choose(node);
+  };
+  function choose(node) {
+    if (node.kind === '上游') {
+      const page = Math.floor(node.target / 100) * 100;
+      return navigate({ ...query, page, node: undefined, expand: undefined, locate: node.target });
+    }
+    if (node.kind === '概览') return navigate({});
+    if (node.kind === '业务') return navigate({ group: node.key });
+    focus = node.index;
+    const laidOut = graph.find((n) => n.index === node.index);
+    if (laidOut) center(laidOut);
+    if (query.test) return load({ ...query, expand: node.index });
+    return load({ ...query, node: node.index, offset: 0 });
+  }
+  function navigate(next) {
+    clearTimeout(timer);
+    reset = true;
+    focus = undefined;
+    el('flow-search').value = next.search ?? '';
+    if (next.locate !== undefined) {
+      focus = next.locate;
+      delete next.locate;
+    }
+    return load(next);
+  }
+  el('flow-search').oninput = (event) => {
+    clearTimeout(timer);
+    const search = event.target.value.trim();
+    timer = setTimeout(() => navigate({ search }), 35);
+  };
+  function selection() {
+    const bar = el('flow-selection');
+    bar.replaceChildren();
+    if (!choices.size) return;
+    const run = button('运行已选 · ' + choices.size, async () => {
+      run.disabled = true;
+      try {
+        const response = await request('flow-run', {
+          method: 'POST',
+          headers: hdr,
+          body: JSON.stringify([...choices.values()]),
+        });
+        if (!response.ok) throw Error((await response.json()).error);
+        choices.clear();
+        selection();
+        await load(query);
+        await refresh();
+      } catch (e) {
+        error.textContent = e.message;
+      } finally {
+        run.disabled = false;
+      }
+    });
+    bar.append(
+      run,
+      button('清空选择', () => {
+        choices.clear();
+        selection();
+        void load(query);
+      }),
+      make(
+        'span',
+        [...choices.values()]
+          .map(({ testId, suite }) => (suite ? testId + ' (' + suite + ')' : testId))
+          .join(' · '),
+      ),
+    );
+  }
+  function showCase(item) {
+    const suite = make('select');
+    suite.setAttribute('aria-label', '运行上下文');
+    if (item.suites.length !== 1) suite.add(new Option(item.suites.length ? '选择套件环境' : '默认环境', ''));
+    for (const id of item.suites) suite.add(new Option(id, id));
+    suite.value =
+      query.suite ?? choices.get(item.id)?.suite ?? (item.suites.length === 1 ? item.suites[0] : '');
+    suite.onchange = () => {
+      if (choices.has(item.id)) {
+        if (suite.value) choices.set(item.id, { testId: item.id, suite: suite.value });
+        else choices.delete(item.id);
+        selection();
+      }
+      return load({ ...query, suite: suite.value || undefined, occurrence: undefined });
+    };
+    const context = () => {
+      if (!suite.value && item.suites.length) {
+        error.textContent = '请选择本次执行使用的套件环境。';
+        return;
+      }
+      error.textContent = '';
+      return { testId: item.id, suite: suite.value || undefined };
+    };
+    const single = button('运行用例', () => {
+      const value = context();
+      if (value) return post('test/' + item.id + (value.suite ? '?suite=' + value.suite : ''));
+    });
+    const add = button(choices.has(item.id) ? '取消选择' : '加入选择', () => {
+      if (choices.has(item.id)) choices.delete(item.id);
+      else {
+        const value = context();
+        if (!value) return;
+        choices.set(item.id, value);
+      }
+      selection();
+      add.textContent = choices.has(item.id) ? '取消选择' : '加入选择';
+    });
+    details.append(
+      make('strong', item.name),
+      make('span', item.tags.join(' · ')),
+      make('p', item.environment ?? '默认 Mock 环境'),
+      suite,
+      single,
+      add,
+    );
+    if (item.suites.length)
+      details.append(
+        button('运行此套件', () => {
+          if (context()) return post('suite/' + suite.value);
+        }),
+      );
+    const stats = item.statistics;
+    if (stats?.completed)
+      details.append(
+        make(
+          'p',
+          '历史通过率 ' +
+            ((stats.passed / stats.completed) * 100).toFixed(1) +
+            '%（' +
+            stats.passed +
+            '/' +
+            stats.completed +
+            '）' +
+            (stats.averageMs === undefined ? '' : ' · 平均耗时 ' + stats.averageMs + ' ms'),
+        ),
+      );
+    if (item.history.length) {
+      const history = make('select');
+      history.setAttribute('aria-label', '历史执行记录');
+      history.add(new Option('最近一次', ''));
+      for (const h of item.history)
+        history.add(
+          new Option(
+            [h.suite ?? '默认', statusName(h.status), h.batch.slice(0, 8), h.occurrence?.slice(0, 8)].join(
+              ' · ',
+            ),
+            h.occurrence,
+          ),
+        );
+      history.value = query.occurrence ?? '';
+      history.onchange = () => load({ ...query, occurrence: history.value || undefined });
+      details.append(history);
+    }
+    if (item.batch) {
+      if (item.http)
+        details.append(
+          make(
+            'p',
+            'HTTP Mock ' +
+              item.http.mocked +
+              ' / ' +
+              item.http.requests +
+              ' · 截图 ' +
+              (item.screenshots ?? 0),
+          ),
+        );
+      const link = make('a', '查看原始报告');
+      link.href = item.batch + '/' + item.reportFile;
+      if (globalThis.pilotCenterOpenReport)
+        link.onclick = (e) => {
+          e.preventDefault();
+          globalThis.pilotCenterOpenReport(link.getAttribute('href'));
+        };
+      details.append(
+        make('p', statusName(item.status) + (item.stale ? ' · 定义版本已变化或未知' : '')),
+        link,
+      );
+    }
+    details.append(
+      button('编辑用例', async () => {
+        el('cases-panel').querySelector('details').open = true;
+        el('definition').value = 'tests.json';
+        await el('read').onclick();
+        if (draft?.file !== 'tests.json') return;
+        const i = draft.value.tests.findIndex((t) => t.id === item.id);
+        if (i >= 0) {
+          editing = i;
+          render();
+          el('managed').scrollIntoView({ block: 'center' });
+        }
+      }),
+    );
+  }
+  function renderList(host, items, renderRow) {
+    if (items.length <= 20) {
+      host.onscroll = null;
+      host.classList.remove('windowed');
+      host.replaceChildren(...items.map(renderRow));
+      return;
+    }
+    host.classList.add('windowed');
+    const height = 40;
+    const content = make('div');
+    content.style.height = items.length * height + 'px';
+    host.replaceChildren(content);
+    let previous = -1;
+    function drawRows() {
+      const start = Math.max(0, Math.floor(host.scrollTop / height) - 3);
+      if (previous === start) return;
+      previous = start;
+      const rows = items.slice(start, start + 20).map((item, i) => {
+        const row = renderRow(item);
+        row.style.top = (start + i) * height + 'px';
+        row.title ||= row.textContent;
+        return row;
+      });
+      content.replaceChildren(...rows);
+    }
+    host.onscroll = drawRows;
+    drawRows();
+  }
+  async function load(next) {
+    query = next;
+    const seq = ++version;
+    try {
+      const response = await request('flow', { method: 'POST', headers: hdr, body: JSON.stringify(query) });
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (seq !== version) return;
+      error.textContent = '';
+      const key = branchKey();
+      const folded = collapsed.get(key) ?? new Set();
+
+      const visible = data.nodes.filter((node) => {
+        if (node.ancestors.some((id) => folded.has(id))) return false;
+        node.folded = folded.has(node.identity);
+        return true;
+      });
+      worker.postMessage({ nodes: visible, version, total: data.total });
+      const crumb = el('flow-breadcrumb');
+      crumb.replaceChildren(button('全库', () => navigate({})));
+      if (query.group) crumb.append(button(query.group, () => navigate({ group: query.group })));
+      if (data.selected) crumb.append(make('strong', data.selected.name));
+      const page = query.page ?? 0;
+      if (page)
+        crumb.append(
+          button('上段', () =>
+            navigate({ ...query, page: Math.max(0, page - data.pageSize), expand: undefined }),
+          ),
+        );
+      if (page + data.pageSize < data.nodeCount)
+        crumb.append(
+          button('下段', () => navigate({ ...query, page: page + data.pageSize, expand: undefined })),
+        );
+      const pager = el('flow-pager'),
+        offset = query.offset ?? 0;
+      pager.replaceChildren(make('strong', data.total + ' 条用例'));
+      if (data.variantCount > 1) pager.append(make('span', data.variantCount + ' 种配置'));
+      if (offset) pager.append(button('上一页', () => load({ ...query, offset: offset - 50 })));
+      if (data.total > offset + 50)
+        pager.append(button('下一页', () => load({ ...query, offset: offset + 50 })));
+      renderList(el('flow-rows'), data.rows, (row) => {
+        const b = entry(
+          (row.stale ? '历史版本 · ' : '') + (row.status ? statusName(row.status) + ' · ' : '') + row.name,
+          () => navigate({ group: row.group, test: row.id }),
+        );
+        if (row.variant)
+          b.textContent += ' · 配置 ' + row.variant + (row.environment ? ' · ' + row.environment : '');
+        b.title = row.id;
+        b.setAttribute('aria-current', String(row.id === query.test));
+        return b;
+      });
+      const previous =
+        details.dataset.test === data.selected?.id ? details.querySelector('select')?.value : undefined;
+      const scroll = details.scrollTop;
+      details.replaceChildren();
+      details.dataset.test = data.selected?.id ?? '';
+      if (data.selected) {
+        showCase(data.selected);
+        if (previous && data.selected.suites.includes(previous))
+          details.querySelector('select').value = previous;
+      }
+      const selected = data.nodes.find((n) => n.index === focus);
+      if (selected?.previous)
+        details.append(
+          button('上游 · ' + selected.previous.label, () =>
+            choose({ kind: '上游', target: selected.previous.index }),
+          ),
+        );
+      if (selected)
+        details.append(
+          make('h3', selected.label),
+          make('p', selected.detail ?? (selected.count ? selected.count + ' 条关联用例' : selected.kind)),
+        );
+      if (selected) {
+        if (selected.hasChildren)
+          details.append(
+            button(folded.has(selected.identity) ? '展开分支' : '折叠分支', () => {
+              if (folded.has(selected.identity)) folded.delete(selected.identity);
+              else folded.add(selected.identity);
+              collapsed.set(key, folded);
+              void load(query);
+            }),
+          );
+        for (const [status, count] of Object.entries(selected.totals))
+          details.append(make('p', statusName(status) + ' · ' + count));
+      }
+      for (const action of data.actions) {
+        const source = make('details');
+        source.append(make('summary', action.sceneName + ' / ' + action.actionId), make('p', action.source));
+        if (globalThis.pilotCenterOpenSource)
+          source.append(
+            button('打开 Scene', () => globalThis.pilotCenterOpenSource(action.sceneId)),
+            button('打开 Action', () => globalThis.pilotCenterOpenSource(action.sceneId, action.actionId)),
+          );
+        details.append(source);
+        details.append(make('strong', action.name));
+        for (const step of action.steps)
+          details.append(make('p', [step.type, step.target ?? step.id].join(' · ')));
+      }
+      details.append(make('h3', query.group ? '流程节点' : '业务分组'));
+      const list = make('div');
+      details.append(list);
+      renderList(list, visible, (node) =>
+        entry([node.label, statusName(node.status), node.count].filter(Boolean).join(' · '), () =>
+          choose(node),
+        ),
+      );
+      if (previous !== undefined) details.scrollTop = scroll;
+    } catch {
+      if (seq === version) error.textContent = '无法读取流程，请核对用例与 Scene 引用。';
+    }
+  }
+  return (data) => {
+    const key = JSON.stringify([
+      data.revision,
+      data.active?.id,
+      data.history[0]?.id,
+      data.history[0]?.status,
+    ]);
+    if (!data.migration && signature !== key) {
+      signature = key;
+      void load(query);
+    }
+  };
+}
+const updateFlow = flowView();
 await refresh();
 setInterval(refresh, 1500);

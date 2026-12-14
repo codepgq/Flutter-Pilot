@@ -2,7 +2,7 @@ import { quickMode, type QuickMode, type QuickPlans } from './testing/quick-mode
 import { quickGroups, quickTimeline } from './testing/quick-test';
 import { readText as readProjectText } from './scene-files';
 import { debugBatch, findDebugCenter, launchDebugProcess, startDebugBatch } from './testing/debug-client';
-import { readDebugProject } from './testing/debug-runner';
+import { readDebugProject, autoMigrateTests, saveTestCase } from './testing/debug-runner';
 import { setTimeout as wait } from 'node:timers/promises';
 import { testActionReferences } from './testing/model';
 import { AutomationController } from './automation/controller';
@@ -11,7 +11,7 @@ import { automationTools } from './automation/model';
 import { WorkflowController } from './workflows/controller';
 import { sceneActionMcpTools } from './workflows/tools';
 import { TestController } from './testing/controller';
-import { TestStore } from './testing/store';
+import { TestStore, hasDebugSuites } from './testing/store';
 import { debugTestMcpTools, testMcpTools } from './testing/tools';
 import { compileTestMock, type TestMock } from './testing/mock-model';
 import { TestNetworkObserver } from './testing/network';
@@ -53,7 +53,7 @@ import { VmAutoConnector } from './vm/autoConnect';
 import { isWebSocketHandshake } from './vm/profiler';
 import { validateWsRuleDocument, wsUrlMatches } from './ws/rules';
 import type { WsRule, WsMessage, WsMessageQuery } from './ws/model';
-import { openProjectBinding, type ProjectBinding, type ProjectSettings } from './project';
+import { ensureProjectDocs, openProjectBinding, type ProjectBinding, type ProjectSettings } from './project';
 import { prepareProjectStorage } from './projectStorage';
 import { LaunchPortOccupiedError, ProjectLaunchController } from './project-launch';
 import { LauncherView, launcherSessionFrom, type QuickState } from './launcher-view';
@@ -212,7 +212,7 @@ export async function activate(context: vscode.ExtensionContext) {
         { workspace, node, entry: join(context.extensionPath, 'dist', 'pilot-debug.mjs') },
         ['center'],
       );
-      for (let i = 0; !url && i < 30 && child.exitCode === null; i++) {
+      for (let i = 0; !url && i < 150 && child.exitCode === null; i++) {
         await wait(100);
         url = await findDebugCenter(workspace);
       }
@@ -236,7 +236,7 @@ export async function activate(context: vscode.ExtensionContext) {
     panel.webview.html = html
       .replace(
         '<head>',
-        `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline';">`,
+        `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; worker-src blob:; style-src 'unsafe-inline';">`,
       )
       .replace(
         '<script type="module" src="center.mjs"></script>',
@@ -250,6 +250,22 @@ export async function activate(context: vscode.ExtensionContext) {
     panel.webview.onDidReceiveMessage(async (message) => {
       if (disposed || typeof message?.path !== 'string') return;
       const path = message.path;
+      if (message.type === 'pilot.center.source') {
+        try {
+          const root = join(workspace, '.flutter-pilot');
+          const scenes = new SceneStore(root, join(root, '.debug-center-cache'));
+          await scenes.load();
+          const file = message.actionId
+            ? (await scenes.getAction(path, message.actionId)).file
+            : scenes.getScene(path).file;
+          await vscode.window.showTextDocument(vscode.Uri.file(file), {
+            viewColumn: vscode.ViewColumn.Beside,
+          });
+        } catch {
+          void vscode.window.showErrorMessage('无法定位 Scene 或 Action，请刷新测试中心。');
+        }
+        return;
+      }
       if (
         message.type === 'pilot.center.openReport' &&
         /^[a-f0-9-]{36}\/(?:report\.html|batch\.json)$/.test(path)
@@ -260,13 +276,16 @@ export async function activate(context: vscode.ExtensionContext) {
       if (message.type !== 'pilot.center.request' || !Number.isSafeInteger(message.id)) return;
       const { method, body, id } = message;
       const read =
-        method === 'GET' && /^(api|definitions|[a-f0-9-]{36}\/(?:batch|[1-9]\d{0,2})\.json)$/.test(path);
+        method === 'GET' &&
+        /^(api(?:\?suiteOffset=\d+)?|definitions|[a-f0-9-]{36}\/(?:batch|[1-9]\d{0,2})\.json)$/.test(path);
       const write =
         method === 'POST' &&
-        /^(definitions|(?:suite|test|cancel|next)\/[A-Za-z0-9_.-]{1,128}(?:\?suite=[A-Za-z0-9_.-]{1,128})?)$/.test(
+        /^(flow|flow-run|definitions|(?:suite|test|cancel|next)\/[A-Za-z0-9_.-]{1,128}(?:\?suite=[A-Za-z0-9_.-]{1,128})?)$/.test(
           path,
         ) &&
-        (body === undefined || (typeof body === 'string' && Buffer.byteLength(body) <= 4 * 1024 * 1024));
+        (body === undefined ||
+          (typeof body === 'string' &&
+            Buffer.byteLength(body) <= (path === 'definitions' ? 64 : 4) * 1024 * 1024));
       if (!read && !write) return;
       let status = 503,
         result = JSON.stringify({ error: '此项目测试中心已断开。' });
@@ -900,11 +919,14 @@ class Workbench {
       },
       clock: () => readVmClock(this.vm.client),
     });
+    const testStore = this.testStore;
     for (const mode of ['vm', 'proxy'] as const) {
       const scenes = this.sceneControllers[mode];
       this.networks[mode] = new McpNetworkController({
         scenesPath: this.store.file,
-        testsPath: this.testStore.file,
+        get testsPath() {
+          return testStore.file;
+        },
         listScenes: (query) => scenes.summary(query),
         activateScene: (id) => scenes.activate(id),
         reloadScenes: () => scenes.reload(),
@@ -1761,12 +1783,7 @@ class Workbench {
     ).catch((error) => {
       if (error.code !== 'EEXIST') throw error;
     });
-    if (
-      !this.quick &&
-      (
-        await lstat(join(this.folder.uri.fsPath, '.flutter-pilot', 'suites.json')).catch(() => undefined)
-      )?.isFile()
-    )
+    if (!this.quick && (await hasDebugSuites(this.project.directory).catch(() => false)))
       this.quick = { running: false, message: '使用专用模拟器，完成后自动打开报告' };
     await this.projectLaunch.initialize();
     try {
@@ -2063,11 +2080,15 @@ class Workbench {
     if (this.testEnvironments.size && !this.tests.snapshot.activeRunId)
       throw new McpToolError('TEST_CLEANUP_REQUIRED', '上次测试环境尚未恢复，请先在业务测试中恢复环境。');
   }
-  private async refreshTests() {
+  private async refreshTests(auto = false) {
+    const migration =
+      auto && vscode.workspace.isTrusted && !this.tests.snapshot.activeRunId && !this.quick?.running
+        ? await autoMigrateTests(this.folder.uri.fsPath)
+        : undefined;
     if (!this.quick?.running) {
       this.quickScope = undefined;
       this.quickPlans = undefined;
-      if ((await lstat(join(this.project.directory, 'suites.json')).catch(() => undefined))?.isFile()) {
+      if (await hasDebugSuites(this.project.directory).catch(() => false)) {
         this.quick ??= { running: false, message: '使用专用模拟器，完成后自动打开报告' };
         try {
           const definition = await readDebugProject(this.folder.uri.fsPath);
@@ -2098,10 +2119,10 @@ class Workbench {
     }
     try {
       this.testList = await this.tests.list();
-      this.testError = undefined;
+      this.testError = migration;
     } catch (error) {
       this.testList = undefined;
-      this.testError = messageOf(error);
+      this.testError = migration ?? messageOf(error);
     }
     this.push();
   }
@@ -2290,12 +2311,21 @@ class Workbench {
     try {
       if (tool === 'list_debug_tests') {
         const { config, tests } = await readDebugProject(workspace);
+        const offset = Number(args.offset ?? 0);
+        const end =
+          args.limit === undefined && args.offset === undefined
+            ? undefined
+            : offset + Number(args.limit ?? 100);
         return {
-          suites: config.suites.map(({ id, cases }) => ({
+          totalSuites: config.suites.length,
+          totalTests: tests.tests.length,
+          suites: config.suites.slice(offset, end).map(({ id, cases }) => ({
             id,
             cases: cases.map((item) => (typeof item === 'string' ? item : item.testId)),
           })),
-          tests: tests.tests.map(({ id, name }) => ({ id, name })),
+          tests: tests.tests
+            .slice(offset, end)
+            .map(({ id, name, groupId, tags }) => ({ id, name, groupId, tags })),
           device: config.device,
         };
       }
@@ -2332,7 +2362,20 @@ class Workbench {
   }
   private async executeTestTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
     try {
+      if (tool === 'save_test') {
+        if (!vscode.workspace.isTrusted || vscode.env.remoteName)
+          throw new McpToolError('DEBUG_LOCAL_ONLY', '用例保存需要受信任的本机项目。');
+        const saved = await saveTestCase(
+          this.folder.uri.fsPath,
+          args.definition,
+          args.revision as string | undefined,
+          args.testVersion as 2 | 3 | undefined,
+        );
+        return { ok: true, id: saved.id, revision: saved.resourceRevision, file: saved.file };
+      }
       if (tool === 'list_tests') {
+        if (args.offset !== undefined || args.limit !== undefined)
+          return await this.tests.list(Number(args.offset ?? 0), Number(args.limit ?? 100));
         const result = await this.tests.list();
         this.testList = result;
         this.testError = undefined;
@@ -3144,7 +3187,7 @@ class Workbench {
       return;
     }
     if (action === 'tests.refresh') {
-      await this.refreshTests();
+      await this.refreshTests(true);
       return;
     }
     if (action === 'tests.cleanup') {
@@ -3159,7 +3202,16 @@ class Workbench {
       );
       return;
     }
+    if (action === 'tests.manual') {
+      const guide = await ensureProjectDocs(this.project.directory);
+      await vscode.window.showTextDocument(vscode.Uri.file(guide), { preview: false });
+      return;
+    }
     if (action === 'tests.open') {
+      if (this.testStore.file.endsWith('index.json')) {
+        await vscode.window.showTextDocument(vscode.Uri.file(this.testStore.file), { preview: false });
+        return;
+      }
       try {
         await writeFile(this.testStore.file, JSON.stringify({ version: 2, tests: [] }, null, 2) + '\n', {
           flag: 'wx',

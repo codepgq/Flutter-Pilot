@@ -59,7 +59,7 @@ Mock 使用假 token 时，登录后的账号详情、地址、组合、通知�
 
 ## 归档和回归
 
-动作定义保存在业务 `scenes/` 的公共操作 Scene；可复用模式整理进 [随包示例](../resources/example.scenes.json)，仅作为新项目的模板，不是业务项目的第二配置来源。[动作目录](scene-actions-catalogue.md) 只索引 ID、前提、参数和验证状态，不复制步骤或生成运行 catalogue。Test Case 继续在 `tests.json` v2 负责环境与断言。
+动作定义保存在业务 `scenes/` 的公共操作 Scene；可复用模式整理进 [随包示例](../resources/example.scenes.json)，仅作为新项目的模板，不是业务项目的第二配置来源。[动作目录](scene-actions-catalogue.md) 只索引 ID、前提、参数和验证状态，不复制步骤或生成运行 catalogue。Test Case 使用独立的 `tests/index.json` 目录库或旧版 `tests.json` 管理环境与断言。首次编写可参考宿主的 `.flutter-pilot/docs/README.md`。
 
 协议和示例用生产目录 schema、`validateScenePackage` / `compileSceneAction` 校验。重构保持展开后的原子行为不变，并确认公共操作没有修改 `activeSceneId`；适当验证 secret 传播与执行锁。工作台涉及布局或操作交互时补相应 UI 回归；VM 模板变化同时验证真实注入上下文。
 

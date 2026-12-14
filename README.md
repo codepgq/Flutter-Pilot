@@ -4,12 +4,13 @@
 
 Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务回归**。在 Cursor / VS Code 里可查看 HTTP 和 WebSocket、模拟业务状态、操作界面；测试用例保存后，也能在**没有 IDE、没有 Agent**的情况下从终端运行 Flutter 批次，按例切换夹具并生成报告。
 
+- 首次在宿主项目编写用例，可从工作台「测试 → 单条调试 → 使用手册」打开 `.flutter-pilot/docs/README.md`，按[宿主项目使用手册](resources/testing/docs/README.md)配置场景、操作和断言。升级后项目初始化时同步手册和示例，差异文件先备份到 `.flutter-pilot/docs/backups/`。可通过测试中心、CLI `save-test` 或 MCP `save_test` 保存单条用例。
 - 想调试 App 或做一条 Mock：[安装插件](#安装插件) → [连接 Flutter](#vm-快速上手无需修改-flutter-源码) → [创建场景](#mock-场景)。
 - 想跑可重复的 Flutter 回归：[构建 runner](#构建独立运行器) → [运行示例套件](#运行示例套件) → [接入自己的项目](#接入自己的-flutter-项目)。
 - 想用浏览器或 Agent 联调：[Web 运行时](#web-运行时) · [MCP 与编码 Agent](#mcp-与编码-agent)。
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.35`。工作台支持分类批量测试、逐例进度和失败原因汇总。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.35` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.36`。工作台支持测试流程图和历史报告，宿主使用手册与示例随插件同步。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.36` 对应的源码。
 
 ## 功能与入口
 
@@ -42,8 +43,8 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.35.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.35.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.36.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.36.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -58,7 +59,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.35.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.36.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 
@@ -106,7 +107,7 @@ node dist/pilot-debug.mjs report "$BATCH_ID" --project examples/flutter
 node dist/pilot-debug.mjs cancel "$BATCH_ID" --project examples/flutter
 ```
 
-默认报告目录为宿主的 `.flutter-pilot/reports/<批次 ID>/`。独立执行时，`run` 和后续查询可使用同一个 `--reports` 自定义目录。示例默认不保存截图；需要截图时在宿主 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true`，仅在合成数据环境开启。以下是最终报告的主要证据：
+默认报告目录为宿主的 `.flutter-pilot/reports/<批次 ID>/`。独立执行时，`run` 和后续查询可使用同一个 `--reports` 自定义目录。示例默认不保存截图；需要截图时在宿主 `.flutter-pilot/tests/index.json` 的 `launch` 中或旧版 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true`，仅在合成数据环境开启。以下是最终报告的主要证据：
 
 | 文件                                                  | 内容                                                                                                       |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -246,8 +247,10 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 | `.flutter-pilot/project.json`                         | 项目标识和工作台接入配置。                                               |
 | `.flutter-pilot/launch.json`                          | IDE 中 Web/Flutter 的命名启动项。                                        |
 | `.flutter-pilot/scenes/index.json`                    | Scene v2 根清单，引用规则、正文、targets 和 actions。                    |
-| `.flutter-pilot/tests.json`                           | 测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。 |
-| `.flutter-pilot/suites.json`                          | 独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                    |
+| `.flutter-pilot/docs/README.md`                    | [使用手册](resources/testing/docs/README.md)，工作台「测试 → 单条调试」可直接打开。 |
+| `.flutter-pilot/tests/index.json`                    | [测试目录清单](docs/testing.md#流程图和用例迁移)，按 cases 和 suites 映射定位资源，launch 保存启动配置。 |
+| `.flutter-pilot/tests.json`                           | 旧版测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。 |
+| `.flutter-pilot/suites.json`                          | 旧版独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                    |
 | `.flutter-pilot/test-center.local.json` 与 `reports/` | 本机发现信息和运行产物，不进版本库。                                     |
 
 ### 升级现有项目

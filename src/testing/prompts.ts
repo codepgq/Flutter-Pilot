@@ -3,8 +3,8 @@ export const testPromptPlans = {
   list_debug_tests: {
     topics: ['workflow'],
     steps: [
-      '确定宿主项目 sessionId，读取已保存的独立测试套件、用例与默认设备。无需接入已有 App；只查定义，不自动重试启动。',
-      'Monorepo 仍以 .flutter-pilot 所在项目为入口，不以启动子包为项目；suites.json 可用 flutterRoot 选择包，entry 相对该包。',
+      '用例和套件模板见宿主 .flutter-pilot/docs/README.md。测试中心流程图读取 tests/index.json 目录库或旧清单。自动迁移失败时按工作台提示修复引用。list_debug_tests 支持 offset 和 limit（1–200），分别返回 totalTests 和 totalSuites。确定宿主项目 sessionId，读取已保存的独立测试套件、用例与默认设备。无需接入已有 App；只查定义，不自动重试启动。',
+      'Monorepo 仍以 .flutter-pilot 所在项目为入口，不以启动子包为项目；tests/index.json 的 launch 或旧 suites.json 顶层可用 flutterRoot 选择包，entry 相对该包。',
     ],
   },
   run_debug_suite: {
@@ -29,8 +29,15 @@ export const testPromptPlans = {
   list_tests: {
     topics: ['workflow'],
     steps: [
-      '调用 list_tests 读取测试 ID、Scene 操作引用及 files.tests 准确路径；list_scene_actions 传入操作所属 sceneId 确认复用操作。缺文件返回空列表，由 Agent 文件工具增量保存，保留其他定义。',
-      '根据实际 API、WS 协议和控件编写测试。Scene 管环境和可复用操作，Test Case 管本轮关联断言；version:2 保留 action:{sceneId,actionId}；有序 await、组合 UI、计数使用 version:3；格式见 workflow 指南，示例 Key、URL 和字段不能直接当作真实协议。',
+      '可用 offset 和 limit（1–200）分页查询。目录模式按 tests/index.json 中 cases 映射定位单条 JSON；旧项目由工作台自动迁移，失败按提示运行 migrate-tests 预览。调用 list_tests 读取测试 ID、Scene 操作引用及 files.tests 准确路径；list_scene_actions 传入操作所属 sceneId 确认复用操作。缺文件返回空列表。新增和更新单条用例可调用 save_test。',
+      '先读宿主 .flutter-pilot/docs/README.md，按实际 Scene、接口和控件替换示例。手动维护时先写单个用例 JSON，再登记清单。SQLite 缓存从项目文件重建。Scene 管环境和可复用操作，Test Case 管本轮关联断言；version:2 保留 action:{sceneId,actionId}；有序 await、组合 UI、计数使用 version:3；格式见 workflow 指南，示例 Key、URL 和字段不能直接当作真实协议。',
+    ],
+  },
+  save_test: {
+    topics: ['workflow'],
+    steps: [
+      '先阅读宿主 .flutter-pilot/docs/README.md，通过 list_tests 取得清单版本和目标用例 revision，list_scene_actions 核对操作。definition 传单条完整用例，不含清单、运行时秘密或临时引用。旧文件先迁移。',
+      '新增省略 revision，更新传读取时的 revision。冲突先重读并核对外部修改，不自动重试。保存后 list_tests 核对 ID 和 revision，仅在明确要求时运行。',
     ],
   },
   run_test: {

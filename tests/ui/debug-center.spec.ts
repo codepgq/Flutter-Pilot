@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
+import { configText } from '../../src/testing/store';
 import { renderDebugReport } from '../../src/testing/debug-report';
 import type { DebugBatchReport } from '../../src/testing/debug-runner';
 
@@ -20,6 +21,7 @@ test('host project center copies and edits via production revision validation, a
     filter: (path) => !/\/(local\.json|reports|test-center\.local\.json)$/.test(path),
   });
   await cp('examples/flutter/lib/pilot_debug_example.dart', join(workspace, 'lib/pilot_debug_example.dart'));
+  await rm(join(project, 'docs'), { recursive: true, force: true });
   const id = randomUUID();
   await mkdir(join(project, 'reports', id), { recursive: true });
   const report: DebugBatchReport = {
@@ -87,6 +89,10 @@ test('host project center copies and edits via production revision validation, a
   try {
     const url = String((await once(child.stdout, 'data'))[0]).trim();
     await page.goto(url);
+    expect(await readFile(join(project, 'docs/README.md'), 'utf8')).toContain('help_visible');
+    expect(JSON.parse((await configText(project, 'tests.json'))!).tests).not.toContainEqual(
+      expect.objectContaining({ id: 'help_visible' }),
+    );
     await expect(page.getByText('这里只显示最后已持久化的证据', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: '取消批次' })).toBeDisabled();
     const recovered = await (await page.request.get(`${url}batch/${interruptedId}`)).json();
@@ -94,6 +100,16 @@ test('host project center copies and edits via production revision validation, a
       live: false,
       report: { id: interruptedId, cases: [{ status: 'running' }] },
     });
+    await page.locator('#flow-search').fill('btc_filled');
+    await expect(page.locator('#flow-rows button')).toHaveCount(1);
+    await page.locator('#flow-rows button').first().click();
+    await expect(page.locator('#flow-details')).toContainText('编辑用例');
+    await page.locator('#flow-details .entry').first().click();
+    await expect(page.locator('#flow-details h3').first()).toBeVisible();
+    await page.getByRole('button', { name: '折叠分支' }).click();
+    await expect(page.locator('#flow-details .entry')).toHaveCount(1);
+    await page.getByRole('button', { name: '展开分支' }).click();
+    await page.getByRole('button', { name: '全库', exact: true }).click();
     const other = await context.newPage();
     await other.goto(url);
     for (const tab of [page, other]) {
@@ -130,7 +146,7 @@ test('host project center copies and edits via production revision validation, a
     await expect(reportLink).toHaveCount(0);
     await page.getByLabel('查找套件、用例或批次').fill('btc_filled');
     await expect(reportLink).toBeVisible();
-    const saved = JSON.parse(await readFile(join(project, 'tests.json'), 'utf8'));
+    const saved = JSON.parse((await configText(project, 'tests.json'))!);
     expect(saved.tests.find(({ id }: { id: string }) => id === 'btc_filled_copy')?.expect).toMatchObject({
       http: expect.arrayContaining([
         expect.objectContaining({ status: 204, requestJson: { '/quantity': 20 } }),
@@ -182,6 +198,50 @@ test('host project center copies and edits via production revision validation, a
     await expect(page.getByRole('link', { name: '批次报告', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '查看原图 · filledHistoryRow' }).click();
     await expect(page.getByRole('dialog', { name: '截图预览' })).toBeVisible();
+  } finally {
+    child.kill('SIGTERM');
+    await closed;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('migration diagnostics survive a broken legacy document and recover after Agent repair', async ({
+  page,
+}) => {
+  const workspace = await mkdtemp(join(tmpdir(), 'pilot-migration-ui-'));
+  const root = join(workspace, '.flutter-pilot');
+  await cp('examples/flutter/.flutter-pilot', root, {
+    recursive: true,
+    filter: (path) => !/(reports|local.json|cache)$/.test(path),
+  });
+  await cp('examples/flutter/lib/pilot_debug_example.dart', join(workspace, 'lib/pilot_debug_example.dart'));
+  await writeFile(
+    join(root, 'tests.json'),
+    JSON.stringify({ version: 1, tests: [{ workflowId: 'missing' }] }),
+  );
+  const child = spawn(process.execPath, [resolve('dist/pilot-debug.mjs'), 'center', '--project', workspace], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const closed = once(child, 'exit');
+  try {
+    const url = String((await once(child.stdout, 'data'))[0]).trim();
+    await page.goto(url);
+    await expect(page.locator('#migration')).toContainText('workflowId');
+    const { findDebugCenter } = require('../../dist/debug-runner.cjs');
+    expect(await findDebugCenter(workspace)).toBe(url);
+    await expect(page.locator('#migration')).toContainText('Agent');
+    await cp('examples/flutter/.flutter-pilot/tests.json', join(root, 'tests.json'));
+    const repair = spawn(process.execPath, [
+      resolve('dist/pilot-debug.mjs'),
+      'migrate-tests',
+      '--mode',
+      'apply',
+      '--project',
+      workspace,
+    ]);
+    expect((await once(repair, 'exit'))[0]).toBe(0);
+    await expect(page.locator('#flow-rows button').first()).toBeVisible();
+    await expect(page.locator('#migration')).toBeEmpty();
   } finally {
     child.kill('SIGTERM');
     await closed;

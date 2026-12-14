@@ -406,6 +406,143 @@
           align-items: start;
         }
       }
+
+      #flows {
+        margin: 18px 0;
+        min-width: 0;
+      }
+      #migration:not(:empty),
+      #flow-error:not(:empty) {
+        padding: 14px;
+        background: #fff1e5;
+        color: #853510;
+        border-radius: 12px;
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
+      .flow-grid {
+        display: grid;
+        grid-template-columns: minmax(188px, 24%) minmax(0, 1fr) minmax(188px, 24%);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      .flow-side {
+        padding: 12px;
+        min-width: 0;
+        overflow: auto;
+        height: 480px;
+        overflow-wrap: anywhere;
+      }
+      .flow-side button {
+        max-width: 100%;
+        white-space: normal;
+        text-align: left;
+        overflow-wrap: anywhere;
+      }
+      .flow-side .windowed {
+        height: 334px;
+        overflow: auto;
+      }
+      .windowed > div {
+        position: relative;
+      }
+      .flow-side .windowed .entry {
+        position: absolute;
+        height: 40px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .flow-side .entry {
+        display: block;
+        background: transparent;
+        color: var(--ink);
+        width: 100%;
+        padding: 9px 8px;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+        border-radius: 6px;
+      }
+      .flow-side .entry:hover,
+      .flow-side .entry[aria-current='true'] {
+        color: var(--purple);
+        background: var(--lavender);
+      }
+      #flow-board {
+        min-width: 0;
+        position: relative;
+        background:
+          radial-gradient(#d9d5e8 0.9px, transparent 1px) 0 0 / 17px 17px,
+          #faf9ff;
+        overflow: hidden;
+      }
+      #flow-canvas {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: grab;
+      }
+      #flow-canvas:active {
+        cursor: grabbing;
+      }
+      .flow-bar {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        align-items: center;
+        margin: 8px 0;
+      }
+      .flow-bar button {
+        padding: 6px 10px;
+        min-height: 32px;
+      }
+      #flow-zoom {
+        position: absolute;
+        bottom: 6px;
+        left: 12px;
+      }
+      #flow-zoom button {
+        background: white;
+        color: var(--purple);
+        border: 1px solid var(--line);
+      }
+      #flow-search {
+        width: 100%;
+      }
+      #flow-details > * {
+        margin: 0 0 10px;
+      }
+      #flow-details select {
+        width: 100%;
+      }
+      #flow-breadcrumb {
+        overflow-wrap: anywhere;
+      }
+      @media (max-width: 980px) {
+        .flow-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+        #flow-board {
+          grid-row: 1;
+          grid-column: 1/-1;
+          height: 380px;
+        }
+        .flow-side {
+          height: 250px;
+        }
+      }
+      @media (max-width: 530px) {
+        .flow-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .flow-side {
+          height: auto;
+          max-height: 240px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -414,6 +551,7 @@
         <div class="sidebar-inner">
           <div class="brand"><span class="logo" aria-hidden="true">FP</span>Flutter Pilot</div>
           <nav aria-label="测试中心导航">
+            <a href="#flows">业务流程图</a>
             <a href="#cases-panel">用例与套件</a>
             <a href="#live-panel">当前运行</a>
             <a href="#reports-panel">报告历史</a>
@@ -435,7 +573,34 @@
             <div class="metric"><strong id="report-count">—</strong><span>历史批次</span></div>
           </div>
         </header>
+        <div id="migration" role="alert"></div>
         <div id="error" role="alert"></div>
+        <section id="flows" aria-label="业务流程图">
+          <div class="section-head">
+            <h2>业务流程图</h2>
+            <div class="flow-bar" id="flow-breadcrumb"></div>
+          </div>
+          <div id="flow-error" role="alert"></div>
+          <div class="flow-grid">
+            <div class="flow-side">
+              <input
+                id="flow-search"
+                maxlength="256"
+                type="search"
+                placeholder="搜索用例、标签、分组或引用 ID"
+                aria-label="搜索全库用例或业务"
+              />
+              <div class="flow-bar" id="flow-pager"></div>
+              <div id="flow-rows"></div>
+            </div>
+            <div id="flow-board">
+              <canvas id="flow-canvas" aria-label="业务路径，拖动平移，滚轮缩放"></canvas>
+              <div class="flow-bar" id="flow-zoom"></div>
+            </div>
+            <div class="flow-side" id="flow-details"></div>
+          </div>
+          <div class="flow-bar" id="flow-selection"></div>
+        </section>
         <div class="grid">
           <section id="cases-panel" aria-labelledby="cases-title">
             <div class="section-head">
@@ -448,9 +613,11 @@
                 <select id="suites"></select
               ></label>
             </div>
+            <div id="suite-pages"></div>
             <ul id="tests" class="list"></ul>
             <details>
               <summary>管理用例和套件定义</summary>
+              <p>宿主项目使用手册 <code>.flutter-pilot/docs/README.md</code> 介绍 Scene、API Mock、UI 操作和测试，附可复制的示例。</p>
               <p>
                 用表单新建、复制和编辑用例；高级 JSON
                 可编辑完整定义。删除用例前请先移除套件引用。运行中的批次使用冻结快照。

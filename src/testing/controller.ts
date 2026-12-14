@@ -324,15 +324,22 @@ export class TestController {
         })),
     };
   }
-  async list() {
-    const doc = await this.store.read();
+  async list(offset?: number, limit?: number) {
+    const doc = await this.store.page(
+      offset ?? 0,
+      offset === undefined && limit === undefined ? undefined : (limit ?? 100),
+    );
     return {
       ok: true,
       files: { tests: this.store.file },
       version: doc.version,
-      tests: doc.tests.map((test) => ({
+      totalTests: doc.totalTests,
+      tests: doc.tests.map((test, i) => ({
+        revision: doc.revisions[i],
         id: test.id,
         name: test.name,
+        groupId: test.groupId,
+        tags: test.tags,
         action: structuredClone(test.action),
         ...(test.steps ? { actions: testActionReferences(test) } : {}),
         sceneId: test.sceneId,

@@ -1,3 +1,4 @@
+import { configText } from './testing/store';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
@@ -956,15 +957,22 @@ export class SceneStore {
         if (children.some(refers)) references.push(`动作 ${entry.summary.id}/${id}`);
       }
     }
-    const raw = await readText(this.directory, 'tests.json');
+    const raw = await configText(this.directory, 'tests.json');
     if (raw) {
       for (const test of validateTestDocument(JSON.parse(raw)).tests)
         if ((!actionId && test.sceneId === sceneId) || testActionReferences(test).some(refers))
           references.push(`用例 ${test.id}`);
     }
     if (!actionId) {
-      const suites = await readText(this.directory, 'suites.json');
-      if (suites && JSON.parse(suites).commonScenes?.includes(sceneId)) references.push('套件公共 Scene');
+      const suites = await configText(this.directory, 'suites.json');
+      if (
+        suites &&
+        (JSON.parse(suites).commonScenes?.includes(sceneId) ||
+          JSON.parse(suites).suites?.some((suite: { commonScenes?: string[] }) =>
+            suite.commonScenes?.includes(sceneId),
+          ))
+      )
+        references.push('套件公共 Scene');
     }
     if (references.length)
       throw new Error(
