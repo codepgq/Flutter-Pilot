@@ -54,7 +54,7 @@ export async function debugCenterRequest(
 
 export async function enqueueDebugBatch(
   center: string,
-  selection: { suiteId?: string; testId?: string; deviceId?: string },
+  selection: { suiteId?: string; testId?: string; deviceId?: string; continueOnError?: boolean },
   signal?: AbortSignal,
 ) {
   const response = await debugCenterRequest(center, 'enqueue', { method: 'POST', body: selection, signal });
@@ -82,7 +82,7 @@ export async function launchDebugProcess({ workspace, entry, node }: DebugLaunch
 
 export async function startDebugBatch(
   host: DebugLaunch,
-  selection: { suiteId?: string; testId?: string; deviceId?: string },
+  selection: { suiteId?: string; testId?: string; deviceId?: string; continueOnError?: boolean },
   signal?: AbortSignal,
 ) {
   const { config, tests } = await readDebugProject(host.workspace);
@@ -98,6 +98,7 @@ export async function startDebugBatch(
     'run',
     '--batch-id',
     batchId,
+    ...(selection.continueOnError ? ['--continue-on-error'] : []),
     ...(selection.testId ? ['--test', selection.testId] : []),
     ...(selection.suiteId ? ['--suite', selection.suiteId] : []),
     ...(selection.deviceId ? ['--device', selection.deviceId] : []),

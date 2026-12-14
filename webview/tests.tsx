@@ -1,6 +1,13 @@
+import { modeNames, type QuickMode, type QuickSuite } from '../src/testing/quick-modes';
 import React, { useEffect, useRef, useState } from 'react';
 import type { ActionSummary } from '../src/scene-storage-model';
 import type { WorkbenchState } from '../src/model';
+
+const modeDescriptions: Record<QuickMode, string> = {
+  selfCheck: '检查 Dio / Mock 是否生效，以及数据隔离和启动条件。',
+  business: '模拟用户操作，验证业务流程和结果。',
+  all: '依次运行功能验证和业务测试，汇总全部结果。',
+};
 
 const labels: Record<string, string> = {
   running: '运行中',
@@ -15,6 +22,44 @@ const labels: Record<string, string> = {
   skipped: '未执行',
   completed: '操作完成',
 };
+
+function TestTimeline({ suites }: { suites: QuickSuite[] }) {
+  const cases = suites.flatMap((suite) => suite.cases);
+  const finished = cases.filter((item) => !['pending', 'running', 'skipped'].includes(item.status)).length;
+  const failed = cases.filter((item) => ['failed', 'error'].includes(item.status)).length;
+  return (
+    <section className="case-timeline" aria-label="测试时间线">
+      <div className="timeline-count" aria-live="polite">
+        已执行 {finished} / {cases.length} · 通过 {cases.filter((item) => item.status === 'passed').length} ·
+        失败 {failed}
+      </div>
+      <progress aria-label="测试进度" value={finished} max={cases.length} />
+      {suites.map((suite) => (
+        <div key={suite.suite}>
+          <div className="timeline-heading">
+            {suite.stage && modeNames[suite.stage]} · {suite.suite}
+          </div>
+          {suite.reason && <div className="timeline-error">{suite.reason}</div>}
+          <ol>
+            {suite.cases.map((item, index) => (
+              <li
+                key={index}
+                className={item.status}
+                aria-current={item.status === 'running' ? 'step' : undefined}
+              >
+                <div>
+                  {item.name || item.testId}
+                  {item.reason && <div className="timeline-error">{item.reason}</div>}
+                </div>
+                <strong>{item.status === 'pending' ? '等待中' : labels[item.status]}</strong>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ))}
+    </section>
+  );
+}
 
 export function TestPanel({
   state,
@@ -66,23 +111,145 @@ export function TestPanel({
   useEffect(() => {
     setInputs({});
   }, [actionInputsKey]);
+  const quick = data?.quick;
+  const [choice, setChoice] = useState<QuickMode>('business');
+  const mode = quick?.running && quick.mode ? quick.mode : quick?.plans?.[choice] ? choice : 'business';
+  useEffect(() => {
+    if (quick?.mode) setChoice(quick.mode);
+  }, [quick?.mode, quick?.running]);
+  const plan = quick?.plans?.[mode] ?? data?.plan;
+  const timeline =
+    quick?.mode === mode && quick.timeline?.length ? quick.timeline : quick?.plans?.[mode]?.timeline;
+  const functionalCases = new Set(quick?.plans?.selfCheck?.caseIds);
+  const businessCases = new Set(quick?.plans?.business?.caseIds);
+  const groups = [
+    { label: modeNames.selfCheck, cases: tests.filter((item) => functionalCases.has(item.id)) },
+    {
+      label: modeNames.business,
+      cases: tests.filter((item) => businessCases.has(item.id) && !functionalCases.has(item.id)),
+    },
+    {
+      label: '其他用例',
+      cases: tests.filter((item) => !functionalCases.has(item.id) && !businessCases.has(item.id)),
+    },
+  ];
+  const connected = state.vm?.status === 'connected';
+  const blocked =
+    quick?.running ||
+    data?.running ||
+    data?.locked ||
+    state.busy ||
+    connected ||
+    !!data?.cleanupPending?.length;
   return (
-    <div className="workflows-page">
-      <section className="card" aria-label="业务测试">
-        <div className="mcp-heading">
-          <h2>业务测试</h2>
-          <span className="badge">{tests.length} 个测试</span>
-        </div>
-        <p className="muted">
-          组合临时场景、场景操作与本轮 HTTP / WS / UI 断言。使用当前 Debug App，结束后恢复临时环境并保留页面。
-        </p>
-        <div className="mcp-actions">
-          <button onClick={() => send('tests.refresh')} disabled={state.busy}>
-            读取测试文件
-          </button>
-          <button onClick={() => send('tests.open')} disabled={state.busy}>
-            打开测试配置
-          </button>
+    <div className="workflows-page business-tests">
+      {quick && (
+        <section className="card regression" aria-label="批量测试">
+          <div className="test-toolbar">
+            <div className="regression-title">
+              <svg
+                aria-hidden="true"
+                width="38"
+                height="38"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 11a9 9 0 1 0-3 8M21 4v7h-7M8 12l3 3 5-6" />
+              </svg>
+              <div>
+                <h2>批量测试</h2>
+                <span className="muted">Flutter Pilot Test · 独立模拟器</span>
+              </div>
+            </div>
+            <div className="test-tools">
+              {quick.report && <button onClick={() => send('tests.report')}>查看报告</button>}
+              <button className="primary" disabled={blocked} onClick={() => send('tests.quick', { mode })}>
+                {quick.running ? (
+                  <span className="test-spinner" />
+                ) : (
+                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
+                    <path fill="currentColor" d="M3 1.5 14 8 3 14.5Z" />
+                  </svg>
+                )}
+                {quick.running ? '测试中…' : `运行${modeNames[mode]}`}
+              </button>
+            </div>
+          </div>
+          <div className="quick-modes" role="group" aria-label="测试模式">
+            {(Object.keys(modeNames) as QuickMode[]).map((key) => {
+              const option = quick.plans?.[key];
+              return (
+                <button
+                  key={key}
+                  aria-label={modeNames[key]}
+                  aria-pressed={mode === key}
+                  disabled={quick.running || (key !== 'business' && !option)}
+                  onClick={() => setChoice(key)}
+                >
+                  <strong>{modeNames[key]}</strong>
+                  <span>{modeDescriptions[key]}</span>
+                  <small>{option ? `${option.unique} 条用例` : '未配置套件'}</small>
+                </button>
+              );
+            })}
+          </div>
+          {plan && (
+            <div className="test-plan">
+              <strong>
+                {plan.suites.length} 个套件 · {plan.unique} 条用例 · 共执行 {plan.total} 次
+              </strong>
+              {timeline?.length ? (
+                <TestTimeline suites={timeline} />
+              ) : (
+                <ol>
+                  {plan.suites.map((id) => (
+                    <li key={id}>{id}</li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
+          <div
+            role="status"
+            className={'test-feedback ' + (quick.passed === false ? 'failed' : quick.passed ? 'passed' : '')}
+          >
+            {connected && !quick.running
+              ? '请先断开当前 VM，再启动独立回归。'
+              : (quick.mode ? modeNames[quick.mode] + ' · ' : '') + quick.message}
+          </div>
+        </section>
+      )}
+      <section className="card manual-test" aria-label="单条调试">
+        <div className="test-toolbar">
+          <div>
+            <h2>
+              单条调试 <span className="badge">{tests.length} 条用例</span>
+            </h2>
+            <span className="muted">使用当前 Debug App，结束后恢复临时环境。</span>
+          </div>
+          <div className="test-tools">
+            <button onClick={() => send('tests.refresh')} disabled={state.busy} aria-label="读取测试文件">
+              <svg
+                aria-hidden="true"
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M21 4v7h-7M3 20v-7h7M21 11a9 9 0 0 0-16-5M3 13a9 9 0 0 0 16 5" />
+              </svg>
+              刷新
+            </button>
+            <button onClick={() => send('tests.open')} disabled={state.busy}>
+              打开测试配置
+            </button>
+          </div>
         </div>
         {data?.error && <p role="alert">{data.error}</p>}
         {!!data?.cleanupPending?.length && (
@@ -107,62 +274,70 @@ export function TestPanel({
             {test && !action && (!state.scenePage || metadata) && (
               <p role="alert">测试引用的场景操作不存在，请检查配置并重新加载场景。</p>
             )}
-            <div className="workflow-fields">
-              <label>
-                选择测试
-                <select
-                  aria-label="选择测试"
-                  value={selected}
-                  disabled={data?.locked}
-                  onChange={(event) => {
-                    setSelected(event.target.value);
-                    setInputs({});
-                  }}
-                >
-                  <option value="">请选择测试</option>
-                  {tests.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} · {item.assertionCount} 项断言
-                    </option>
+            <div className="test-form">
+              <div className="workflow-fields">
+                <label>
+                  测试用例
+                  <select
+                    aria-label="选择测试"
+                    value={selected}
+                    disabled={data?.locked}
+                    onChange={(event) => {
+                      setSelected(event.target.value);
+                      setInputs({});
+                    }}
+                  >
+                    <option value="">选择要调试的用例</option>
+                    {groups
+                      .filter((group) => group.cases.length)
+                      .map((group) => (
+                        <optgroup key={group.label} label={group.label}>
+                          {group.cases.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} · {item.assertionCount} 项断言
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                  </select>
+                </label>
+                {action &&
+                  Object.entries(action.inputs ?? {}).map(([key, spec]) => (
+                    <label key={`${test?.id}:${key}`}>
+                      {key}（覆盖参数）
+                      <input
+                        aria-label={`测试参数 ${key}`}
+                        type={spec.secret ? 'password' : 'text'}
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={data?.locked}
+                        placeholder="留空沿用测试配置"
+                        value={inputs[key] ?? ''}
+                        onChange={(event) => setInputs((old) => ({ ...old, [key]: event.target.value }))}
+                      />
+                    </label>
                   ))}
-                </select>
-              </label>
-              {action &&
-                Object.entries(action.inputs ?? {}).map(([key, spec]) => (
-                  <label key={`${test?.id}:${key}`}>
-                    {key}（覆盖参数）
-                    <input
-                      aria-label={`测试参数 ${key}`}
-                      type={spec.secret ? 'password' : 'text'}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={data?.locked}
-                      placeholder="留空沿用测试配置"
-                      value={inputs[key] ?? ''}
-                      onChange={(event) => setInputs((old) => ({ ...old, [key]: event.target.value }))}
-                    />
-                  </label>
-                ))}
-            </div>
-            <button
-              className="primary"
-              disabled={!test || !action || data?.locked || state.busy}
-              onClick={() => {
-                send('tests.run', {
-                  testId: selected,
-                  inputs: Object.fromEntries(
-                    Object.entries(inputs).filter(
-                      ([key, value]) => Object.hasOwn(action?.inputs ?? {}, key) && value !== '',
+              </div>
+              <button
+                className="primary"
+                disabled={!test || !action || data?.locked || state.busy || quick?.running}
+                onClick={() => {
+                  send('tests.run', {
+                    testId: selected,
+                    inputs: Object.fromEntries(
+                      Object.entries(inputs).filter(
+                        ([key, value]) => Object.hasOwn(action?.inputs ?? {}, key) && value !== '',
+                      ),
                     ),
-                  ),
-                });
-                setInputs((old) =>
-                  Object.fromEntries(Object.entries(old).filter(([key]) => !action?.inputs?.[key]?.secret)),
-                );
-              }}
-            >
-              运行测试
-            </button>
+                  });
+                  setInputs((old) =>
+                    Object.fromEntries(Object.entries(old).filter(([key]) => !action?.inputs?.[key]?.secret)),
+                  );
+                }}
+              >
+                运行测试
+              </button>
+            </div>
           </>
         )}
       </section>
@@ -211,7 +386,7 @@ export function TestPanel({
               </li>
             ))}
           </ol>
-          <h3>业务断言</h3>
+          <h3>测试断言</h3>
           <ul className="workflow-steps">
             {run.assertions.map((item) => (
               <li key={item.id}>

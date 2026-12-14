@@ -371,7 +371,7 @@ function WorkbenchNavigation({
       icon: 'rules',
       count: state.scenePage?.total ?? state.scenes?.scenes.length ?? 0,
     },
-    { id: 'tests', label: '业务测试', icon: 'play', count: state.tests?.catalogue?.tests.length ?? 0 },
+    { id: 'tests', label: '测试', icon: 'play', count: state.tests?.catalogue?.tests.length ?? 0 },
     { id: 'breakpoints', label: '断点队列', icon: 'pause', count: state.pending.length },
     { id: 'mcp', label: 'MCP', icon: 'mcp' },
   ];

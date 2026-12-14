@@ -139,6 +139,8 @@ export interface WorkbenchState {
     error?: string;
   };
   tests?: {
+    quick?: import('./launcher-view').QuickState;
+    plan?: { suites: string[]; unique: number; total: number };
     file: string;
     catalogue?: Awaited<ReturnType<import('./testing/controller').TestController['list']>>;
     run?: ReturnType<import('./testing/controller').TestController['get']>['run'];

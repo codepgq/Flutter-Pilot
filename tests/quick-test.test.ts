@@ -1,0 +1,122 @@
+import { expect, it } from 'vitest';
+import {
+  canContinue,
+  caseProgress,
+  confirmed,
+  quickPlan,
+  renderQuickReport,
+} from '../src/testing/quick-test';
+import type { DebugBatchReport } from '../src/testing/debug-runner';
+it('uses the explicit suite order without automatically running unrelated special cases', () => {
+  expect(quickPlan(undefined, ['only'])).toEqual(['only']);
+  expect(quickPlan('{"suites":["a","b"]}', ['b', 'special', 'a'])).toEqual(['a', 'b']);
+  for (const raw of [undefined, '{"suites":[]}', '{"suites":["a","a"]}', '{"suites":["missing"]}'])
+    expect(() => quickPlan(raw, ['a', 'b'])).toThrow();
+});
+it('requires completed cases and confirmed cleanup', () => {
+  const report = {
+    status: 'passed',
+    cases: [{ status: 'passed' }],
+    cleanup: 'simulator_confirmed',
+  } as DebugBatchReport;
+  expect(confirmed(report)).toBe(true);
+  expect(confirmed({ ...report, cleanup: 'unconfirmed' })).toBe(false);
+  expect(confirmed({ ...report, cleanupFailures: ['error'] })).toBe(false);
+  expect(confirmed({ ...report, cases: [] })).toBe(false);
+  expect(confirmed({ ...report, status: 'uncertain' })).toBe(false);
+});
+it('distinguishes repeated executions from unique cases and escapes failure text', () => {
+  const html = renderQuickReport(
+    [
+      {
+        suite: 'suite',
+        status: 'failed',
+        cases: [
+          { testId: 'a', status: 'passed' },
+          { testId: 'a', status: 'failed' },
+        ],
+      },
+    ],
+    ['special'],
+    '<script>',
+  );
+  expect(html).toContain('1 / 2 次执行通过 · 1 条不同用例');
+  expect(html).toContain('special');
+  expect(html).not.toContain('<script>');
+});
+it('keeps business as default and gates the combined plan on configured checks', () => {
+  const raw = JSON.stringify({ suites: ['orders'], functional: ['network', 'storage'] });
+  const legacy = JSON.stringify({ suites: ['orders'], selfCheck: ['network', 'storage'] });
+  const available = ['orders', 'storage', 'network', 'special'];
+  expect(quickPlan(raw, available)).toEqual(['orders']);
+  expect(quickPlan(raw, available, 'selfCheck')).toEqual(['network', 'storage']);
+  expect(quickPlan(raw, available, 'all')).toEqual(['network', 'storage', 'orders']);
+  expect(quickPlan(legacy, available, 'all')).toEqual(quickPlan(raw, available, 'all'));
+  expect(() =>
+    quickPlan('{"suites":["orders"],"functional":["network"],"selfCheck":["storage"]}', available),
+  ).toThrow(/只能配置一个/);
+  expect(() => quickPlan('{"suites":["orders"]}', available, 'all')).toThrow(/functional/);
+  expect(() => quickPlan('{"suites":["orders"],"selfCheck":["orders"]}', available)).toThrow(/重复/);
+});
+it('separates self-check counts from unstarted business cases', () => {
+  const html = renderQuickReport(
+    [
+      {
+        suite: 'probe',
+        stage: 'selfCheck',
+        status: 'failed',
+        cases: [
+          { testId: 'a', status: 'passed' },
+          { testId: 'a', status: 'failed' },
+        ],
+      },
+      { suite: 'order', stage: 'business', status: 'skipped', cases: [{ testId: 'b', status: 'skipped' }] },
+    ],
+    [],
+    '停止',
+    'all',
+  );
+  expect(html).toContain('功能验证</h2><strong>1 / 2');
+  expect(html).toContain('业务测试</h2><strong>0 / 1');
+});
+
+it('keeps repeated executions distinct and continues after a clean failure', () => {
+  const report = {
+    status: 'failed',
+    cleanup: 'machine_confirmed',
+    activeIndex: 1,
+    cases: [
+      {
+        testId: 'probe',
+        status: 'failed',
+        run: {
+          cleanup: { status: 'completed' },
+          failure: { code: 'ASSERTION_FAILED', message: '<缺少响应>' },
+        },
+      },
+      { testId: 'probe', status: 'skipped' },
+    ],
+  } as DebugBatchReport;
+  const cases = caseProgress(
+    [
+      { testId: 'probe', status: 'pending' },
+      { testId: 'probe', status: 'pending' },
+    ],
+    report,
+    false,
+  );
+  expect(cases.map((item) => item.status)).toEqual(['failed', 'running']);
+  expect(cases[0].reason).toContain('缺少响应');
+  expect(canContinue(report)).toBe(false);
+  report.cases[1].status = 'passed';
+  expect(canContinue(report)).toBe(true);
+  expect(confirmed(report)).toBe(false);
+  const html = renderQuickReport(
+    [{ suite: 'probe', status: 'failed', cases: caseProgress(cases, report, true) }],
+    [],
+    '完成',
+  );
+  expect(html).toContain('ASSERTION_FAILED · &lt;缺少响应&gt;');
+  expect(canContinue({ ...report, cleanup: 'unconfirmed' })).toBe(false);
+  expect(canContinue({ ...report, status: 'cancelled' })).toBe(false);
+});

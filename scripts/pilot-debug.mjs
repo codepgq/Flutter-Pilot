@@ -14,8 +14,10 @@ const casesafe = /^(?:[1-9]\d?|100)(?:\.html|\.jsonl?|\.evidence\.json|\.screen-
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
+    mode: { type: 'string' },
     project: { type: 'string' },
     'batch-id': { type: 'string' },
+    'continue-on-error': { type: 'boolean' },
     'queue-worker': { type: 'boolean' },
     position: { type: 'string' },
     reports: { type: 'string' },
@@ -82,6 +84,7 @@ const launch = (id, signal, onChange, selection = { suite: values.suite, testId:
   api().runDebugSuite({
     workspace,
     ...selection,
+    continueOnError: values['continue-on-error'],
     batchId: id,
     reportDir,
     resources: join(here, 'resources'),
@@ -93,7 +96,16 @@ const launch = (id, signal, onChange, selection = { suite: values.suite, testId:
   });
 
 async function main() {
-  if (command === 'list') {
+  if (command === 'quick') {
+    const result = await api().runQuickTest(
+      workspace,
+      fileURLToPath(import.meta.url),
+      values['batch-id'] ?? randomUUID(),
+      values.mode,
+    );
+    console.log(JSON.stringify(result));
+    if (!result.passed) process.exitCode = 1;
+  } else if (command === 'list') {
     const { config, tests } = await api().readDebugProject(workspace);
     console.log(
       JSON.stringify(
@@ -204,6 +216,7 @@ async function main() {
           code: 'CENTER_OWNS_RUN_SETTINGS',
         });
       const result = await api().enqueueDebugBatch(center, {
+        continueOnError: values['continue-on-error'],
         suiteId: values.suite,
         testId: values.test,
         deviceId: values.device,
@@ -342,6 +355,7 @@ async function main() {
               reportDir,
               '--batch-id',
               id,
+              ...(selection.continueOnError ? ['--continue-on-error'] : []),
               ...(selection.suite ? ['--suite', selection.suite] : []),
               ...(selection.testId ? ['--test', selection.testId] : []),
               ...((selection.deviceId ?? values.device)
@@ -556,7 +570,7 @@ async function main() {
                 body += chunk.toString();
                 if (Buffer.byteLength(body) > 4096) return json(res, 413, { error: '参数超过容量上限。' });
               }
-              const { suiteId, testId, deviceId } = JSON.parse(body);
+              const { suiteId, testId, deviceId, continueOnError } = JSON.parse(body);
               if (
                 [suiteId, testId].some(
                   (value) =>
@@ -567,7 +581,7 @@ async function main() {
                   (typeof deviceId !== 'string' || !/^[\w.:-]{1,256}$/.test(deviceId)))
               )
                 return json(res, 400, { error: '套件、用例或设备 ID 无效。' });
-              selection = { suite: suiteId, testId, deviceId };
+              selection = { suite: suiteId, testId, deviceId, continueOnError: continueOnError === true };
             } else {
               selection =
                 match[1] === 'suite'
@@ -617,7 +631,7 @@ async function main() {
     console.log(url);
   } else {
     console.log(
-      '用法：npm run pilot-debug -- [list|run|center|status ID|cancel ID|report ID|next ID|verify-definition ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]',
+      '用法：npm run pilot-debug -- [list|quick|run|center|status ID|cancel ID|report ID|next ID|verify-definition ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]',
     );
   }
 }

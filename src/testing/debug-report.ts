@@ -47,7 +47,7 @@ export interface DebugScreenshot {
   reason?: string;
 }
 
-const escaped = (value: string) =>
+export const escaped = (value: string) =>
   value.replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,

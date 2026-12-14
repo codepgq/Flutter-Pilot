@@ -521,7 +521,22 @@ export async function verifyDebugDefinition(
   return { matches: configHash === expected, configHash };
 }
 
+async function projectFlutter(root: string) {
+  const raw = await readText(root, '.fvmrc', 65536);
+  if (!raw) return 'flutter';
+  const version = JSON.parse(raw).flutter;
+  if (typeof version !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9.+_-]*$/.test(version)) return 'flutter';
+  for (const path of [
+    join(root, '.fvm', 'flutter_sdk', 'bin', 'flutter'),
+    join(homedir(), 'fvm', 'versions', version, 'bin', 'flutter'),
+  ]) {
+    if (await realpath(path).catch(() => undefined)) return path;
+  }
+  return 'flutter';
+}
+
 export async function runDebugSuite(options: {
+  continueOnError?: boolean;
   workspace: string;
   suite?: string;
   testId?: string;
@@ -539,7 +554,7 @@ export async function runDebugSuite(options: {
   const definition = await readDebugProject(options.workspace);
   const { root, flutterRoot, config, tests, entry } = definition;
   const { suite, cases } = debugSelection(config, tests, options);
-  const flutter = options.flutterBin ?? config.flutterBin ?? 'flutter';
+  const flutter = options.flutterBin ?? config.flutterBin ?? (await projectFlutter(root));
   const device = options.device ?? config.device;
   if (
     !device ||
@@ -1455,8 +1470,8 @@ export async function runDebugSuite(options: {
       await writes;
       if (saveError) throw saveError;
       const item = currentReport();
-      if (item.status !== 'passed' && !(item.status === 'failed' && item.run?.cleanup.status === 'completed'))
-        break;
+      const recoverable = item.status === 'failed' || (options.continueOnError && item.status === 'error');
+      if (item.status !== 'passed' && !(recoverable && item.run?.cleanup.status === 'completed')) break;
     }
     const statuses = batch.cases.map(({ status }) => status);
     batch.status = statuses.includes('uncertain')

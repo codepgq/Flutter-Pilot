@@ -7,3 +7,4 @@ export function checkFlutterTestDevice(
   device: string,
   signal?: AbortSignal,
 ): Promise<void>;
+export function prepareTestSimulator(device?: string, signal?: AbortSignal): Promise<string>;

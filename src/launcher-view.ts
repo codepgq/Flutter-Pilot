@@ -1,3 +1,4 @@
+import { modeNames, type QuickMode, type QuickPlans, type QuickSuite } from './testing/quick-modes';
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import {
@@ -13,12 +14,22 @@ export interface LauncherProfile {
   detail: string;
 }
 
+export interface QuickState {
+  mode?: QuickMode;
+  plans?: QuickPlans;
+  timeline?: QuickSuite[];
+  running: boolean;
+  message: string;
+  report?: boolean;
+  passed?: boolean;
+}
 export interface LauncherSession {
   folder: string;
   name: string;
   recording: boolean;
   mode: 'vm' | 'proxy';
   connection: string;
+  quick?: QuickState;
   sceneFailure?: { message: string; migrationRequired: boolean };
   launch: {
     profiles: LauncherProfile[];
@@ -39,6 +50,7 @@ export function launcherSessionFrom(input: {
   recording: boolean;
   mode: 'vm' | 'proxy';
   connection: string;
+  quick?: QuickState;
   sceneFailure?: { message: string; migrationRequired: boolean };
   launch: ProjectLaunchSnapshot;
 }): LauncherSession {
@@ -48,6 +60,7 @@ export function launcherSessionFrom(input: {
     recording: input.recording,
     mode: input.mode,
     connection: input.connection,
+    quick: input.quick,
     sceneFailure: input.sceneFailure,
     launch: {
       profiles: input.launch.profiles.map(profileDetail),
@@ -78,6 +91,7 @@ function profileDetail(profile: ProjectLaunchProfile): LauncherProfile {
 export interface LauncherActions {
   sessions: () => LauncherSession[];
   open: () => Promise<unknown>;
+  quick: (folder: string, report: boolean, mode?: unknown) => Promise<void>;
   migrate: (folder: string) => Promise<void>;
   screenshot: () => Promise<unknown>;
   start: (folder: string, profileId: string) => Promise<void>;
@@ -139,6 +153,8 @@ export class LauncherView implements vscode.WebviewViewProvider {
       this.actionError = undefined;
       if (command.action === 'open') await this.actions.open();
       else if (command.action === 'screenshot') await this.actions.screenshot();
+      else if (command.action === 'quick.run' || command.action === 'quick.report')
+        await this.actions.quick(requireFolder(command), command.action === 'quick.report', command.mode);
       else if (command.action === 'scene.migrate') await this.actions.migrate(requireFolder(command));
       else if (command.action === 'launch.start')
         await this.actions.start(requireFolder(command), requireProfile(command));
@@ -171,6 +187,7 @@ function requireProfile(command: LauncherCommand) {
 }
 
 interface LauncherCommand {
+  mode?: unknown;
   action: string;
   folder?: string;
   profileId?: string;
@@ -186,7 +203,7 @@ function readCommand(message: unknown): LauncherCommand | undefined {
     typeof value.profileId === 'string' && value.profileId.length <= 64 ? value.profileId : undefined;
   const conflictId =
     typeof value.conflictId === 'string' && value.conflictId.length === 36 ? value.conflictId : undefined;
-  return { action: value.action, folder, profileId, conflictId };
+  return { mode: value.mode, action: value.action, folder, profileId, conflictId };
 }
 
 function launcherHtml(cspSource: string) {
@@ -238,6 +255,7 @@ function launcherHtml(cspSource: string) {
     node.addEventListener('click', onClick);
     return node;
   };
+  const choices=new Map(); const names=${JSON.stringify(modeNames)};
   const render = (data) => {
     if (!data || data.type !== 'launcher') return;
     const sessions = Array.isArray(data.sessions) ? data.sessions : [];
@@ -251,6 +269,23 @@ function launcherHtml(cspSource: string) {
       const status = el('p', 'status', (session.recording ? '记录中' : '未记录') + ' · ' + (session.connection || '未连接') + ' · 启动' + (statusText[launch.status] || '未读取'));
       status.setAttribute('role', 'status');
       card.append(status);
+      if (session.quick) {
+        const quick=session.quick;
+        const selector=el('select','block'); selector.setAttribute('aria-label','测试模式');
+        for(const key of Object.keys(names)){
+          if(key!=='business'&&!quick.plans?.[key])continue;
+          const option=el('option','',names[key]+(quick.plans?.[key]?' · '+quick.plans[key].unique+' 条':''));option.value=key;selector.append(option);
+        }
+        const selected=quick.running?quick.mode:choices.get(session.folder);
+        selector.value=quick.plans?.[selected]?selected:'business';selector.disabled=quick.running;
+        selector.onchange=()=>choices.set(session.folder,selector.value);
+        if(selector.options.length>1)card.append(selector);
+        card.append(button(quick.running?'测试进行中…':'一键测试', 'primary block', quick.running, () => vscode.postMessage({action:'quick.run',mode:selector.value,folder:session.folder})));
+        const progress=el('p',quick.passed===false?'error':'detail',(quick.mode?names[quick.mode]+' · ':'')+quick.message);
+        progress.setAttribute('role','status');
+        card.append(progress);
+        if(quick.report) card.append(button('查看测试报告','secondary block',false,()=>vscode.postMessage({action:'quick.report',folder:session.folder})));
+      }
       const profiles = Array.isArray(launch.profiles) ? launch.profiles : [];
       const running = launch.status === 'starting' || launch.status === 'running' || launch.status === 'stopping';
       let select;

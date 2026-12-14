@@ -62,6 +62,7 @@ vi.mock('vscode', async () => {
     ViewColumn: { One: 1 },
     StatusBarAlignment: { Left: 1 },
     env: {
+      openExternal: vi.fn(async () => true),
       clipboard: {
         writeText: async (text: string) => {
           fake.clipboard = text;
@@ -1361,6 +1362,62 @@ describe('扩展与工作台整合', () => {
     }
   });
 
+  it('一键测试只启动一次并自动打开本次汇总报告', async () => {
+    await deactivate();
+    const root = join(fake.workspace, '.flutter-pilot');
+    await writeFile(join(root, 'suites.json'), '{}');
+    fake.webviewProviders = [];
+    await activateCurrent();
+    const vscode = await import('vscode');
+    const client = await import('../src/testing/debug-client');
+    const launch = vi.spyOn(client, 'launchDebugProcess').mockImplementation(async (host, args) => {
+      expect(host.workspace).toBe(fake.workspace);
+      expect(args.slice(0, 2)).toEqual(['quick', '--batch-id']);
+      expect(args.slice(3)).toEqual(['--mode', 'selfCheck']);
+      const dir = join(root, 'reports', 'quick-' + args[2]);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'progress.json'),
+        JSON.stringify({ message: '全部通过', done: true, passed: true }),
+      );
+      return { exitCode: 0, signalCode: null } as any;
+    });
+    try {
+      let receive!: (value: unknown) => void;
+      let state: any;
+      const view = {
+        webview: {
+          options: {},
+          html: '',
+          cspSource: 'csp://test',
+          postMessage: (msg: any) => {
+            state = msg.sessions[0].quick;
+          },
+          onDidReceiveMessage: (fn: typeof receive) => {
+            receive = fn;
+          },
+        },
+        onDidDispose() {},
+      };
+      fake.webviewProviders[0].provider.resolveWebviewView(view);
+      expect(view.webview.html).toContain('一键测试');
+      expect(state.running).toBe(false);
+      const panel = await open();
+      panel.receive({ action: 'tests.quick', payload: { mode: 'selfCheck' } });
+      expect(state.running).toBe(true);
+      receive({ action: 'quick.run', folder: fake.workspace });
+      await vi.waitFor(() => expect(state).toMatchObject({ running: false, passed: true, report: true }));
+      expect(launch).toHaveBeenCalledTimes(1);
+      expect(latest().state.tests.quick).toMatchObject({ running: false, passed: true, report: true });
+      expect(vscode.env.openExternal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fsPath: join(root, 'reports', 'quick-' + launch.mock.calls[0][1][2], 'report.html'),
+        }),
+      );
+    } finally {
+      launch.mockRestore();
+    }
+  });
   it('旧 Scene 不阻塞侧栏启动，只有确认转换才写入 v2 并恢复会话', async () => {
     await deactivate();
     const dir = await realpath(join(fake.workspace, '.flutter-pilot'));

@@ -195,6 +195,16 @@ npm run pilot-debug -- center --project examples/flutter --device '<精确设备
 
 构建产物也可以直接用 `node dist/pilot-debug.mjs ...`，不要求 npm 或 IDE 进程。`center` 打印专用的本机地址。打开后可单跑、选择下一例、取消、按套件／用例／结果检索报告；表单支持新建、复制、编辑、删除、动作和 Mock 选择、HTTP/WS/UI 与组合 UI 断言、等待锚点、热更新及套件排序。JSON Pointer 和结果分支等高级字段仍可编辑 JSON。删除被引用的用例、Scene 或 action 前会列出引用并阻止写入。保存复用生产 schema、验证引用，并用文件修订号拒绝覆盖并发编辑。IDE 命令 **Flutter Pilot: 打开独立测试中心** 显示项目专用 IDE 标签页；使用同一个本机中心服务。中心启动时派发独立 CLI 子进程，关闭浏览器、IDE 或中心服务都不会取消批次。`status ID`、`cancel ID`、`report ID` 与 `run` 使用相同 `--project` / `--reports`；无法连接运行器时，显示最后持久化的逐例证据，标明批次和清理未确认；不自动接管租约或重跑。测试中心合并项目默认报告和显式 `--reports` 的历史；中心在线时 MCP 也可查询本项目的报告。Ctrl-C 请求取消，不自动重放。默认报告目录是宿主的 `.flutter-pilot/reports/`，请保持忽略；每例有 JSON、JSONL 时间线与网络证据；批次有 `batch.json`、脱敏 `definition.json` 和 `report.html`。不保存 VM 地址、认证头、原始敏感正文和截图。
 
+### 分类批量测试
+
+在 Flutter Pilot 工作台的「测试」页选择批量测试类别并点击运行。Cursor 侧栏也可选择类别后点击「一键测试」。单条调试按功能验证、业务测试及其他用例分组。两个入口共享运行进度和报告。运行器会查找唯一的 `Flutter Pilot Test`，必要时启动这台已有的 iOS 模拟器。显式 SDK 配置优先，其次读取 `.fvmrc` 对应的本地 FVM 安装。一个套件使用一次独立启动，例间热重启。时间线按执行顺序列出每次运行，显示当前状态和失败原因。打开测试中心时沿用中心队列。完成后自动打开 `.flutter-pilot/reports/quick-<ID>/report.html`，可以从汇总页查看各批次的断言与截图。关闭 IDE 后运行器继续执行，报告保留在该目录。
+
+默认「业务测试」按 `.flutter-pilot/quick-test.json` 的 `suites` 顺序执行。通过 `functional` 配置功能验证套件。配置示例为 `{"suites":["orders"],"functional":["preflight","storage","startup"]}`。旧配置字段 `selfCheck` 仍可使用。套件 ID 必须存在，组内和跨组不可重复。原有仅含 `suites` 的配置沿用原顺序，单套件可省略配置。
+
+- `node dist/pilot-debug.mjs quick --project <项目根目录> --mode business` 只运行业务。省略 `--mode` 同效。
+- `--mode selfCheck` 仅执行功能验证。`--mode all` 先执行功能验证，再执行业务。断言失败或执行错误且清理完成后继续，汇总报告保留失败原因。取消、结果不确定或清理未确认时停止，并标记未执行项。未配置功能验证时拒绝这两种模式。
+- 完整测试只包含显式配置的两组套件。预期阻断、需要首次授权的专项场景应独立执行。模式选择不会自动启动测试。
+
 ### 复用一台 iOS 测试模拟器
 
 iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。同一批次的用例通过热重启切换。不同批次沿用相同 UDID。语言和普通权限场景优先使用宿主夹具，真实系统弹窗前提不满足时单独记录未验收。此检查约束 Pilot 的测试启动，不管理外部工具创建的设备。

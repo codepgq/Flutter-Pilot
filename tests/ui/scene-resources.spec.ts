@@ -205,10 +205,7 @@ test('v2 paginates/searches and loads test input metadata for an action outside 
   expect(await last(page, 'scenes.query')).toMatchObject({ offset: 50 });
   await page.getByLabel('搜索场景').fill('公共');
   await expect.poll(() => last(page, 'scenes.query')).toMatchObject({ search: '公共', offset: 0 });
-  await page
-    .getByRole('button', { name: /业务测试/ })
-    .first()
-    .click();
+  await page.getByRole('button', { name: /^测试/ }).first().click();
   await page.getByLabel('选择测试').selectOption('order');
   const request = await last(page, 'tests.action');
   expect(request).toMatchObject({ sceneId: 'off-page', actionId: 'submit' });

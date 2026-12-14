@@ -308,7 +308,7 @@ test('action completion differs from business test success, and uncertain tests 
       },
     },
   });
-  await page.getByRole('button', { name: /业务测试/ }).click();
+  await page.getByRole('button', { name: /^测试/ }).click();
   const result = page.getByRole('region', { name: '测试运行结果' });
   await expect(result.getByText('结果未确认', { exact: true }).first()).toBeVisible();
   await expect(result.getByText('证据 request-1')).toBeVisible();
@@ -322,7 +322,7 @@ test('test controls resolve Scene action inputs, respect ownership and cancel on
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await update(page);
-  await page.getByRole('button', { name: /业务测试/ }).click();
+  await page.getByRole('button', { name: /^测试/ }).click();
   await page.getByLabel('选择测试').selectOption('pending');
   await expect(page.getByText('操作来源：公共操作 / 提交订单')).toBeVisible();
   await page.getByLabel('测试参数 price').fill('100.00');
@@ -570,7 +570,7 @@ test('reloaded test actions discard removed input overrides and disable unresolv
 }) => {
   await page.goto('/');
   await update(page);
-  await page.getByRole('button', { name: /业务测试/ }).click();
+  await page.getByRole('button', { name: /^测试/ }).click();
   await page.getByLabel('选择测试').selectOption('pending');
   await page.getByLabel('测试参数 price').fill('100.00');
   await page.getByLabel('测试参数 password').fill('stale-secret');
@@ -822,4 +822,83 @@ test('Web Scene with no managed Page offers explicit one-click open and run usin
     action: 'browser.runSceneOnNewPage',
     payload: { sceneId: 'common', actionId: 'fill', inputs: {}, url: 'http://127.0.0.1:3001/login' },
   });
+});
+
+test('业务测试支持一键回归、运行互斥与查看汇总报告', async ({ page }) => {
+  await page.goto('/');
+  const show = async (quick: object) =>
+    update(page, {
+      tests: {
+        ...base.tests,
+        plan: {
+          suites: ['exio-preflight', 'exio-auth-storage', 'exio-business-startup', 'exio-business'],
+          unique: 6,
+          total: 9,
+        },
+        quick: {
+          ...quick,
+          plans: {
+            business: { suites: ['exio-business'], unique: 3, total: 3, caseIds: ['pending'] },
+            selfCheck: {
+              suites: ['exio-preflight', 'exio-auth-storage', 'exio-business-startup'],
+              unique: 3,
+              total: 6,
+            },
+            all: {
+              suites: ['exio-preflight', 'exio-auth-storage', 'exio-business-startup', 'exio-business'],
+              unique: 6,
+              total: 9,
+            },
+          },
+        },
+      },
+    });
+  await show({ running: false, message: '使用专用模拟器，完成后自动打开报告' });
+  await page.getByRole('button', { name: /^测试/ }).click();
+  await expect(page.locator('optgroup[label="业务测试"] option')).toHaveCount(1);
+  await expect(page.getByText('1 个套件 · 3 条用例 · 共执行 3 次')).toBeVisible();
+  await page.getByRole('button', { name: '功能验证' }).click();
+  await expect(page.getByText('3 个套件 · 3 条用例 · 共执行 6 次')).toBeVisible();
+  await page.getByRole('button', { name: '完整测试' }).click();
+  await expect(page.getByText('4 个套件 · 6 条用例 · 共执行 9 次')).toBeVisible();
+  await page.getByRole('button', { name: '运行完整测试', exact: true }).click();
+  expect(await messages(page)).toContainEqual(
+    expect.objectContaining({ action: 'tests.quick', payload: { mode: 'all' } }),
+  );
+  await show({
+    running: true,
+    mode: 'all',
+    message: '2/4 · exio-auth-storage',
+    timeline: [
+      {
+        suite: 'exio-preflight',
+        stage: 'selfCheck',
+        cases: [
+          { testId: 'dio', name: 'Dio 工厂预检', status: 'failed', reason: '缺少本轮请求' },
+          { testId: 'dio', name: 'Dio 工厂预检', status: 'running' },
+        ],
+      },
+      {
+        suite: 'exio-business',
+        stage: 'business',
+        cases: [{ testId: 'pending', name: '挂单', status: 'pending' }],
+      },
+    ],
+  });
+  const timeline = page.getByRole('region', { name: '测试时间线' });
+  await expect(timeline.getByText('Dio 工厂预检', { exact: false })).toHaveCount(2);
+  await expect(timeline.getByText('缺少本轮请求')).toBeVisible();
+  await expect(timeline.getByText('运行中')).toBeVisible();
+  await expect(timeline.getByText('等待中')).toBeVisible();
+  await expect(timeline.getByRole('progressbar')).toHaveAttribute('value', '1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await timeline.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(page.getByRole('button', { name: '测试中…' })).toBeDisabled();
+  await page.getByLabel('选择测试').selectOption('pending');
+  await expect(page.getByRole('button', { name: '运行测试', exact: true })).toBeDisabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await show({ running: false, message: '清理已确认', passed: true, report: true });
+  await page.getByRole('button', { name: '查看报告' }).click();
+  expect(await messages(page)).toContainEqual(expect.objectContaining({ action: 'tests.report' }));
+  expect(await page.locator('.business-tests').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

@@ -1,3 +1,6 @@
+import { quickMode, type QuickMode, type QuickPlans } from './testing/quick-modes';
+import { quickGroups, quickTimeline } from './testing/quick-test';
+import { readText as readProjectText } from './scene-files';
 import { debugBatch, findDebugCenter, launchDebugProcess, startDebugBatch } from './testing/debug-client';
 import { readDebugProject } from './testing/debug-runner';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -53,7 +56,7 @@ import type { WsRule, WsMessage, WsMessageQuery } from './ws/model';
 import { openProjectBinding, type ProjectBinding, type ProjectSettings } from './project';
 import { prepareProjectStorage } from './projectStorage';
 import { LaunchPortOccupiedError, ProjectLaunchController } from './project-launch';
-import { LauncherView, launcherSessionFrom } from './launcher-view';
+import { LauncherView, launcherSessionFrom, type QuickState } from './launcher-view';
 import {
   ApiCatalogQuery,
   ApiCatalogResult,
@@ -350,6 +353,7 @@ export async function activate(context: vscode.ExtensionContext) {
       sessions: () => [...sessions.values()].map((session) => session.launcherState()),
       open,
       screenshot,
+      quick: (folder, report, mode) => sessionByFolder(folder).quickTest(report, mode),
       migrate: migrateProjectScenes,
       start: (folder, profileId) => sessionByFolder(folder).launchStart(profileId),
       restart: (folder, profileId, conflictId) =>
@@ -1152,6 +1156,69 @@ class Workbench {
       return `${this.folder.name} · VM ${this.vm.state.endpoint ?? '未连接'}${this.proxyActive ? ' · 代理仍在运行' : ''}`;
     return `${this.folder.name} · ${this.connectionHost}:${this.engine.state.proxyPort ?? 8080}`;
   }
+  private quick?: QuickState;
+  private quickFile?: string;
+  private quickPlans?: QuickPlans;
+  private quickScope?: NonNullable<WorkbenchState['tests']>['plan'];
+  async quickTest(reportOnly: boolean, requestedMode?: unknown) {
+    if (!vscode.workspace.isTrusted || vscode.env.remoteName || this.disposed || !this.quick)
+      throw new Error('请打开已接入测试的受信任本机项目。');
+    if (reportOnly) {
+      if (this.quickFile) await vscode.env.openExternal(vscode.Uri.file(this.quickFile));
+      return;
+    }
+    if (this.quick.running) return;
+    this.ensureEnvironmentMutable();
+    if (this.vm.state.status === 'connected')
+      throw new Error('独立测试需要单独启动 App，请先断开当前项目 VM。');
+    const mode = quickMode(requestedMode);
+    this.quick = { mode, running: true, message: '准备测试环境…' };
+    this.quickFile = undefined;
+    this.push();
+    try {
+      const node = await detectNodeRuntime(this.mcpState.nodePath);
+      if (!node) throw new Error('找不到运行独立测试所需的 Node.js。');
+      const workspace = this.folder.uri.fsPath;
+      const id = randomUUID();
+      const dir = join(workspace, '.flutter-pilot', 'reports', `quick-${id}`);
+      const child = await launchDebugProcess(
+        { workspace, node, entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs') },
+        ['quick', '--batch-id', id, '--mode', mode],
+      );
+      let previous = '';
+      while (!this.disposed) {
+        const exited = child.exitCode !== null || child.signalCode !== null;
+        const raw = await readFile(join(dir, 'progress.json'), 'utf8').catch(() => undefined);
+        if (raw && raw !== previous) {
+          previous = raw;
+          const state = JSON.parse(raw);
+          if (state.done) {
+            this.quickFile = join(dir, 'report.html');
+            this.quick = {
+              mode,
+              running: false,
+              message: state.message,
+              timeline: state.timeline,
+              passed: state.passed,
+              report: true,
+            };
+            this.push();
+            await vscode.env.openExternal(vscode.Uri.file(this.quickFile));
+            return;
+          }
+          this.quick = { mode, running: true, message: state.message, timeline: state.timeline };
+          this.push();
+        }
+        if (exited) throw new Error('未收到测试终态，请检查报告目录，不要重复运行。');
+        await wait(750);
+      }
+    } finally {
+      if (this.quick.running) {
+        this.quick = { mode, running: false, message: '未确认测试结果，请检查运行状态。', passed: false };
+        this.push();
+      }
+    }
+  }
   launcherState() {
     return launcherSessionFrom({
       folder: this.folder.uri.fsPath,
@@ -1159,6 +1226,7 @@ class Workbench {
       recording: this.recording,
       mode: this.mode,
       connection: this.connectionLabel(),
+      quick: this.quick && { ...this.quick, plans: this.quickPlans },
       sceneFailure:
         this.sceneFailure ??
         (this.store.error ? { message: this.store.error, migrationRequired: false } : undefined),
@@ -1331,7 +1399,7 @@ class Workbench {
     });
     panel.webview.onDidReceiveMessage((message: unknown) => {
       if (this.panel !== panel || !message || typeof message !== 'object') return;
-      const input = message as { action?: string; payload?: { enabled?: boolean } };
+      const input = message as { action?: string; payload?: { enabled?: boolean; mode?: unknown } };
       if (input.action === 'mcp.enable' && input.payload?.enabled === false) {
         this.cancelCurrentWorkflow();
         ++this.mcpGeneration;
@@ -1353,6 +1421,12 @@ class Workbench {
         } catch (error) {
           this.report(error);
         }
+        return;
+      }
+      if (input.action === 'tests.quick' || input.action === 'tests.report') {
+        void this.quickTest(input.action === 'tests.report', input.payload?.mode).catch((error) =>
+          this.report(error),
+        );
         return;
       }
       if (input.action === 'tests.cancel') {
@@ -1583,6 +1657,8 @@ class Workbench {
       tests: {
         file: this.testStore.file,
         catalogue: this.testList,
+        quick: this.quick && { ...this.quick, plans: this.quickPlans },
+        plan: this.quickScope,
         ...(this.testRunId ? { run: this.tests.get(this.testRunId).run } : {}),
         running: !!activeTest,
         locked: !!this.workflowOwner,
@@ -1685,6 +1761,13 @@ class Workbench {
     ).catch((error) => {
       if (error.code !== 'EEXIST') throw error;
     });
+    if (
+      !this.quick &&
+      (
+        await lstat(join(this.folder.uri.fsPath, '.flutter-pilot', 'suites.json')).catch(() => undefined)
+      )?.isFile()
+    )
+      this.quick = { running: false, message: '使用专用模拟器，完成后自动打开报告' };
     await this.projectLaunch.initialize();
     try {
       await this.sceneControllers[this.mode].initialize();
@@ -1981,6 +2064,38 @@ class Workbench {
       throw new McpToolError('TEST_CLEANUP_REQUIRED', '上次测试环境尚未恢复，请先在业务测试中恢复环境。');
   }
   private async refreshTests() {
+    if (!this.quick?.running) {
+      this.quickScope = undefined;
+      this.quickPlans = undefined;
+      if ((await lstat(join(this.project.directory, 'suites.json')).catch(() => undefined))?.isFile()) {
+        this.quick ??= { running: false, message: '使用专用模拟器，完成后自动打开报告' };
+        try {
+          const definition = await readDebugProject(this.folder.uri.fsPath);
+          const { config } = definition;
+          const groups = quickGroups(
+            await readProjectText(this.project.directory, 'quick-test.json', 65536),
+            config.suites.map((s) => s.id),
+          );
+          this.quickPlans = {};
+          for (const mode of Object.keys(groups) as QuickMode[]) {
+            if (mode !== 'business' && !groups.selfCheck.length) continue;
+            const suites = groups[mode];
+            const timeline = quickTimeline(definition, groups, mode);
+            const ids = timeline.flatMap((row) => row.cases.map((item) => item.testId));
+            this.quickPlans[mode] = {
+              timeline,
+              suites,
+              unique: new Set(ids).size,
+              total: ids.length,
+              caseIds: [...new Set(ids)],
+            };
+          }
+          this.quickScope = this.quickPlans.business;
+        } catch {
+          /* Quick runner provides detailed configuration errors in its report. */
+        }
+      } else if (!this.quick?.report) this.quick = undefined;
+    }
     try {
       this.testList = await this.tests.list();
       this.testError = undefined;
@@ -2225,6 +2340,7 @@ class Workbench {
         return result;
       }
       if (tool === 'run_test') {
+        if (this.quick?.running) throw new McpToolError('PROJECT_BUSY', '一键测试正在运行，请等待完成。');
         this.ensureAppLaunchIdle();
         if (!this.tests.snapshot.activeRunId)
           for (const id of this.testEnvironments.keys()) await this.cleanupTest(id);
