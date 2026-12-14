@@ -1,3 +1,4 @@
+import { checkFlutterTestDevice } from './test-simulator.cjs';
 // Independent fixture only: no connection to or edits of the user's application.
 import { createSceneNetwork } from './scene-network-fixture.mjs';
 import { spawn } from 'node:child_process';
@@ -15,6 +16,7 @@ const root = resolve('.');
 const flutter = process.env.FLUTTER ?? 'flutter';
 const device = process.env.VM_FLUTTER_DEVICE;
 if (!device) throw new Error('设置 VM_FLUTTER_DEVICE 为测试模拟器 ID');
+await checkFlutterTestDevice(process.env.FLUTTER ?? 'flutter', process.cwd(), device);
 const temp = process.env.UI_FIXTURE_DIR ?? (await mkdtemp(join(tmpdir(), 'flutter-pilot-ui-')));
 const run = (args) =>
   new Promise((resolve, reject) => {

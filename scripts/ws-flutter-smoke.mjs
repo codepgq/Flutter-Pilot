@@ -1,3 +1,4 @@
+import { requireTestSimulator } from './test-simulator.cjs';
 // Builds a disposable Flutter application. It never changes or connects to a user's App.
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
@@ -13,6 +14,7 @@ const root = resolve('.');
 const flutter = process.env.FLUTTER ?? 'flutter';
 const device = process.env.VM_FLUTTER_DEVICE;
 if (!device) throw Error('设置 VM_FLUTTER_DEVICE 为已启动的 iOS 模拟器 ID');
+await requireTestSimulator(device);
 const temp = await mkdtemp(join(tmpdir(), 'flutter-pilot-ws-flutter-'));
 const peers = new Map();
 const received = [];

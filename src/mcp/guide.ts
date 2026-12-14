@@ -499,7 +499,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     testing: {
       title: '复用 Scene 操作的 Test Case 与本轮关联断言',
       independentFlutter:
-        '关闭 IDE 使用 pilot-debug list/run/center；在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。保留已有目标的 run_test，两类执行入口不混用。',
+        '关闭 IDE 使用 pilot-debug list/run/center；iOS 批次只复用唯一已启动的 Flutter Pilot Test，按完整 UDID 指定，不按用例创建或克隆模拟器。在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。保留已有目标的 run_test，两类执行入口不混用。',
       independentFlutterLaunch:
         'Monorepo 在项目根保留 .flutter-pilot 目录；suites.json 可用 flutterRoot 选子包、entry 选子包内 Debug 入口，另可设置 flavor、非秘密 dartDefines 和 startupTimeoutMs；项目与套件级 commonScenes 共同冻结，network.wsReplyRules 引用需要原连接应答的 outbound replace 规则。',
       files: { tests: '.flutter-pilot/tests.json', scenes: '.flutter-pilot/scenes/index.json' },

@@ -83,6 +83,7 @@ export interface ProjectLaunchOptions {
   file: string;
   assertMutable: () => void;
   webNodePath?: () => string | undefined;
+  assertMockReady?: () => void;
   startWebMock?: (profile: WebLaunchProfile) => Promise<{ url: string; stop: () => Promise<void> }>;
   assertFlutterLaunchable?: (configurationName: string, deviceId?: string) => void;
   flutterConfigurations: () => { name: string }[];
@@ -617,6 +618,7 @@ export class ProjectLaunchController extends EventEmitter {
     const profile = this.document.profiles.find((item) => item.id === profileId);
     if (!profile) throw new Error('找不到指定的项目启动项');
     if (profile.type === 'web') {
+      if (profile.mockSceneId) this.options.assertMockReady?.();
       const root = await selectedRoot(this.options.workspace, profile.root);
       return { profile, root, endpoints: webEndpoints(profile.url) };
     }

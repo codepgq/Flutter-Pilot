@@ -1,3 +1,4 @@
+import { requireTestSimulator } from './test-simulator.cjs';
 // Only an explicitly selected independent test device is controlled by this script.
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -13,6 +14,7 @@ const deviceId = process.env.AUTOMATION_TEST_DEVICE;
 if (!deviceId) throw new Error('Set AUTOMATION_TEST_DEVICE to an independent fixture device ID.');
 const platform = process.env.AUTOMATION_TEST_PLATFORM ?? 'ios';
 if (!['ios', 'android'].includes(platform)) throw new Error('Unsupported fixture platform');
+if (platform === 'ios') await requireTestSimulator(deviceId);
 const root = resolve('.'),
   flutter = process.env.FLUTTER ?? 'flutter';
 const temp = await mkdtemp(join(tmpdir(), 'flutter-pilot-automation-fixture-'));

@@ -19,6 +19,7 @@ export interface LauncherSession {
   recording: boolean;
   mode: 'vm' | 'proxy';
   connection: string;
+  sceneFailure?: { message: string; migrationRequired: boolean };
   launch: {
     profiles: LauncherProfile[];
     selectedProfileId?: string;
@@ -38,6 +39,7 @@ export function launcherSessionFrom(input: {
   recording: boolean;
   mode: 'vm' | 'proxy';
   connection: string;
+  sceneFailure?: { message: string; migrationRequired: boolean };
   launch: ProjectLaunchSnapshot;
 }): LauncherSession {
   return {
@@ -46,6 +48,7 @@ export function launcherSessionFrom(input: {
     recording: input.recording,
     mode: input.mode,
     connection: input.connection,
+    sceneFailure: input.sceneFailure,
     launch: {
       profiles: input.launch.profiles.map(profileDetail),
       ...(input.launch.selectedProfileId ? { selectedProfileId: input.launch.selectedProfileId } : {}),
@@ -75,6 +78,7 @@ function profileDetail(profile: ProjectLaunchProfile): LauncherProfile {
 export interface LauncherActions {
   sessions: () => LauncherSession[];
   open: () => Promise<unknown>;
+  migrate: (folder: string) => Promise<void>;
   screenshot: () => Promise<unknown>;
   start: (folder: string, profileId: string) => Promise<void>;
   restart: (folder: string, profileId: string, conflictId: string) => Promise<void>;
@@ -135,6 +139,7 @@ export class LauncherView implements vscode.WebviewViewProvider {
       this.actionError = undefined;
       if (command.action === 'open') await this.actions.open();
       else if (command.action === 'screenshot') await this.actions.screenshot();
+      else if (command.action === 'scene.migrate') await this.actions.migrate(requireFolder(command));
       else if (command.action === 'launch.start')
         await this.actions.start(requireFolder(command), requireProfile(command));
       else if (command.action === 'launch.restart' && command.conflictId)
@@ -310,6 +315,10 @@ function launcherHtml(cspSource: string) {
         button('编辑 launch.json', 'secondary', false, () => vscode.postMessage({ action: 'launch.edit', folder: session.folder })),
       );
       card.append(files);
+      if (session.sceneFailure) {
+        card.append(el('p', 'error', 'Scene 加载失败：' + session.sceneFailure.message));
+        if (session.sceneFailure.migrationRequired) card.append(button('迁移 Scene v1 到 v2', 'secondary block', false, () => vscode.postMessage({ action: 'scene.migrate', folder: session.folder })));
+      }
       nodes.push(card);
     }
     nodes.push(button('打开工作台', 'primary block', false, () => vscode.postMessage({ action: 'open' })));

@@ -1,0 +1,9 @@
+export function checkSimulator(device: string, inventory: unknown): void;
+export function requireTestSimulator(device: string, signal?: AbortSignal): Promise<void>;
+export const simulatorId: RegExp;
+export function checkFlutterTestDevice(
+  flutter: string,
+  cwd: string,
+  device: string,
+  signal?: AbortSignal,
+): Promise<void>;

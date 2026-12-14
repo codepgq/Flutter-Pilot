@@ -138,6 +138,8 @@ function cacheDirectory(path: string) {
   return directory;
 }
 
+export class SceneMigrationRequired extends Error {}
+
 /** Directory-backed resources. Bodies are read only for an individual rule or execution snapshot. */
 export class SceneStore {
   readonly file: string;
@@ -213,8 +215,15 @@ export class SceneStore {
     await this.files.locked(async () => {
       if ((await readText(this.directory, 'scenes/index.json')) === undefined) {
         if (this.initialized) throw new Error('根清单已移除，请恢复后重新读取');
-        if ((await readText(this.directory, 'scenes.json', 64 * 1024 * 1024)) !== undefined)
-          throw new Error('发现旧 scenes.json，请先运行 Scene v1 → v2 迁移工具；未创建空配置');
+        if (
+          await lstat(await safePath(this.directory, 'scenes.json')).catch((error) => {
+            if (!missing(error)) throw error;
+            return undefined;
+          })
+        )
+          throw new SceneMigrationRequired(
+            '发现旧 scenes.json，请先运行 Scene v1 → v2 迁移工具；未创建空配置',
+          );
         const scenesDirectory = await lstat(await safePath(this.directory, 'scenes')).catch((error) => {
           if (!missing(error)) throw error;
           return undefined;

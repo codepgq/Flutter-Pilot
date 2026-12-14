@@ -168,6 +168,11 @@ describe('Test Case MCP contracts', () => {
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(true);
     for (const name of ['run_test', 'cancel_test_run', 'run_debug_suite', 'cancel_debug_batch'])
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(false);
+    expect(tools.find((tool) => tool.name === 'run_debug_suite')?.description).toContain(
+      'Flutter Pilot Test',
+    );
+    const suitePrompt = await client.getPrompt({ name: 'run_debug_suite', arguments: {} });
+    expect(JSON.stringify(suitePrompt.messages)).toContain('Flutter Pilot Test');
     const { prompts } = await client.listPrompts();
     for (const name of testToolNames) expect(prompts.some((prompt) => prompt.name === name)).toBe(true);
     const start = await client.callTool({

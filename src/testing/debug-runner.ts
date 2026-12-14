@@ -1,3 +1,4 @@
+import { requireTestSimulator } from '../../scripts/test-simulator.cjs';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -1252,6 +1253,14 @@ export async function runDebugSuite(options: {
       throw new TestError('BRIDGE_UNREACHABLE', 'Android 当前仅支持模拟器回环 10.0.2.2。');
     if (platform === 'ios' && !environment.emulator)
       throw new TestError('BRIDGE_UNREACHABLE', 'iOS 真机的独立 Mock 传输尚未接入。');
+    if (platform === 'ios') {
+      try {
+        await requireTestSimulator(environment.deviceId, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        throw new TestError('TEST_SIMULATOR_REQUIRED', (error as Error).message);
+      }
+    }
     if (platform === 'ios' && appId && (await simulatorPid(environment.deviceId, appId)))
       throw new TestError('APP_ALREADY_RUNNING', '指定模拟器上已有该 App 会话；独立 runner 不接管。');
     if (

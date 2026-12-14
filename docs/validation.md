@@ -1,5 +1,11 @@
 # 验收记录
 
+## 0.0.34 专用模拟器与侧栏启动（2026-12-14）
+
+- 67 个文件共 1,012 项 Vitest、120 项工作台 Playwright、54 项 Python 代理测试通过，含 mitmdump 12.3.1 集成。类型、格式、构建与差异检查通过。
+- 本机只读枚举接受 Flutter Pilot Test，拒绝日常 iPhone 17 Pro。重名、缺失、关机、不可用和前缀 ID 使用隔离数据验证。旧 Scene 启动、迁移与 Mock 拦截使用临时项目验证。未运行真实业务 App，未操作设备状态。
+- 发布包 `artifacts/flutter-pilot-0.0.34.vsix`。Cursor 安装、离线 MCP 与推送核验记录见仓库 `.harness/momory/IMPLEMENTATION.md`。
+
 ## 0.0.33 独立运行器与工作台（2026-12-13）
 
 - 66 个文件共 1,005 项 Vitest、120 项工作台 Playwright、54 项 Python 代理测试全部通过。代理使用已安装的 mitmdump 12.3.1，包含 HTTP/HTTPS 集成用例。类型检查、工作台严格索引检查、格式和构建通过。

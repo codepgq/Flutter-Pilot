@@ -378,4 +378,6 @@ WSS 默认校验证书。macOS 首个 `create_browser_context` 可传 `trustedCe
 
 HTTP direct 使用 Chromium 请求和响应拦截，保留真实 OPTIONS/CORS/TLS 检查，不叠加代理 Mock。显式页面首次导航前就绪；弹窗只承诺接入后的流量。Service Worker 阻止，HTTP cache 关闭。正文快照上限 1 MiB，历史上限 1000 条/32 MiB；上传、二进制、流式和超限响应不编辑，流式直接继续传输。历史保存原始/有效快照、命中规则与目标身份；不覆盖 SSR。生命周期和网络工具均有同名 Prompt，离线导航见 `overview.browserRuntime` 与 `capabilities`。
 
+`run_debug_suite` 与 CLI、测试中心共用设备预检。iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。
+
 关闭 IDE 的 Flutter 测试批次不经 MCP 的 `run_test`。用终端的 `pilot-debug` 或本机宿主测试中心运行；在线本机项目可调用 `list_debug_tests`、`run_debug_suite`、`get_debug_batch`、`cancel_debug_batch` 控制同一批次执行器；关闭 MCP 不会停止已经派发的批次。独立入口、v3 步骤与覆盖边界见[独立 Debug runner](testing.md#独立-debug-runner终端和宿主测试中心)。`list_tests` 可查 v2/v3 和关联动作；已有运行目标继续用 `run_test`，显式 `runtime` 热更新步骤只由独立 runner 执行。

@@ -10,7 +10,7 @@ export const testPromptPlans = {
   run_debug_suite: {
     topics: ['workflow'],
     steps: [
-      '先 list_debug_tests；使用已保存的套件/用例，确保指向专用测试设备。查询 get_debug_batch 直到终态，区分环境错误、业务失败和未确认；不自动重试。',
+      '先 list_debug_tests；使用已保存的套件/用例，确保指向专用测试设备。iOS 批次只复用唯一已启动的 Flutter Pilot Test，按完整 UDID 指定，不按用例创建或克隆模拟器。查询 get_debug_batch 直到终态，区分环境错误、业务失败和未确认；不自动重试。',
       '套件可用 commonScenes 冻结公共启动 Mock。需要同连接模拟 WebSocket 回包时，在 network.wsReplyRules 引用明确的 outbound replace 规则；单帧可按 textEquals 精确匹配。',
     ],
   },

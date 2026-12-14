@@ -27,7 +27,7 @@ import { BrowserController } from './browser/controller';
 import { startLocalMock } from './browser/local-mock';
 import { browserMcpTools, browserUrl } from './browser/protocol';
 import { webUiTools } from './browser/ui-schema';
-import { SceneStore } from './scenes';
+import { SceneMigrationRequired, SceneStore } from './scenes';
 import type { SceneDocument } from './scene-model';
 import { migrateScenes } from './scene-migration';
 import { SceneController } from './scene-controller';
@@ -130,6 +130,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
       const project = await openProjectBinding(folder.uri.fsPath, legacy, {
         defaultMode: web && !flutter ? 'proxy' : 'vm',
+        deferScenes: true,
         web,
       });
       const storage = await prepareProjectStorage(context.globalStorageUri.fsPath, key, project.projectId);
@@ -298,11 +299,12 @@ export async function activate(context: vscode.ExtensionContext) {
     const session = await open();
     await session?.configureLocalBrowserMock();
   });
-  command('flutterPilot.migrateScenes', async () => {
+  const migrateProjectScenes = async (target?: string) => {
     if (!vscode.workspace.isTrusted) throw new Error('请先信任当前工作区');
     const folders = vscode.workspace.workspaceFolders?.filter((f) => f.uri.scheme === 'file') ?? [];
-    const folder =
-      folders.length === 1
+    const folder = target
+      ? folders.find((f) => f.uri.fsPath === target)
+      : folders.length === 1
         ? folders[0]
         : (
             await vscode.window.showQuickPick(
@@ -325,12 +327,14 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!choice) return;
     const result = choice.apply ? await migrateScenes(directory, true) : report;
     output.appendLine(JSON.stringify(result, null, 2));
+    if (choice.apply) await sessions.get(folder.uri.toString())?.initialize();
     await vscode.window.showInformationMessage(
       choice.apply
         ? 'Scene v2 转换完成；旧文件已保留，请重新打开工作台并手动选择激活场景。'
         : 'Scene v2 预检通过，详情已写入 Flutter Pilot 输出。',
     );
-  });
+  };
+  command('flutterPilot.migrateScenes', () => migrateProjectScenes());
   const screenshot = async () => {
     const session = await open();
     await session?.screenshot();
@@ -346,6 +350,7 @@ export async function activate(context: vscode.ExtensionContext) {
       sessions: () => [...sessions.values()].map((session) => session.launcherState()),
       open,
       screenshot,
+      migrate: migrateProjectScenes,
       start: (folder, profileId) => sessionByFolder(folder).launchStart(profileId),
       restart: (folder, profileId, conflictId) =>
         sessionByFolder(folder).launchRestart(profileId, conflictId),
@@ -527,6 +532,7 @@ class Workbench {
   private sceneTimer?: ReturnType<typeof setTimeout>;
   private vmEpoch = 0;
   private panel?: vscode.WebviewPanel;
+  private sceneFailure?: { message: string; migrationRequired: boolean };
   private initialization?: Promise<void>;
   private connectionDevices: string[] = [];
   private preferredPort?: number;
@@ -1054,6 +1060,10 @@ class Workbench {
       file: this.project.launchFile,
       assertMutable: () => this.ensureEnvironmentMutable(),
       webNodePath: () => vscode.workspace.getConfiguration('flutterPilot').get<string>('webNodePath'),
+      assertMockReady: () => {
+        const error = this.sceneFailure?.message ?? this.stores.proxy.error;
+        if (error) throw new Error(`无法启动 HTTP Mock：${error}`);
+      },
       startWebMock: (profile) => this.startBrowserMock(profile.url, profile.mockSceneId!),
       assertFlutterLaunchable: (name, deviceId) => this.mcpAppLaunch.checkLaunch(name, deviceId),
       flutterConfigurations: () => this.mcpAppLaunch.status().configurations,
@@ -1149,6 +1159,9 @@ class Workbench {
       recording: this.recording,
       mode: this.mode,
       connection: this.connectionLabel(),
+      sceneFailure:
+        this.sceneFailure ??
+        (this.store.error ? { message: this.store.error, migrationRequired: false } : undefined),
       launch: this.projectLaunch.snapshot(),
     });
   }
@@ -1167,19 +1180,15 @@ class Workbench {
     return this.engine.state.status === 'running' ? '代理已就绪，未采集' : '代理未启动';
   }
   async launchStart(profileId: string) {
-    await this.initialize();
     await this.projectLaunch.start(profileId);
   }
   async launchRestart(profileId: string, conflictId: string) {
-    await this.initialize();
     await this.projectLaunch.restart(profileId, conflictId);
   }
   async launchStop() {
-    await this.initialize();
     await this.projectLaunch.stop();
   }
   async launchReload() {
-    await this.initialize();
     await this.projectLaunch.reload();
   }
   private launchMockUrl() {
@@ -1289,7 +1298,6 @@ class Workbench {
     }
   }
   async openLaunchFile() {
-    await this.initialize();
     await vscode.window.showTextDocument(vscode.Uri.file(this.project.launchFile), { preview: false });
   }
   async reveal() {
@@ -1677,9 +1685,20 @@ class Workbench {
     ).catch((error) => {
       if (error.code !== 'EEXIST') throw error;
     });
-    await this.sceneControllers[this.mode].initialize();
-    await this.sceneControllers[this.mode === 'vm' ? 'proxy' : 'vm'].initialize();
     await this.projectLaunch.initialize();
+    try {
+      await this.sceneControllers[this.mode].initialize();
+      await this.sceneControllers[this.mode === 'vm' ? 'proxy' : 'vm'].initialize();
+      this.sceneFailure = undefined;
+    } catch (error) {
+      this.sceneFailure = {
+        message: messageOf(error),
+        migrationRequired: error instanceof SceneMigrationRequired,
+      };
+      throw error;
+    } finally {
+      this.onChange();
+    }
     await this.refreshTests();
     await this.vm.websocket.init();
     // Existing HTTP facts stay intact; only positively identified upgrade records are projected.

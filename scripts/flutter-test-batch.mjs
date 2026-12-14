@@ -1,3 +1,4 @@
+import { checkFlutterTestDevice, simulatorId } from './test-simulator.cjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, constants, mkdir, realpath, rmdir, writeFile, unlink } from 'node:fs/promises';
@@ -33,9 +34,7 @@ async function acquireLease(kind, target) {
 
 async function acquireRunLeases(cwd, device) {
   const folder = await realpath(cwd);
-  const deviceKey = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(device)
-    ? device.toLowerCase()
-    : device;
+  const deviceKey = simulatorId.test(device) ? device.toLowerCase() : device;
   const releaseDevice = await acquireLease('device', deviceKey);
   try {
     const releaseFolder = await acquireLease('app', folder);
@@ -241,7 +240,10 @@ export async function createFlutterBatch({
     let environment;
     let releaseLeases;
     try {
-      if (launch === spawn) releaseLeases = await acquireRunLeases(cwd, device);
+      if (launch === spawn) {
+        releaseLeases = await acquireRunLeases(cwd, device);
+        await checkFlutterTestDevice(flutterBin, cwd, device, controller.signal);
+      }
       if (openEnvironment) environment = await openEnvironment(batch, controller.signal);
       controller.signal.throwIfAborted();
       const commandArgs = environment ? [...args.slice(0, -1), ...environment.args, args.at(-1)] : args;

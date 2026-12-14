@@ -1,3 +1,4 @@
+import { checkFlutterTestDevice } from './test-simulator.cjs';
 // Independent Flutter fixture + SDK debug adapter; never starts an IDE or controls a user app.
 import { createSceneNetwork } from './scene-network-fixture.mjs';
 import { spawn } from 'node:child_process';
@@ -14,6 +15,7 @@ const root = resolve('.');
 const flutter = process.env.FLUTTER ?? 'flutter';
 const device = process.env.VM_FLUTTER_DEVICE;
 if (!device) throw new Error('设置 VM_FLUTTER_DEVICE 为测试模拟器 ID');
+await checkFlutterTestDevice(process.env.FLUTTER ?? 'flutter', process.cwd(), device);
 const temp = await mkdtemp(join(tmpdir(), 'flutter-pilot-lifecycle-'));
 const run = (args) =>
   new Promise((done, reject) => {

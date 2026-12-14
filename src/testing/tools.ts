@@ -59,7 +59,7 @@ export const debugTestMcpTools = {
   },
   run_debug_suite: {
     description:
-      '显式在当前本机项目启动独立 Debug 批次。只选择保存的 suiteId 或 testId，使用明确配置的设备。运行器最多冷启动一次，关闭 IDE 或 MCP 不停止已派发批次；使用 batchId 查询，不自动重试。',
+      '显式在当前本机项目启动独立 Debug 批次。只选择保存的 suiteId 或 testId，使用明确配置的设备。iOS 批次只复用唯一已启动的 Flutter Pilot Test，按完整 UDID 指定，不按用例创建或克隆模拟器。运行器最多冷启动一次，关闭 IDE 或 MCP 不停止已派发批次；使用 batchId 查询，不自动重试。',
     schema: z
       .object({
         ...debugSession,

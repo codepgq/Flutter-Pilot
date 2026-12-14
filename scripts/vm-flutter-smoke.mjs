@@ -1,3 +1,4 @@
+import { requireTestSimulator } from './test-simulator.cjs';
 // Runs the unchanged Flutter example on a real simulator and controls its
 // existing Dio via VM expressions. No helper, proxy, certificate or test entry.
 import { spawn } from 'node:child_process';
@@ -14,6 +15,7 @@ const root = resolve('.');
 const flutter = process.env.FLUTTER ?? 'flutter';
 const device = process.env.VM_FLUTTER_DEVICE;
 if (!device) throw new Error('设置 VM_FLUTTER_DEVICE 为已启动的 iOS 模拟器 ID');
+await requireTestSimulator(device);
 const temp = await mkdtemp(join(tmpdir(), 'flutter-pilot-vm-flutter-'));
 await build({
   entryPoints: ['src/vm/session.ts'],

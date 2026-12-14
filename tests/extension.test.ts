@@ -1361,6 +1361,91 @@ describe('扩展与工作台整合', () => {
     }
   });
 
+  it('旧 Scene 不阻塞侧栏启动，只有确认转换才写入 v2 并恢复会话', async () => {
+    await deactivate();
+    const dir = await realpath(join(fake.workspace, '.flutter-pilot'));
+    await rm(join(dir, 'scenes'), { recursive: true });
+    const legacy = JSON.stringify({
+      version: 1,
+      activeSceneId: null,
+      scenes: [{ id: 'example', name: 'Example', httpRules: [], wsRules: [] }],
+    });
+    await writeFile(join(dir, 'scenes.json'), legacy);
+    const project = JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'));
+    project.connection = { mode: 'vm' };
+    await writeFile(join(dir, 'project.json'), JSON.stringify(project));
+    fake.launchConfigurations = [{ name: 'App', type: 'dart', request: 'launch' }];
+    fake.webviewProviders = [];
+    await activateCurrent();
+    let receive!: (message: unknown) => void;
+    let state: any;
+    const view = {
+      webview: {
+        html: '',
+        options: {},
+        cspSource: 'csp://test',
+        postMessage: (data: unknown) => {
+          state = data;
+        },
+        onDidReceiveMessage: (fn: typeof receive) => {
+          receive = fn;
+        },
+      },
+      onDidDispose() {},
+    };
+    fake.webviewProviders[0].provider.resolveWebviewView(view);
+    expect(state.sessions[0].sceneFailure).toMatchObject({
+      migrationRequired: true,
+      message: expect.stringContaining('scenes.json'),
+    });
+    expect(state.sessions[0].launch.profiles).toEqual([]);
+    const send = (action: string, profileId?: string) =>
+      receive({ action, folder: fake.workspace, profileId });
+    send('launch.edit');
+    await vi.waitFor(() => expect(fake.shownDocuments).toContain(join(dir, 'launch.json')));
+    await writeFile(
+      join(dir, 'launch.json'),
+      JSON.stringify({
+        version: 1,
+        profiles: [
+          { id: 'flutter', name: 'Flutter', type: 'flutter', configuration: 'App' },
+          {
+            id: 'web',
+            name: 'Web',
+            type: 'web',
+            root: '.',
+            packageManager: 'npm',
+            script: 'dev',
+            url: 'http://127.0.0.1:3102',
+            mockSceneId: 'example',
+          },
+        ],
+      }),
+    );
+    send('launch.reload');
+    await vi.waitFor(() => expect(state.sessions[0].launch.profiles).toHaveLength(2));
+    send('launch.start', 'web');
+    await vi.waitFor(() => expect(state.actionError).toContain('无法启动 HTTP Mock'));
+    send('launch.start', 'flutter');
+    await vi.waitFor(() => expect(fake.appStarts).toMatchObject([{ name: 'App' }]));
+    const vscode = await import('vscode');
+    const notify = vi.spyOn(vscode.window, 'showInformationMessage');
+    const pick = vi.spyOn(vscode.window, 'showQuickPick');
+    try {
+      send('scene.migrate');
+      await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringContaining('预检通过')));
+      await expect(readFile(join(dir, 'scenes/index.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+      pick.mockResolvedValueOnce({ label: '正式转换', apply: true } as any);
+      send('scene.migrate');
+      await vi.waitFor(() => expect(state.sessions[0].sceneFailure).toBeUndefined());
+      expect(await readFile(join(dir, 'scenes.json'), 'utf8')).toBe(legacy);
+      expect(JSON.parse(await readFile(join(dir, 'scenes/index.json'), 'utf8')).version).toBe(2);
+      expect(fake.appStarts).toHaveLength(1);
+    } finally {
+      notify.mockRestore();
+      pick.mockRestore();
+    }
+  });
   it('侧栏显示连接状态和项目启动入口，打开工作台不再依赖静态欢迎按钮', async () => {
     const manifest = JSON.parse(await readFile(join(process.cwd(), 'package.json'), 'utf8'));
     expect(manifest.contributes.views.flutterPilot[0]).toMatchObject({
@@ -2554,23 +2639,27 @@ describe('项目文件与工作区绑定整合', () => {
   it('代理控制连接断开时拒绝切换模式，重连后才允许切换', async () => {
     await open();
     await message('rules.save', { rule });
+    await vi.waitFor(() => expect(latest().state.scenes.scenes[0].httpRules).toHaveLength(1));
     const id = latest().state.scenes.scenes[0].id;
     await message('scenes.activate', { id });
+    await vi.waitFor(() => expect(latest().state.sceneRuntime.http.status).toBe('applied'));
     const engine = fake.engines[0];
     engine.state = { ...engine.state, status: 'error' };
     engine.emit('status', engine.state);
     engine.emit('event', { event: 'control.disconnected' });
     await message('connection.mode', { mode: 'vm' });
     expect(latest().state.mode).toBe('proxy');
-    expect(latest().state.lastError).toContain('旧规则可能仍在生效');
+    await vi.waitFor(() => expect(latest().state.lastError).toContain('旧规则可能仍在生效'));
     expect((await readProject()).connection.mode).toBe('proxy');
     engine.state = { ...engine.state, status: 'running' };
     engine.emit('status', engine.state);
     await message('connection.mode', { mode: 'vm' });
-    expect(latest().state.mode).toBe('vm');
-    expect(engine.calls.filter((call: any) => call.method === 'rules.sync').at(-1).params.rules).toEqual([
-      rule,
-    ]);
+    await vi.waitFor(() => expect(latest().state.mode).toBe('vm'));
+    await vi.waitFor(() =>
+      expect(engine.calls.filter((call: any) => call.method === 'rules.sync').at(-1).params.rules).toEqual([
+        rule,
+      ]),
+    );
   });
   it('代理控制连接快速重连后重新同步场景且同步前不显示已应用', async () => {
     await open();

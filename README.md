@@ -9,7 +9,7 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想用浏览器或 Agent 联调：[Web 运行时](#web-运行时) · [MCP 与编码 Agent](#mcp-与编码-agent)。
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.33`。本版 VSIX 包含独立 Flutter 运行器和新版测试中心。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.33` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.34`。本版 VSIX 包含独立 Flutter 运行器和新版测试中心。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.34` 对应的源码。
 
 ## 功能与入口
 
@@ -42,8 +42,8 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.33.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.33.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.34.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.34.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -58,7 +58,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.33.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.34.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 
@@ -75,6 +75,8 @@ node dist/pilot-debug.mjs list --project examples/flutter
 ## 独立 Flutter 回归
 
 ### 运行示例套件
+
+iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。
 
 先启动一台专用模拟器，再从 Flutter Pilot 仓库根目录执行。将 `DEVICE` 换成 `flutter devices` 显示的**精确设备 ID**。如果 PATH 中的 Flutter SDK 不是宿主要求的版本，使用 `--flutter /绝对路径/bin/flutter`。
 

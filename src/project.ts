@@ -215,7 +215,7 @@ export class ProjectBinding {
 export async function openProjectBinding(
   workspacePath: string,
   legacyStoragePath: string,
-  options: { defaultMode?: 'vm' | 'proxy'; web?: WebProject } = {},
+  options: { defaultMode?: 'vm' | 'proxy'; web?: WebProject; deferScenes?: boolean } = {},
 ): Promise<ProjectBinding> {
   const root = await realpath(workspacePath);
   const directory = join(root, '.flutter-pilot');
@@ -260,6 +260,8 @@ export async function openProjectBinding(
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claim.projectId)
   )
     throw new Error('旧项目存储绑定标识无效，请修复后重试');
+  // The IDE loads the library through SceneStore after registering the launcher.
+  if (options.deferScenes) return new ProjectBinding(directory, config);
   await new SceneFiles(directory).locked(async () => {
     const root = await safePath(directory, 'scenes/index.json');
     const existing = await readText(root, 16 * 1024 * 1024);

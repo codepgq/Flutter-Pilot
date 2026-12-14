@@ -670,6 +670,13 @@ describe('test dashboard', () => {
       setInterval(() => {}, 1000);`,
     );
     const firstDevice = randomUUID();
+    const secondDevice = randomUUID();
+    const devices = [firstDevice, secondDevice].map((id) => ({
+      id,
+      targetPlatform: 'android-arm64',
+      emulator: true,
+    }));
+    await writeFile(join(temp, 'devices'), `console.log(JSON.stringify(${JSON.stringify(devices)}))`);
     const dashboards: Awaited<ReturnType<typeof startDashboard>>[] = [];
     async function dashboard(label: string, device: string) {
       const flutterConfig = join(temp, `${label}.json`);
@@ -703,7 +710,7 @@ describe('test dashboard', () => {
     try {
       const first = await dashboard('first', firstDevice);
       const sameDevice = await dashboard('same-device', firstDevice.toUpperCase());
-      const sameApp = await dashboard('same-app', randomUUID());
+      const sameApp = await dashboard('same-app', secondDevice);
       const { id } = await first.post('/api/flutter');
       const starts = () => readFile(join(temp, 'runner-starts'), 'utf8');
       await vi.waitFor(async () => expect(await starts()).toBe('one'));

@@ -195,6 +195,10 @@ npm run pilot-debug -- center --project examples/flutter --device '<精确设备
 
 构建产物也可以直接用 `node dist/pilot-debug.mjs ...`，不要求 npm 或 IDE 进程。`center` 打印专用的本机地址。打开后可单跑、选择下一例、取消、按套件／用例／结果检索报告；表单支持新建、复制、编辑、删除、动作和 Mock 选择、HTTP/WS/UI 与组合 UI 断言、等待锚点、热更新及套件排序。JSON Pointer 和结果分支等高级字段仍可编辑 JSON。删除被引用的用例、Scene 或 action 前会列出引用并阻止写入。保存复用生产 schema、验证引用，并用文件修订号拒绝覆盖并发编辑。IDE 命令 **Flutter Pilot: 打开独立测试中心** 显示项目专用 IDE 标签页；使用同一个本机中心服务。中心启动时派发独立 CLI 子进程，关闭浏览器、IDE 或中心服务都不会取消批次。`status ID`、`cancel ID`、`report ID` 与 `run` 使用相同 `--project` / `--reports`；无法连接运行器时，显示最后持久化的逐例证据，标明批次和清理未确认；不自动接管租约或重跑。测试中心合并项目默认报告和显式 `--reports` 的历史；中心在线时 MCP 也可查询本项目的报告。Ctrl-C 请求取消，不自动重放。默认报告目录是宿主的 `.flutter-pilot/reports/`，请保持忽略；每例有 JSON、JSONL 时间线与网络证据；批次有 `batch.json`、脱敏 `definition.json` 和 `report.html`。不保存 VM 地址、认证头、原始敏感正文和截图。
 
+### 复用一台 iOS 测试模拟器
+
+iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。同一批次的用例通过热重启切换。不同批次沿用相同 UDID。语言和普通权限场景优先使用宿主夹具，真实系统弹窗前提不满足时单独记录未验收。此检查约束 Pilot 的测试启动，不管理外部工具创建的设备。
+
 ### 宿主接入
 
 - 在 `.flutter-pilot/suites.json` 声明 `version:1`、项目内 Debug Dart `entry`、可选 `flutterBin`/`device`/`appId`/`androidAppId`、公共启动 Mock 的 `commonScenes`、`suites:[{id,betweenCases:"hot_restart",cases:[...]}]`。`cases` 可写用例 ID 或 `{testId,delayMs?,permissions?}`；`delayMs` 是测试夹具延迟，不是固定等待。`permissions` 为逐例 `granted` / `denied` 值，宿主的测试权限接口按该配置返回；默认不触碰系统权限。
