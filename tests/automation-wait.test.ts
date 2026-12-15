@@ -178,6 +178,22 @@ describe('wait target diagnostics', () => {
     expect(vmExecute).toHaveBeenLastCalledWith('find_widget', expect.objectContaining({ timeoutMs: 460 }));
   });
 
+  it('uses paired Flutter frames only when bounds and readiness both pass', async () => {
+    const widget = { actionable: true, enabled: true, bounds: { x: 10, y: 5, width: 20, height: 20 } };
+    const { controller, vmExecute } = fixture([
+      { ok: true, widget, stableBounds: false },
+      { ok: true, widget: { ...widget, enabled: false }, stableBounds: true },
+      { ok: true, widget, stableBounds: true },
+    ]);
+    const result = await controller.execute('wait_for_widget', {
+      selector: { source: 'flutter', key: 'button' },
+      state: 'actionable',
+      settle: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(vmExecute).toHaveBeenCalledTimes(3);
+  });
+
   it('requests settled frames within the remaining budget before input', async () => {
     const { controller, vmExecute } = fixture([
       { ok: false, code: 'NOT_FOUND' },

@@ -262,19 +262,21 @@ export class VmUiController {
       const developer = info.libraries?.find((item: any) => item.uri === 'dart:developer');
       const convert = info.libraries?.find((item: any) => item.uri === 'dart:convert');
       if (!library || !developer || !convert) continue;
-      const emitter = await this.evaluate(isolate.id, developer.id, 'postEvent');
-      const decoder = await this.evaluate(isolate.id, convert.id, 'jsonDecode');
-      const encoder = await this.evaluate(isolate.id, convert.id, 'base64Encode');
       const inspector = info.libraries?.find(
         (item: any) => item.uri === 'package:flutter/src/widgets/widget_inspector.dart',
       );
-      const location = inspector
-        ? await this.evaluate(
-            isolate.id,
-            inspector.id,
-            '((dynamic element) { try { return _getCreationLocation(element)?.toJsonMap(); } catch (_) { return null; } })',
-          ).catch(() => undefined)
-        : undefined;
+      const [emitter, decoder, encoder, location] = await Promise.all([
+        this.evaluate(isolate.id, developer.id, 'postEvent'),
+        this.evaluate(isolate.id, convert.id, 'jsonDecode'),
+        this.evaluate(isolate.id, convert.id, 'base64Encode'),
+        inspector
+          ? this.evaluate(
+              isolate.id,
+              inspector.id,
+              '((dynamic element) { try { return _getCreationLocation(element)?.toJsonMap(); } catch (_) { return null; } })',
+            ).catch(() => undefined)
+          : undefined,
+      ]);
       const zone = await this.rpc.call<any>('createIdZone', {
         isolateId: isolate.id,
         backingBufferKind: 'Ring',
@@ -283,25 +285,18 @@ export class VmUiController {
       });
       try {
         if (!this.template) {
-          this.template = await readFile(
-            this.options.templatePath ?? join(__dirname, '../../resources/vm/ui.dart.txt'),
-            'utf8',
-          );
+          const path = this.options.templatePath ?? join(__dirname, '../../resources/vm/ui.dart.txt');
+          const [ui, screenshot] = await Promise.all([
+            readFile(path, 'utf8'),
+            readFile(join(dirname(path), 'screenshot.dart.txt'), 'utf8'),
+          ]);
+          this.template = ui
+            .replace('__SCREENSHOT__', screenshot)
+            .split(/\r?\n/)
+            .filter((line) => !line.trimStart().startsWith('//'))
+            .join(' ');
         }
-        const screenshotTemplate = await readFile(
-          join(
-            this.options.templatePath
-              ? dirname(this.options.templatePath)
-              : join(__dirname, '../../resources/vm'),
-            'screenshot.dart.txt',
-          ),
-          'utf8',
-        );
         const template = this.template
-          .replace('__SCREENSHOT__', screenshotTemplate)
-          .split(/\r?\n/)
-          .filter((line) => !line.trimStart().startsWith('//'))
-          .join(' ')
           .replaceAll('__SESSION__', dartLiteral(this.tag))
           .replaceAll('__REF_SESSION__', dartLiteral(`${this.tag}:${generation}`))
           .replaceAll('__LOCATION__', location ? 'creationLocation' : '((dynamic e) => null)');

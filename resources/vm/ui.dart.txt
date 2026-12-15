@@ -52,7 +52,11 @@
   }
   bool selectorMatches(Element e, dynamic selector) {
     if (selector == null) return false;
-    if (selector['key'] != null && !matches(e.widget.key, {'type': selector['key'] is int ? 'int' : 'string', 'value': selector['key']})) return false;
+    final expected = selector['key'];
+    if (expected != null) {
+      final key = e.widget.key;
+      if (!stable(key) || (key as ValueKey).value != expected) return false;
+    }
     if (selector['type'] != null && e.widget.runtimeType.toString() != selector['type']) return false;
     if (selector['text'] != null && textFor(e) != selector['text']) return false;
     if (selector['semantics'] != null && semanticsFor(e) != selector['semantics']) return false;
@@ -226,18 +230,21 @@
     GestureBinding.instance.hitTestInView(result, point, viewFor(box));
     return result.path.any((entry) => identical(entry.target, box));
   }
-  bool actionHit(Element e, Element? owner, dynamic box, dynamic point) => hit(e, box, point) &&
-      (owner == null || (!ancestorOf(owner, e) && !pointerTap(owner)) || hit(owner, boxFor(owner), point));
+  bool acceptsHit(Element e, Element owner, dynamic point) =>
+      (!ancestorOf(owner, e) && !pointerTap(owner)) || hit(owner, boxFor(owner), point);
   Map<String, dynamic> describe(Element e, {bool settleOnly = false}) {
     final box = boxFor(e);
     final point = box == null ? null : box.localToGlobal(box.size.center(Offset.zero));
     final target = actionTarget(e);
     final isEnabled = actionEnabled(e, target);
+    final visible = point != null && hit(e, box, point);
+    final origin = box?.localToGlobal(Offset.zero);
     final interaction = <String, dynamic>{
       'enabled': isEnabled,
-      'actionable': target != null && isEnabled && point != null && actionHit(e, target, box, point),
-      'visible': point != null && hit(e, box, point),
-      if (box != null) 'bounds': {'x': box.localToGlobal(Offset.zero).dx, 'y': box.localToGlobal(Offset.zero).dy, 'width': box.size.width, 'height': box.size.height},
+      'actionable': target != null && isEnabled && visible &&
+          acceptsHit(e, target, point),
+      'visible': visible,
+      if (box != null) 'bounds': {'x': origin.dx, 'y': origin.dy, 'width': box.size.width, 'height': box.size.height},
     };
     // Internal readiness checks only consume hit testing and geometry.
     if (settleOnly) return interaction;
@@ -518,10 +525,36 @@
       }
       return {'ok': true, 'issues': issues, 'truncated': issues.length >= limit || all.length >= 10000, 'scope': 'mounted_onstage_tree'};
     }
+    List<Element>? sampled;
     if (tool == 'find_widget' && args['afterFrame'] == true) {
-      final settled = await waitForFrame(args['timeoutMs'] ?? 5000);
+      final budget = args['timeoutMs'] ?? 5000;
+      final clock = Stopwatch()..start();
+      final settled = await waitForFrame(budget);
       if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
       if (!settled) return fail('WAIT_TIMEOUT', '等待 Flutter 渲染帧超时。');
+      final condition = args['state'];
+      if (args['settle'] == true && (condition == 'visible' || condition == 'actionable')) {
+        final first = locate(args);
+        sampled = first;
+        if (first.isEmpty) return fail('NOT_FOUND', '当前已挂载界面没有匹配的 Key。');
+        if (first.length == 1) {
+          final before = describe(first.single, settleOnly: true);
+          if (before['enabled'] != true || before[condition] != true) {
+            return {'ok': true, 'count': 1, 'widget': before};
+          }
+          if (!await waitForFrame(budget - clock.elapsedMilliseconds)) {
+            return fail('WAIT_TIMEOUT', '等待 Flutter 渲染帧超时。');
+          }
+          if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
+          final second = locate(args);
+          sampled = second;
+          if (second.length == 1) {
+            final after = describe(second.single, settleOnly: true);
+            final same = ['x', 'y', 'width', 'height'].every((k) => before['bounds'][k] == after['bounds']?[k]);
+            return {'ok': true, 'count': 1, 'widget': after, 'stableBounds': same};
+          }
+        }
+      }
     }
     if (tool == 'wait_for_widget') {
       final deadline = DateTime.now().add(Duration(milliseconds: args['timeoutMs'] ?? 5000));
@@ -537,7 +570,7 @@
       }
       return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
     }
-    final found = locate(args);
+    final found = sampled ?? locate(args);
     if (found.isEmpty) return fail('NOT_FOUND', '当前已挂载界面没有匹配的 Key。');
     if (found.length > 1) return {...fail(args['selector'] == null ? 'AMBIGUOUS_KEY' : 'AMBIGUOUS_SELECTOR', '范围内存在多个匹配目标。'), 'candidates': found.take(10).map(describe).toList()};
     final element = found.single;
@@ -556,7 +589,8 @@
       if (ancestorOf(target, element) || (pointerTap(target) && ancestorOf(element, target))) {
         final box = boxFor(element);
         if (box == null) return fail('NOT_VISIBLE', '目标尚未布局或不可见。');
-        if (!actionHit(element, target, box, box.localToGlobal(box.size.center(Offset.zero)))) return fail('NOT_HIT_TESTABLE', '目标被遮挡或不接收输入事件。');
+        final point = box.localToGlobal(box.size.center(Offset.zero));
+        if (!hit(element, box, point) || !acceptsHit(element, target, point)) return fail('NOT_HIT_TESTABLE', '目标被遮挡或不接收输入事件。');
         return measureInput(() => pointer(element));
       }
       return measureInput(() => pointer(target));

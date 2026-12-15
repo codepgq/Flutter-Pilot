@@ -768,7 +768,11 @@ export class AutomationController {
               textMatches === true);
       const ready = matches && (!args.settle || widget.enabled === true);
       const bounds = ready ? JSON.stringify(widget.bounds) : undefined;
-      const stable = !args.settle || bounds === previousBounds;
+      const stable =
+        !args.settle ||
+        (flutter && typeof result.stableBounds === 'boolean'
+          ? result.stableBounds
+          : bounds === previousBounds);
       previousBounds = bounds;
       if (ready && stable && Date.now() <= until)
         return success({ condition, ...(result.widget ? { widget: result.widget } : {}) });

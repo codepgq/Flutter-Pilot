@@ -32,7 +32,7 @@ export function composeScreenshot(result: UiResult): Buffer {
     result.parts.length > 34
   )
     throw new Error('Flutter 返回了无效的截图尺寸。');
-  const output = new PNG({ width: width as number, height: height as number });
+  let output: PNG | undefined;
   let row = 0;
   let encodedLength = 0;
   for (const part of result.parts) {
@@ -50,10 +50,12 @@ export function composeScreenshot(result: UiResult): Buffer {
     )
       throw new Error('Flutter 返回了无效的 PNG 分段尺寸。');
     const image = PNG.sync.read(png, { checkCRC: true });
+    if (result.parts.length === 1 && image.height === height) return png;
+    output ??= new PNG({ width: width as number, height: height as number });
     image.data.copy(output.data, row * (width as number) * 4);
     row += image.height;
   }
-  if (row !== height) throw new Error('截图分段不完整，未保存图片。');
+  if (!output || row !== height) throw new Error('截图分段不完整，未保存图片。');
   return PNG.sync.write(output);
 }
 

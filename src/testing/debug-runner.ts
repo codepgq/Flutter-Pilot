@@ -102,7 +102,7 @@ const spec = z
       .strict()
       .optional(),
     reportAssertionValues: z.boolean().default(false),
-    reportScreenshots: z.boolean().default(false),
+    reportScreenshots: z.union([z.boolean(), z.enum(['case_end', 'failure'])]).default(false),
     suites: z
       .array(
         z
@@ -519,13 +519,23 @@ export async function prepareDebugPermissions(resources: string, signal?: AbortS
 async function probeDevice(flutter: string, root: string, device: string, signal: AbortSignal) {
   const options = { cwd: root, signal, timeout: 30000, maxBuffer: 1024 * 1024 };
   try {
-    const [available, sdk] = await Promise.all([
-      sdkCommand(flutter, ['devices', '--machine', '--device-timeout=6'], options),
+    const findDevice = async (seconds: number) => {
+      const devices = await sdkCommand(
+        flutter,
+        ['devices', '--machine', `--device-timeout=${seconds}`],
+        options,
+      );
+      return JSON.parse(devices.stdout).find(
+        (row: { id?: string }) => row.id?.toLowerCase() === device.toLowerCase(),
+      );
+    };
+    // A booted simulator is normally already discoverable. Allow the full scan for slower devices.
+    const simulator = /^[a-f0-9-]{36}$/i.test(device);
+    const [initial, sdk] = await Promise.all([
+      findDevice(simulator ? 1 : 6),
       sdkCommand(flutter, ['--version', '--machine'], options),
     ]);
-    const target = JSON.parse(available.stdout).find(
-      (row: { id?: string }) => row.id?.toLowerCase() === device.toLowerCase(),
-    );
+    const target = simulator && !initial ? await findDevice(6) : initial;
     if (!target?.isSupported || !target.capabilities?.hotRestart)
       throw new TestError('DEVICE_UNAVAILABLE', '未找到指定的精确设备 ID，或设备不支持 Debug 热重启。');
     const version = JSON.parse(sdk.stdout);
@@ -625,6 +635,13 @@ async function save(file: string, value: string) {
   }
 }
 export interface DebugCaseReport {
+  performance?: {
+    restartMs?: number;
+    initializeMs?: number;
+    probeMs?: number;
+    firstUiMs?: number;
+    screenshotsMs?: number;
+  };
   suiteId?: string;
   testId: string;
   status: TestRun['status'] | 'skipped';
@@ -663,6 +680,13 @@ export interface DebugBatchReport {
   finishedAt?: number;
   device: string;
   coldStarts: number;
+  startup?: {
+    validationMs: number;
+    deviceMs?: number;
+    launchMs?: number;
+    connectMs?: number;
+    setupMs?: number;
+  };
   environment?: Awaited<ReturnType<typeof probeDevice>> & {
     entryDigest: string;
     locale?: string;
@@ -1051,6 +1075,12 @@ export async function runDebugSuite(options: {
     isolate = await isolateWithBootstrap(until, prior);
     until.throwIfAborted();
     const targetGeneration = String(++generation);
+    // Compile the UI anchor concurrently with bootstrap. Commands join the same queue.
+    const metrics = currentReport().performance!;
+    const probeStart = performance.now();
+    void ui.probe().then(() => {
+      metrics.probeMs ??= Math.round(performance.now() - probeStart);
+    });
     const result = await bootstrapCall('prepare', {
       runId,
       generation: targetGeneration,
@@ -1061,9 +1091,6 @@ export async function runDebugSuite(options: {
     });
     if (!['preparing', 'adapter_ready'].includes(result.state))
       throw new TestError('BOOTSTRAP_REFUSED', '测试入口未接受本轮环境。');
-    // Queue anchor installation while the host prepares its adapters and mounts the app.
-    // The first UI command joins the same queue and validates the current isolate.
-    void ui.probe();
     while (!until.aborted) {
       const state = await bootstrapCall('status');
       until.throwIfAborted();
@@ -1274,6 +1301,8 @@ export async function runDebugSuite(options: {
     reportAssertionValues: config.reportAssertionValues,
     screenshotEvidence: config.reportScreenshots
       ? async (run, assertion, caseSignal) => {
+          if (config.reportScreenshots === 'failure' && !run.failure) return;
+          if (config.reportScreenshots === 'case_end' && assertion) return;
           const item = currentReport();
           if (
             !assertion &&
@@ -1288,6 +1317,7 @@ export async function runDebugSuite(options: {
             item.skippedScreenshots = (item.skippedScreenshots ?? 0) + 1;
             return;
           }
+          const captureStart = performance.now();
           const receipt: DebugScreenshot = {
             status: 'unavailable',
             at: Date.now(),
@@ -1339,6 +1369,9 @@ export async function runDebugSuite(options: {
           } catch {
             receipt.reason = until.aborted ? 'CAPTURE_INTERRUPTED' : 'CAPTURE_FAILED';
           } finally {
+            const metrics = item.performance!;
+            metrics.screenshotsMs =
+              (metrics.screenshotsMs ?? 0) + Math.round(performance.now() - captureStart);
             item.screenshots.push(receipt);
             changed();
           }
@@ -1380,6 +1413,8 @@ export async function runDebugSuite(options: {
           config.network?.wsReplyRules,
         );
       const until = AbortSignal.any([currentSignal(), ...(caseSignal ? [caseSignal] : [])]);
+      const metrics = currentReport().performance!;
+      const start = performance.now();
       if (!isolate) {
         await initialize(runId, until);
       } else {
@@ -1387,12 +1422,14 @@ export async function runDebugSuite(options: {
         ui.invalidate();
         try {
           await machine.restart(true, until);
+          metrics.restartMs = Math.round(performance.now() - start);
           await initialize(runId, until, previous);
         } catch (error) {
           if (caseSignal?.aborted) throw caseSignal.reason;
           throw new TestError('RESTART_UNCONFIRMED', '例间热重启或新代次握手未确认，不运行后续用例。', true);
         }
       }
+      metrics.initializeMs = Math.round(performance.now() - start) - (metrics.restartMs ?? 0);
     },
     runtime: async (action, actionSignal, timeoutMs) => {
       await assertOwnership();
@@ -1431,7 +1468,11 @@ export async function runDebugSuite(options: {
     },
     execute: async (_runId, tool, args, actionSignal) => {
       await assertOwnership();
-      return automation.execute(tool, { ...args, backend: 'flutter' }, actionSignal);
+      const metrics = currentReport().performance!;
+      const start = performance.now();
+      const result = await automation.execute(tool, { ...args, backend: 'flutter' }, actionSignal);
+      metrics.firstUiMs ??= Math.round(performance.now() - start);
+      return result;
     },
     baseline: async () => ({ at: runnerClock(), httpIds: [], wsIds: [] }),
     clock: async () => runnerClock(),
@@ -1530,6 +1571,8 @@ export async function runDebugSuite(options: {
           );
       await controller.validate(item.id, 'flutter');
     }
+    batch.startup = { validationMs: Date.now() - batch.startedAt };
+    const deviceStart = performance.now();
     const environment = await probeDevice(flutter, flutterRoot, device, signal);
     const platform =
       environment.platform === 'ios'
@@ -1578,7 +1621,7 @@ export async function runDebugSuite(options: {
       timeout: 3000,
       maxBuffer: 4096,
     }).then(
-      ({ stdout }) => (/^[a-f0-9]{40,64}$/.test(stdout.trim()) ? stdout.trim() : undefined),
+      ({ stdout }) => (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(stdout.trim()) ? stdout.trim() : undefined),
       () => undefined,
     );
     batch.environment = {
@@ -1589,24 +1632,13 @@ export async function runDebugSuite(options: {
         .update(await readFile(join(flutterRoot, entry)))
         .digest('hex'),
     };
-    const sourceRevision = await sdkCommand('git', ['rev-parse', '--verify', 'HEAD'], {
-      cwd: root,
-      timeout: 1500,
-      maxBuffer: 1024,
-      signal,
-    })
-      .then(({ stdout }) => stdout.trim())
-      .catch(() => undefined);
     await save(
       join(dir, 'definition.json'),
       text({
         version: 1,
         recoveryVersion: 1,
         configHash: batch.configHash,
-        sourceRevision:
-          sourceRevision && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceRevision)
-            ? sourceRevision
-            : undefined,
+        sourceRevision: gitCommit,
         testDocumentVersion: tests.version,
         suiteId: suite?.id,
         suiteIds: options.suiteIds,
@@ -1653,14 +1685,20 @@ export async function runDebugSuite(options: {
     batch.coldStarts++;
     await persist();
     notify();
+    batch.startup.deviceMs = Math.round(performance.now() - deviceStart);
+    const launchStart = performance.now();
     const endpoint = await machine.start(
       entry,
       environment.deviceId,
       AbortSignal.any([signal, AbortSignal.timeout(config.startupTimeoutMs)]),
       { flavor: config.flavor, dartDefines: config.dartDefines },
     );
+    batch.startup.launchMs = Math.round(performance.now() - launchStart);
+    const connectStart = performance.now();
     await vm.connect(endpoint);
     await vm.call('streamListen', { streamId: 'Extension' });
+    batch.startup.connectMs = Math.round(performance.now() - connectStart);
+    const setupStart = performance.now();
     if (environment.platform === 'ios' && environment.emulator && appId) {
       const pid = await simulatorPid(environment.deviceId, appId);
       if (!pid || pid !== (await vm.call<{ pid?: number }>('getVM')).pid)
@@ -1707,6 +1745,7 @@ export async function runDebugSuite(options: {
         throw new TestError('PERMISSION_UNAVAILABLE', '无法附着本批次 App；检查 Appium 及设备自动化诊断。');
       }
     }
+    batch.startup.setupMs = Math.round(performance.now() - setupStart);
     options.onControl?.({
       next: async (position, occurrence) => {
         if (
@@ -1734,6 +1773,7 @@ export async function runDebugSuite(options: {
     for (index = 0; index < cases.length; index++) {
       signal.throwIfAborted();
       batch.activeIndex = index;
+      currentReport().performance = {};
       await persist();
       const result = await controller.start(currentCase().testId, {}, 'flutter');
       activeRun = result.runId;

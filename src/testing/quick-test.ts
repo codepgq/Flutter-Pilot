@@ -91,6 +91,7 @@ export function quickTimeline(
   });
 }
 interface Row extends QuickSuite {
+  timing?: string;
   offset?: number;
   id?: string;
   status: string;
@@ -135,6 +136,22 @@ const statusLabel = (status: string) =>
       cancelled: '已取消',
     }) as Record<string, string>
   )[status] ?? status;
+function batchTiming(report: DebugBatchReport) {
+  const startup = report.startup;
+  if (!startup) return;
+  const total = (field: 'restartMs' | 'initializeMs' | 'firstUiMs' | 'screenshotsMs') =>
+    formatDuration(report.cases.reduce((sum, item) => sum + (item.performance?.[field] ?? 0), 0));
+  const phases = [
+    ['校验', startup.validationMs],
+    ['设备与环境', startup.deviceMs],
+    ['Flutter 启动', startup.launchMs],
+    ['VM 连接', startup.connectMs],
+    ['接入后准备', startup.setupMs],
+  ] as const;
+  const launch = phases.flatMap(([name, ms]) => (ms === undefined ? [] : [name + ' ' + formatDuration(ms)]));
+  return `批次启动 · ${launch.join(' · ')}。用例累计 · 热重启 ${total('restartMs')} · 初始化 ${total('initializeMs')} · 首个 UI 请求 ${total('firstUiMs')} · 截图 ${total('screenshotsMs')}`;
+}
+
 export function renderQuickReport(
   rows: Row[],
   excluded: string[],
@@ -153,6 +170,7 @@ export function renderQuickReport(
         mode === 'all' && row.stage && row.stage !== rows[i - 1]?.stage
           ? `<h2>${modeNames[row.stage]}</h2>${summary(rows.filter((r) => r.stage === row.stage).flatMap((r) => r.cases))}`
           : '';
+      const timing = row.timing ? `<p>${escaped(row.timing)}</p>` : '';
       const items = row.cases
         .map((item, index) => {
           const label = escaped(item.name || item.testId);
@@ -168,7 +186,7 @@ export function renderQuickReport(
       const cleanup = ['machine_confirmed', 'simulator_confirmed'].includes(row.cleanup ?? '')
         ? '清理已确认'
         : '清理未确认';
-      return `${heading}<section><h2>${escaped(row.suite)} · ${escaped(statusLabel(row.status))}</h2>${row.reason ? '<p>' + escaped(row.reason) + '</p>' : ''}<ol>${items}</ol>${detail} <small>${row.id ? cleanup : ''}</small></section>`;
+      return `${heading}${timing}<section><h2>${escaped(row.suite)} · ${escaped(statusLabel(row.status))}</h2>${row.reason ? '<p>' + escaped(row.reason) + '</p>' : ''}<ol>${items}</ol>${detail} <small>${row.id ? cleanup : ''}</small></section>`;
     })
     .join('');
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'"><title>Flutter Pilot · 回归报告</title><style>
@@ -279,6 +297,7 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
           for (const row of group) {
             row.cases = cases.slice(row.offset!, row.offset! + row.cases.length);
             if (!done) continue;
+            if (row === group[0]) row.timing = batchTiming(report);
             row.file = state.reportPath;
             row.cleanup = report.cleanup;
             row.status =

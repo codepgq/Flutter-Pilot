@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.39 — 回归提速与分阶段计时（2026-12-15）
+
+- 加快专用模拟器探测，并行预热 Flutter UI，合并连续两帧的控件检查。
+- 单张截图校验后直接保存。reportScreenshots 新增 case_end 和 failure 两种模式，原有布尔配置继续生效。
+- 一键报告和批次详情展示启动、重启、初始化、首个 UI 请求和截图耗时。
+
 ## 0.0.38 — Flutter 滚动定位与业务套件合批（2026-12-15）
 
 - Scene 与 MCP 的 Flutter scroll 支持按 Key 指定 offset 或从零开始的 pageIndex，并在跳转后核对位置。
