@@ -279,6 +279,17 @@
     binding.scheduleFrame();
     await binding.endOfFrame.timeout(const Duration(milliseconds: 800), onTimeout: () {});
   }
+  Future<bool> waitForFrame(int budgetMs, bool settle) async {
+    final clock = Stopwatch()..start();
+    do {
+      final remaining = budgetMs - clock.elapsedMilliseconds;
+      if (remaining <= 0 || state['active'] != true) return false;
+      final completed = await binding.endOfFrame.then((_) => true)
+          .timeout(Duration(milliseconds: remaining), onTimeout: () => false);
+      if (!completed || clock.elapsedMilliseconds > budgetMs) return false;
+    } while (settle && binding.hasScheduledFrame);
+    return state['active'] == true;
+  }
   Map<String, dynamic> geometry() {
     final views = binding.renderViews.toList();
     if (views.length != 1) throw 'AMBIGUOUS_VIEW';
@@ -505,15 +516,22 @@
       }
       return {'ok': true, 'issues': issues, 'truncated': issues.length >= limit || all.length >= 10000, 'scope': 'mounted_onstage_tree'};
     }
+    if (tool == 'find_widget' && args['afterFrame'] == true) {
+      final settled = await waitForFrame(args['timeoutMs'] ?? 5000, args['settle'] == true);
+      if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
+      if (!settled) return fail('WAIT_TIMEOUT', 'Flutter 帧未完成或持续有动画调度新帧。');
+    }
     if (tool == 'wait_for_widget') {
       final deadline = DateTime.now().add(Duration(milliseconds: args['timeoutMs'] ?? 5000));
       final condition = args['condition'] ?? args['state'] ?? 'present';
       while (state['active'] == true) {
+        if (!await waitForFrame(deadline.difference(DateTime.now()).inMilliseconds, false)) {
+          return fail('WAIT_TIMEOUT', '等待 Widget 渲染帧超时。');
+        }
         final found = locate(args);
         if (found.length > 1) return fail('AMBIGUOUS_KEY', '范围内存在多个匹配 Key。');
         if ((condition == 'absent' && found.isEmpty) || (found.length == 1 && (condition == 'present' || (condition == 'visible' && describe(found.single)['visible'] == true) || (condition == 'enabled' && describe(found.single)['enabled'] == true) || (condition == 'actionable' && describe(found.single)['actionable'] == true)))) return {'ok': true, 'condition': condition, if (found.isNotEmpty) 'widget': describe(found.single)};
         if (DateTime.now().isAfter(deadline)) return fail('WAIT_TIMEOUT', '等待 Widget 状态超时。');
-        await Future<void>.delayed(const Duration(milliseconds: 100));
       }
       return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
     }

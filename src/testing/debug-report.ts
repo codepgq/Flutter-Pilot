@@ -1,3 +1,4 @@
+import { formatDuration } from './quick-modes';
 import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -338,14 +339,15 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
   .muted {
     color: var(--muted);
   }
-  </style></head><body><main><header><p class="brand">FLUTTER PILOT / ${title}</p><h1>${escaped(focus?.run?.name ?? focus?.testId ?? batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(focus?.status ?? batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 批次清理${cleanup}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
+  </style></head><body><main><header><p class="brand">FLUTTER PILOT / ${title}</p><h1>${escaped(focus?.run?.name ?? focus?.testId ?? batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(focus?.status ?? batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 批次清理${cleanup}${batch.finishedAt === undefined ? '' : ' · 批次总耗时 ' + formatDuration(batch.finishedAt - batch.startedAt)}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
   <div class="stats"><div class="stat"><strong>${passed}/${cases.length}</strong><span>用例通过</span></div><div class="stat"><strong>${batch.coldStarts}</strong><span>批次 App 冷启动</span></div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
   <nav class="row links" aria-label="批次文件">${focus ? '<a href="report.html">批次报告</a>' : ''}<a href="batch.json">批次 JSON</a><a href="definition.json">脱敏定义快照</a></nav>
   ${batch.environment ? `<details><summary>设备、SDK 和构建标识</summary><pre>${escaped(JSON.stringify(batch.environment, null, 2))}</pre></details>` : ''}
   <div class="cases">${cases
     .map(({ item, number }) => {
       const gallery = item.screenshots?.map((screenshot) => evidenceCard(screenshot, number)).join('') ?? '';
-      return `<article><div class="row"><h2>${escaped(item.run?.name ?? item.testId)}</h2>${statusBadge(item.status)}</div>
+      return `<article><div class="row"><h2>${escaped(item.run?.name ?? item.testId)}</h2>${statusBadge(item.status)}${item.run?.durationMs === undefined ? '' : '<span>用例耗时 ' + formatDuration(item.run.durationMs) + '</span>'}</div>
+    ${item.run?.steps?.length ? `<details><summary>步骤耗时</summary><ol>${item.run.steps.map((step) => `<li>${escaped(step.path)} · ${escaped(step.tool)} · ${step.durationMs === undefined ? '—' : formatDuration(step.durationMs)}</li>`).join('')}</ol></details>` : ''}
     ${item.run?.failure ? `<p>${escaped(item.run.failure.code)} · ${escaped(item.run.failure.message)}</p>` : ''}
     <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : '<p class="muted">本例没有保存截图。</p>'}
     ${item.skippedScreenshots ? `<p class="muted">超过单例截图上限，省略 ${item.skippedScreenshots} 个检查点。</p>` : ''}

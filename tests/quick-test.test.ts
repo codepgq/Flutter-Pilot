@@ -1,9 +1,13 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import {
   canContinue,
   caseProgress,
   confirmed,
   quickPlan,
+  saveBusinessSuites,
   renderQuickReport,
 } from '../src/testing/quick-test';
 import type { DebugBatchReport } from '../src/testing/debug-runner';
@@ -12,6 +16,28 @@ it('uses the explicit suite order without automatically running unrelated specia
   expect(quickPlan('{"suites":["a","b"]}', ['b', 'special', 'a'])).toEqual(['a', 'b']);
   for (const raw of [undefined, '{"suites":[]}', '{"suites":["a","a"]}', '{"suites":["missing"]}'])
     expect(() => quickPlan(raw, ['a', 'b'])).toThrow();
+});
+it('saves selected business suites in order and rejects stale or overlapping selections', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pilot-quick-'));
+  const file = join(root, 'quick-test.json');
+  const available = ['assets', 'orders', 'startup', 'special'];
+  try {
+    await saveBusinessSuites(root, undefined, available, ['orders']);
+    expect(quickPlan(await readFile(file, 'utf8'), available)).toEqual(['orders']);
+    const raw = JSON.stringify({ suites: ['orders'], selfCheck: ['startup'] });
+    await writeFile(file, raw);
+    await expect(saveBusinessSuites(root, raw, available, ['startup'])).rejects.toThrow(/重复/);
+    await expect(saveBusinessSuites(root, raw, available, [])).rejects.toThrow(/至少/);
+    await saveBusinessSuites(root, raw, available, ['orders', 'assets']);
+    await expect(saveBusinessSuites(root, raw, available, ['special'])).rejects.toThrow(/已更改/);
+    expect(quickPlan(await readFile(file, 'utf8'), available, 'all')).toEqual([
+      'startup',
+      'orders',
+      'assets',
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 it('requires completed cases and confirmed cleanup', () => {
   const report = {
@@ -91,6 +117,7 @@ it('keeps repeated executions distinct and continues after a clean failure', () 
         status: 'failed',
         run: {
           cleanup: { status: 'completed' },
+          durationMs: 1250,
           failure: { code: 'ASSERTION_FAILED', message: '<缺少响应>' },
         },
       },
@@ -115,7 +142,11 @@ it('keeps repeated executions distinct and continues after a clean failure', () 
     [{ suite: 'probe', status: 'failed', cases: caseProgress(cases, report, true) }],
     [],
     '完成',
+    'business',
+    63200,
   );
+  expect(html).toContain('总耗时 1 分 3.2 秒');
+  expect(html).toContain('1.3 秒');
   expect(html).toContain('ASSERTION_FAILED · &lt;缺少响应&gt;');
   expect(canContinue({ ...report, cleanup: 'unconfirmed' })).toBe(false);
   expect(canContinue({ ...report, status: 'cancelled' })).toBe(false);

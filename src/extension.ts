@@ -1,5 +1,5 @@
 import { quickMode, type QuickMode, type QuickPlans } from './testing/quick-modes';
-import { quickGroups, quickTimeline } from './testing/quick-test';
+import { quickGroups, quickTimeline, saveBusinessSuites } from './testing/quick-test';
 import { readText as readProjectText } from './scene-files';
 import { debugBatch, findDebugCenter, launchDebugProcess, startDebugBatch } from './testing/debug-client';
 import { readDebugProject, autoMigrateTests, saveTestCase } from './testing/debug-runner';
@@ -1221,6 +1221,8 @@ class Workbench {
               running: false,
               message: state.message,
               timeline: state.timeline,
+              startedAt: state.startedAt,
+              durationMs: state.durationMs,
               passed: state.passed,
               report: true,
             };
@@ -1228,7 +1230,13 @@ class Workbench {
             await vscode.env.openExternal(vscode.Uri.file(this.quickFile));
             return;
           }
-          this.quick = { mode, running: true, message: state.message, timeline: state.timeline };
+          this.quick = {
+            mode,
+            running: true,
+            message: state.message,
+            timeline: state.timeline,
+            startedAt: state.startedAt,
+          };
           this.push();
         }
         if (exited) throw new Error('未收到测试终态，请检查报告目录，不要重复运行。');
@@ -2079,6 +2087,53 @@ class Workbench {
   private ensureTestCleanupComplete() {
     if (this.testEnvironments.size && !this.tests.snapshot.activeRunId)
       throw new McpToolError('TEST_CLEANUP_REQUIRED', '上次测试环境尚未恢复，请先在业务测试中恢复环境。');
+  }
+  private async chooseBusinessSuites() {
+    if (!vscode.workspace.isTrusted || this.quick?.running)
+      throw Error('请在受信任的工作区且批量测试空闲时配置套件。');
+    const root = this.project.directory;
+    const raw = await readProjectText(root, 'quick-test.json', 65536);
+    const { config } = await readDebugProject(this.folder.uri.fsPath);
+    const available = config.suites.map((s) => s.id);
+    const groups: Pick<ReturnType<typeof quickGroups>, 'business' | 'selfCheck'> = raw === undefined &&
+    available.length !== 1
+      ? { business: [], selfCheck: [] }
+      : quickGroups(raw, available);
+    const order = [...new Set([...groups.business, ...available])].filter(
+      (id) => !groups.selfCheck.includes(id),
+    );
+    const items = order.map((label) => {
+      const suite = config.suites.find((s) => s.id === label)!;
+      const ids = new Set(suite.cases.map((item) => (typeof item === 'string' ? item : item.testId)));
+      return {
+        label,
+        picked: groups.business.includes(label),
+        description: ids.size + ' 条用例 · 执行 ' + suite.cases.length + ' 次',
+      };
+    });
+    const selection = await vscode.window.showQuickPick(items, {
+      canPickMany: true,
+      title: '选择业务套件',
+      placeHolder: '按列表顺序运行，跨套件重复用例会执行多次。回车保存',
+    });
+    if (!selection) return;
+    const selected = new Set(selection.map((item) => item.label));
+    const suites = order.filter((id) => selected.has(id));
+    if (this.disposed || this.quick?.running) return;
+    if (
+      vscode.workspace.textDocuments.some(
+        (doc) => doc.isDirty && doc.uri.fsPath === join(root, 'quick-test.json'),
+      )
+    )
+      throw Error('请先保存 quick-test.json 中的编辑。');
+    const latest = await readDebugProject(this.folder.uri.fsPath);
+    await saveBusinessSuites(
+      root,
+      raw,
+      latest.config.suites.map((s) => s.id),
+      suites,
+    );
+    await this.refreshTests();
   }
   private async refreshTests(auto = false) {
     const migration =
@@ -3186,6 +3241,7 @@ class Workbench {
       });
       return;
     }
+    if (action === 'tests.chooseBusiness') return this.chooseBusinessSuites();
     if (action === 'tests.refresh') {
       await this.refreshTests(true);
       return;

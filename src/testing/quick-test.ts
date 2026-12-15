@@ -1,16 +1,24 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { prepareTestSimulator } from '../../scripts/test-simulator.cjs';
 import { DeviceLease } from '../automation/lease';
-import { readText, safePath } from '../scene-files';
+import { readText, safePath, SceneFiles } from '../scene-files';
 import { debugBatch, startDebugBatch } from './debug-client';
 import { debugBatchId, escaped } from './debug-report';
 import { readDebugProject, type DebugBatchReport } from './debug-runner';
 
-import { modeNames, quickMode, type QuickMode, type QuickSuite, type QuickCase } from './quick-modes';
+import {
+  formatDuration,
+  modeNames,
+  quickMode,
+  type QuickMode,
+  type QuickSuite,
+  type QuickCase,
+} from './quick-modes';
 const suiteList = z.array(z.string().min(1)).min(1).max(100);
 export function quickGroups(raw: string | undefined, available: string[]) {
   if (raw === undefined && available.length !== 1)
@@ -31,6 +39,31 @@ export function quickGroups(raw: string | undefined, available: string[]) {
     throw Error('一键测试包含重复或不存在的套件，请检查 quick-test.json。');
   return { business, selfCheck, all };
 }
+export async function saveBusinessSuites(
+  root: string,
+  original: string | undefined,
+  available: string[],
+  suites: string[],
+) {
+  if (!suites.length) throw Error('请至少选择一个业务套件。');
+  const text =
+    JSON.stringify({ ...(original === undefined ? {} : JSON.parse(original)), suites }, null, 2) + '\n';
+  quickGroups(text, available);
+  if (Buffer.byteLength(text) > 65536) throw Error('quick-test.json 超过 64 KiB。');
+  await new SceneFiles(root).locked(async () => {
+    const file = await safePath(root, 'quick-test.json');
+    const temp = file + '.' + randomUUID() + '.tmp';
+    try {
+      await writeFile(temp, text, { flag: 'wx', mode: 0o600 });
+      if ((await readText(root, 'quick-test.json', 65536)) !== original)
+        throw Error('批量测试配置已更改，请重新选择。');
+      await rename(temp, file);
+    } finally {
+      await rm(temp, { force: true });
+    }
+  });
+}
+
 export function quickPlan(raw: string | undefined, available: string[], mode: QuickMode = 'business') {
   return requireQuickSuites(quickGroups(raw, available), quickMode(mode));
 }
@@ -80,7 +113,14 @@ export function caseProgress(planned: QuickCase[], report: DebugBatchReport, don
         (['failed', 'error', 'uncertain', 'cancelled'].includes(status)
           ? (report.failure ?? '运行器未返回具体原因')
           : undefined));
-    return { testId: item.testId, name: actual.run?.name ?? item.name, status, reason };
+    return {
+      testId: item.testId,
+      name: actual.run?.name ?? item.name,
+      status,
+      reason,
+      startedAt: actual.run?.startedAt,
+      durationMs: actual.run?.durationMs,
+    };
   });
 }
 const statusLabel = (status: string) =>
@@ -99,6 +139,7 @@ export function renderQuickReport(
   excluded: string[],
   message: string,
   mode: QuickMode = 'business',
+  durationMs?: number,
 ) {
   const cases = rows.flatMap((r) => r.cases);
 
@@ -117,7 +158,7 @@ export function renderQuickReport(
           const link = row.file
             ? `<a href="${escaped(pathToFileURL(join(dirname(row.file), `${index + 1}.html`)).href)}">${label}</a>`
             : label;
-          return `<li><b class="${escaped(item.status)}">${escaped(statusLabel(item.status))}</b>${link}${item.reason ? '<p>' + escaped(item.reason) + '</p>' : ''}</li>`;
+          return `<li><b class="${escaped(item.status)}">${escaped(statusLabel(item.status))}</b>${link}${item.durationMs === undefined ? '' : ' · ' + formatDuration(item.durationMs)}${item.reason ? '<p>' + escaped(item.reason) + '</p>' : ''}</li>`;
         })
         .join('');
       const detail = row.file
@@ -132,7 +173,7 @@ export function renderQuickReport(
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'"><title>Flutter Pilot · 回归报告</title><style>
   body{margin:42px auto;padding:0 20px;max-width:840px;background:#f4f6fa;color:#192b40;font:16px/1.6 system-ui}
   section{background:white;padding:18px 24px;margin:16px 0;border-radius:12px}h2{font-size:18px;margin:0}p{overflow-wrap:anywhere}a{color:#1457ad;text-underline-offset:4px}small{color:#566379}li{padding:5px 0}b{color:#9d3b17;margin-right:14px}b.passed{color:#107452}
-  </style><small>FLUTTER PILOT · ${escaped(new Date().toLocaleString('zh-CN'))}</small><h1>${modeNames[mode]}报告</h1><p>${escaped(message)}</p>
+  </style><small>FLUTTER PILOT · ${escaped(new Date().toLocaleString('zh-CN'))}</small><h1>${modeNames[mode]}报告</h1><p>${escaped(message)}</p>${durationMs === undefined ? '' : '<strong>总耗时 ' + formatDuration(durationMs) + '</strong>'}
   ${mode === 'all' ? '' : summary(cases)}${blocks}
   <p>本次范围外的用例 · ${escaped(excluded.join('、') || '无')}</p></html>`;
 }
@@ -155,6 +196,8 @@ export function confirmed(report: DebugBatchReport) {
   );
 }
 export async function runQuickTest(workspace: string, entry: string, id: string, requestedMode?: unknown) {
+  const startedAt = Date.now();
+  let durationMs: number | undefined;
   const mode = quickMode(requestedMode);
   if (!debugBatchId.test(id)) throw Error('无效的一键测试 ID');
   const project = join(workspace, '.flutter-pilot');
@@ -168,6 +211,8 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
         message,
         done,
         passed,
+        startedAt,
+        durationMs,
         timeline: rows.map(({ suite, stage, cases, reason }) => ({ suite, stage, cases, reason })),
       }),
       { mode: 0o600 },
@@ -253,7 +298,11 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
     await lease.release();
   }
   const file = join(dir, 'report.html');
-  await writeFile(file, renderQuickReport(rows, excluded, message, mode), { mode: 0o600, flag: 'wx' });
+  durationMs = Date.now() - startedAt;
+  await writeFile(file, renderQuickReport(rows, excluded, message, mode, durationMs), {
+    mode: 0o600,
+    flag: 'wx',
+  });
   await progress(message, true, passed);
   return { file, passed, message };
 }

@@ -797,3 +797,17 @@ describe('Scene action discovery and execution', () => {
     });
   });
 });
+
+it('waits before dispatching Flutter input and stops on readiness timeout', async () => {
+  const action = { ...order(), targets: { ...order().targets, price: { source: 'flutter', key: 'price' } } };
+  const f = await fixture(doc(action), async () => ({ ok: false, code: 'WAIT_TIMEOUT' }));
+  const run = await f.controller.start('orders', 'submit_order', { price: '1' });
+  expect((await terminal(f.controller, run.runId)).status).toBe('failed');
+  expect(f.host.execute).toHaveBeenCalledTimes(1);
+  expect(f.host.execute).toHaveBeenCalledWith(
+    run.runId,
+    'wait_for_widget',
+    { selector: { source: 'flutter', key: 'price' }, state: 'visible', settle: true, timeoutMs: 5000 },
+    expect.anything(),
+  );
+});

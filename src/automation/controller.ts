@@ -711,12 +711,16 @@ export class AutomationController {
       ...selectorFor(args),
       source: this.isNativeSelector(args) ? 'device' : 'flutter',
     };
+    const flutter = selector.source === 'flutter';
     let attempts = 0;
     while (true) {
       checkCancelled(signal);
       let result: UiResult;
       try {
-        result = await this.find(args, signal);
+        const query = flutter
+          ? { ...args, afterFrame: true, timeoutMs: Math.max(1, until - Date.now()) }
+          : args;
+        result = await this.find(query, signal);
       } catch (error) {
         if (!(error instanceof AutomationError) || error.code === 'CANCELLED') throw error;
         result = fail(error.code, error.message, { uncertain: error.uncertain });
@@ -756,16 +760,19 @@ export class AutomationController {
             (condition === 'present' ||
               (['visible', 'enabled', 'actionable'].includes(condition) && widget[condition] === true) ||
               textMatches === true);
-      if (matches) return success({ condition, ...(result.widget ? { widget: result.widget } : {}) });
+      if (matches && (!args.settle || widget.enabled === true) && Date.now() <= until)
+        return success({ condition, ...(result.widget ? { widget: result.widget } : {}) });
       if (Date.now() >= until) {
         const target = selector.key !== undefined ? `Key ${JSON.stringify(selector.key)}` : '目标控件';
         const observed = !result.ok
           ? '当前已挂载界面未找到匹配控件，请检查起始页面和目标 Key。'
-          : condition === 'absent'
-            ? '目标仍在当前已挂载界面中。'
-            : textMatches !== undefined
-              ? '目标已找到，但文字条件尚未满足。'
-              : `目标已找到，但 ${condition} 状态尚未满足。`;
+          : matches && args.settle
+            ? '目标尚未启用或等待已超时。'
+            : condition === 'absent'
+              ? '目标仍在当前已挂载界面中。'
+              : textMatches !== undefined
+                ? '目标已找到，但文字条件尚未满足。'
+                : `目标已找到，但 ${condition} 状态尚未满足。`;
         return fail(
           'WAIT_TIMEOUT',
           `等待 ${target} 达到 ${condition} 状态超时（${timeoutMs} ms）；${observed}`,
@@ -774,7 +781,7 @@ export class AutomationController {
           },
         );
       }
-      await pause(Math.min(100, Math.max(1, until - Date.now())), signal);
+      if (!flutter) await pause(Math.min(100, Math.max(1, until - Date.now())), signal);
     }
   }
   private async hideKeyboard(args: Record<string, any>, signal: AbortSignal): Promise<UiResult> {

@@ -15,6 +15,8 @@ export interface LauncherProfile {
 }
 
 export interface QuickState {
+  startedAt?: number;
+  durationMs?: number;
   mode?: QuickMode;
   plans?: QuickPlans;
   timeline?: QuickSuite[];

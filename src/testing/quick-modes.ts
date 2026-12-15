@@ -14,7 +14,16 @@ export type QuickPlan = {
 };
 export type QuickPlans = Partial<Record<QuickMode, QuickPlan>>;
 
+export function formatDuration(ms: number) {
+  if (ms < 1000) return Math.max(0, Math.round(ms)) + ' ms';
+  const tenths = Math.round(ms / 100);
+  const minutes = Math.floor(tenths / 600);
+  return (minutes ? minutes + ' 分 ' : '') + ((tenths % 600) / 10).toFixed(1) + ' 秒';
+}
+
 export interface QuickCase {
+  durationMs?: number;
+  startedAt?: number;
   testId: string;
   name?: string;
   status: 'pending' | 'running' | 'passed' | 'failed' | 'error' | 'skipped' | 'uncertain' | 'cancelled';

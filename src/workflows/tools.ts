@@ -26,7 +26,7 @@ export const sceneActionMcpTools = {
   },
   run_scene_action: {
     description:
-      '显式启动指定 Scene 的命名操作，不切换当前 Mock；公共操作可跨场景复用。立即返回 runId，插件在后台串行执行。用 get_scene_action_run 查询；返回 completed 只代表操作完成。超时或结果未确认不自动重跑。',
+      '显式启动指定 Scene 的命名操作，不切换当前 Mock；公共操作可跨场景复用。立即返回 runId，插件在后台串行执行。显式 source:flutter 的点击和输入先等待渲染帧稳定并检查控件。用 get_scene_action_run 查询；返回 completed 只代表操作完成。超时或结果未确认不自动重跑。',
     schema: z
       .object({
         ...session,

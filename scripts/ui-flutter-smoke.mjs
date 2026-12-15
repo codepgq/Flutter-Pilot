@@ -35,6 +35,18 @@ import 'package:flutter/services.dart';
 void main() { jsonDecode('{}'); runApp(const MaterialApp(home: Fixture())); }
 class Fixture extends StatefulWidget { const Fixture({super.key}); @override State<Fixture> createState() => _FixtureState(); }
 class _FixtureState extends State<Fixture> {
+ void submit() {
+   int remaining = 20;
+   void advance(Duration timestamp) {
+     if (!mounted) return;
+     if (--remaining == 0) {
+       setState(() => taps++);
+     } else {
+       WidgetsBinding.instance.scheduleFrameCallback(advance);
+     }
+   }
+   WidgetsBinding.instance.scheduleFrameCallback(advance);
+ }
  int taps = 0; String value = ''; bool covered = true; bool cases = false;
  @override Widget build(BuildContext context) {
  if (cases) return Scaffold(body: SafeArea(child: Column(key: const ValueKey('mixed-page'), children: [
@@ -50,7 +62,7 @@ class _FixtureState extends State<Fixture> {
   Text('taps:$taps', key: const ValueKey('status')),
   ElevatedButton(key: const ValueKey('cases'), onPressed: () => setState(() => cases = true), child: const Text('Regression cases')),
   ElevatedButton(key: const ValueKey('blur'), onPressed: () => FocusScope.of(context).unfocus(), child: const Text('Hide keyboard')),
-  ElevatedButton(key: const ValueKey('submit'), onPressed: () => setState(() => taps++), child: const Text('Submit')),
+  ElevatedButton(key: const ValueKey('submit'), onPressed: submit, child: const Text('Submit')),
   ElevatedButton(key: const ValueKey<int>(42), onPressed: () => setState(() => taps++), child: const Text('Integer')),
   const ElevatedButton(key: ValueKey('disabled'), onPressed: null, child: Text('Disabled')),
   const SizedBox(key: ValueKey('disabled-wrapper'), height: 40, child: ElevatedButton(onPressed: null, child: Text('Wrapped disabled'))),
@@ -159,6 +171,13 @@ try {
   let result = await invoke('find_widget', { key: key('submit') });
   console.log('find', JSON.stringify(result));
   check(result.ok, 'string Key');
+  const settled = await invoke('find_widget', {
+    key: key('submit'),
+    afterFrame: true,
+    settle: true,
+    timeoutMs: 5000,
+  });
+  check(settled.ok && settled.widget.actionable, 'Flutter frame settled before tap');
   check((await invoke('find_widget', { key: key(42) })).ok, 'integer Key');
   check((await invoke('find_widget', { key: key('duplicate') })).code === 'AMBIGUOUS_KEY', 'duplicate Key');
   check((await invoke('find_widget', { key: key('duplicate'), ancestor: key('left') })).ok, 'ancestor scope');
@@ -188,8 +207,13 @@ try {
   );
   check((await invoke('tap', { key: key('covered') })).code === 'NOT_HIT_TESTABLE', 'obscured button');
   check((await invoke('tap', { key: key('submit') })).ok, 'pointer click');
-  result = await invoke('find_widget', { key: key('status') });
-  check(result.widget.text === 'taps:1', 'pointer activates callback exactly once');
+  result = await invoke('find_widget', {
+    key: key('status'),
+    afterFrame: true,
+    settle: true,
+    timeoutMs: 5000,
+  });
+  check(result.widget.text === 'taps:1', 'settle waits through 20 scheduled frames for one tap');
   result = await invoke('enter_text', { key: key('input'), text: '中文ABCDEF' });
   console.log('input', result);
   check(result.ok && result.formatted === true, 'text formatter respected');
@@ -290,7 +314,12 @@ try {
     concurrent.every((x) => x.ok),
     'serialized concurrent actions',
   );
-  result = await invoke('find_widget', { key: key('status') });
+  result = await invoke('find_widget', {
+    key: key('status'),
+    afterFrame: true,
+    settle: true,
+    timeoutMs: 5000,
+  });
   check(result.widget.text === 'taps:3', 'concurrent clicks execute once');
   await machine('app.restart', { appId, fullRestart: false, pause: false });
   check((await invoke('find_widget', { key: key('submit') })).ok, 'hot reload fresh lookup');

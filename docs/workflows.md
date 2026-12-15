@@ -85,6 +85,8 @@ Mock 场景页的运行状态、场景列表、场景详情、UI 操作、HTTP �
 
 此处定位链为 `emailInput → targets.emailInput → Key("emailEntry.input")`。执行器自动在当前已挂载的 Flutter 控件树中精确匹配这个 Key 并操作，Agent 无需先调用 `find_widget` 或截图识别。源码中必须存在对应的真实 Key；上例仅展示 Scene 的操作字段。
 
+对于显式 `source:flutter` 的目标，`tap` 前自动等待可操作，`enter_text` 前等待可见且启用，两者都先通过 Flutter 的 `endOfFrame` 等待至少一帧，若 `hasScheduledFrame` 为真则继续等，直到没有已调度的新帧，再重新定位。持续动画可能使预等待超时。显式 `wait_for_widget` 每帧后检查目标条件，允许动画仍在运行。预等待默认最多 5 秒，可用该步的 `timeoutMs` 调整，实际操作单独使用该超时。等待超时即停。若原控件位置不变、仅内容异步刷新，仍需用 `wait_for_widget` 等待预期文字或加载标识消失。
+
 每一步都会重新匹配当前控件，不能跨页面缓存 Widget 对象。`wait_for_widget` 负责等待目标挂载并达到指定状态；Key 重复、控件禁用或被遮挡时，执行器会等待或返回明确错误，不会改用其他控件继续点击。
 
 | 步骤              | 必填字段              | 可选字段                                                       |

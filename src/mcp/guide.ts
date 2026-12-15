@@ -447,7 +447,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
         targets:
           '目标名称到稳定组合 Selector 的字典，如 {priceInput:{source:"flutter",key:"order.price"},confirm:{key:"confirm",ancestor:{key:"dialog"}}}；steps[].target 引用字典名称，编译后自动按真实 Key 精确匹配当前挂载控件，无需额外 find_widget。每步重新定位，重复、禁用或遮挡不绕过。每个操作只绑定实际使用的 targets，互不要求对方输入。原生目标可显式 source=device。禁用 ref 与 point。示例 Key 必须替换为源码中已验证的真实 Key。',
         steps:
-          '每步必须有唯一 id 和 type。type 仅允许 tap、enter_text、hide_keyboard、wait_for_widget、scroll、call；需要控件的步骤通过 target 引用 targets 中的名称。hide_keyboard 不需要 target，沿用运行输入通道，用于输入后显式收起键盘再等待并点击按钮。',
+          '每步必须有唯一 id 和 type。type 仅允许 tap、enter_text、hide_keyboard、wait_for_widget、scroll、call；需要控件的步骤通过 target 引用 targets 中的名称。hide_keyboard 不需要 target，沿用运行输入通道，用于输入后显式收起键盘再等待并点击按钮。显式 source:flutter 的 tap、enter_text 在操作前等待 endOfFrame 和 hasScheduledFrame 为 false，再检查目标。持续动画可能导致超时，异步业务结果用 wait_for_widget 等待具体状态。',
         tap: '{id,type:"tap",target,timeoutMs?}；点击一次，不自动重试。',
         enter_text:
           '{id,type:"enter_text",target,text,timeoutMs?}；text 可为 ${inputs.price}，替换输入内容。',

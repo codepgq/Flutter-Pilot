@@ -329,22 +329,42 @@ export class WorkflowController {
         record.startedAt = Date.now();
         run.currentStep = item.path;
         this.changed();
-        let result: UiResult;
+        let result: UiResult = { ok: true };
+        let dispatched = false;
         try {
-          await this.host.onDispatch?.(item);
-          result = await this.host.execute(
-            run.runId,
-            item.tool,
-            structuredClone(item.args),
-            controller.signal,
-          );
+          const selector = item.args.selector as Selector | undefined;
+          if (selector?.source === 'flutter' && (item.tool === 'tap' || item.tool === 'enter_text')) {
+            result = await this.host.execute(
+              run.runId,
+              'wait_for_widget',
+              {
+                selector,
+                state: item.tool === 'tap' ? 'actionable' : 'visible',
+                timeoutMs: item.args.timeoutMs ?? 5000,
+                settle: true,
+              },
+              controller.signal,
+            );
+          }
+          if (result.ok && !controller.signal.aborted) {
+            await this.host.onDispatch?.(item);
+            if (!controller.signal.aborted) {
+              dispatched = true;
+              result = await this.host.execute(
+                run.runId,
+                item.tool,
+                structuredClone(item.args),
+                controller.signal,
+              );
+            }
+          }
         } catch (error) {
           const value = error as { code?: unknown; uncertain?: unknown };
           result = {
             ok: false,
             code: typeof value?.code === 'string' ? value.code : 'AUTOMATION_FAILED',
             message: '步骤执行异常，请检查连接与自动化状态。',
-            uncertain: value?.uncertain === true || mutates(item.tool),
+            uncertain: value?.uncertain === true || (dispatched && mutates(item.tool)),
           };
         }
         record.finishedAt = Date.now();
@@ -370,8 +390,10 @@ export class WorkflowController {
               ? {
                   ok: false,
                   code: 'CANCELLED',
-                  message: '操作后收到取消，结果未确认；请检查当前界面，不自动重试。',
-                  uncertain: mutates(item.tool),
+                  message: dispatched
+                    ? '操作后收到取消，结果未确认；请检查当前界面，不自动重试。'
+                    : '操作前已取消。',
+                  uncertain: dispatched && mutates(item.tool),
                 }
               : result,
             item,

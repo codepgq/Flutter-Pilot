@@ -21,7 +21,10 @@ function fixture(results: UiResult[]) {
   runtime.dispose = vi.fn();
   runtime.stop = vi.fn();
   let index = 0;
-  const vmExecute = vi.fn(async () => results[Math.min(index++, results.length - 1)]);
+  const vmExecute = vi.fn(async () => {
+    vi.setSystemTime(Date.now() + 10);
+    return results[Math.min(index++, results.length - 1)];
+  });
   const controller = new AutomationController(runtime, {
     vmConnected: () => true,
     vmExecute,
@@ -156,6 +159,28 @@ describe('wait target diagnostics', () => {
     });
     expect(result.message).toContain('文字条件');
     expect(JSON.stringify(result)).not.toContain('private');
+  });
+
+  it('requests settled frames within the remaining budget before input', async () => {
+    const { controller, vmExecute } = fixture([
+      { ok: false, code: 'NOT_FOUND' },
+      { ok: true, widget: { visible: true, enabled: false } },
+      { ok: true, widget: { visible: true, enabled: true } },
+    ]);
+    const pending = controller.execute('wait_for_widget', {
+      selector: { source: 'flutter', key: 'input' },
+      state: 'visible',
+      settle: true,
+      timeoutMs: 500,
+    });
+    expect(await pending).toMatchObject({ ok: true });
+    for (const [index, timeoutMs] of [500, 490, 480].entries()) {
+      expect(vmExecute).toHaveBeenNthCalledWith(
+        index + 1,
+        'find_widget',
+        expect.objectContaining({ afterFrame: true, settle: true, timeoutMs }),
+      );
+    }
   });
 
   it('continues waiting for transient missing targets and succeeds when the requested state appears', async () => {

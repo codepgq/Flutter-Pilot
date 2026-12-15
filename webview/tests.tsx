@@ -1,4 +1,4 @@
-import { modeNames, type QuickMode, type QuickSuite } from '../src/testing/quick-modes';
+import { formatDuration, modeNames, type QuickMode, type QuickSuite } from '../src/testing/quick-modes';
 import React, { useEffect, useRef, useState } from 'react';
 import type { ActionSummary } from '../src/scene-storage-model';
 import type { WorkbenchState } from '../src/model';
@@ -22,6 +22,21 @@ const labels: Record<string, string> = {
   skipped: '未执行',
   completed: '操作完成',
 };
+
+function Elapsed({ timing }: { timing: { startedAt?: number; durationMs?: number } }) {
+  const { startedAt, durationMs } = timing;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (startedAt === undefined || durationMs !== undefined) return;
+    const timer = setInterval(() => tick((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [startedAt, durationMs]);
+  return durationMs !== undefined
+    ? formatDuration(durationMs)
+    : startedAt !== undefined
+      ? formatDuration(Date.now() - startedAt)
+      : '—';
+}
 
 function TestTimeline({ suites }: { suites: QuickSuite[] }) {
   const cases = suites.flatMap((suite) => suite.cases);
@@ -49,6 +64,12 @@ function TestTimeline({ suites }: { suites: QuickSuite[] }) {
               >
                 <div>
                   {item.name || item.testId}
+                  {(item.durationMs !== undefined || item.status === 'running') && (
+                    <small>
+                      {' '}
+                      · <Elapsed timing={item} />
+                    </small>
+                  )}
                   {item.reason && <div className="timeline-error">{item.reason}</div>}
                 </div>
                 <strong>{item.status === 'pending' ? '等待中' : labels[item.status]}</strong>
@@ -120,8 +141,21 @@ export function TestPanel({
     if (quick?.mode) setChoice(quick.mode);
   }, [quick?.mode, quick?.running]);
   const plan = quick?.plans?.[mode] ?? data?.plan;
-  const timeline =
-    quick?.mode === mode && quick.timeline?.length ? quick.timeline : quick?.plans?.[mode]?.timeline;
+  const planned = quick?.plans?.[mode]?.timeline;
+  const previous = quick?.mode === mode ? quick.timeline : undefined;
+  const matchesPlan =
+    planned &&
+    previous &&
+    planned.length === previous.length &&
+    planned.every((row, index) => {
+      const last = previous[index];
+      return (
+        row.suite === last.suite &&
+        row.cases.length === last.cases.length &&
+        row.cases.every((item, i) => item.testId === last.cases[i].testId)
+      );
+    });
+  const timeline = previous?.length && (quick?.running || !planned || matchesPlan) ? previous : planned;
   const functionalCases = new Set(quick?.plans?.selfCheck?.caseIds);
   const businessCases = new Set(quick?.plans?.business?.caseIds);
   const groups = [
@@ -173,6 +207,9 @@ export function TestPanel({
               </div>
             </div>
             <div className="test-tools">
+              <button disabled={state.busy || quick.running} onClick={() => send('tests.chooseBusiness')}>
+                选择业务套件
+              </button>
               {quick.report && <button onClick={() => send('tests.report')}>查看报告</button>}
               <button className="primary" disabled={blocked} onClick={() => send('tests.quick', { mode })}>
                 {quick.running ? (
@@ -227,6 +264,13 @@ export function TestPanel({
             {connected && !quick.running
               ? '请先断开当前 VM，再启动独立回归。'
               : (quick.mode ? modeNames[quick.mode] + ' · ' : '') + quick.message}
+            {quick.mode === mode &&
+              (quick.durationMs !== undefined || (quick.running && quick.startedAt !== undefined)) && (
+                <>
+                  {' '}
+                  · 总耗时 <Elapsed timing={quick} />
+                </>
+              )}
           </div>
         </section>
       )}
@@ -386,7 +430,7 @@ export function TestPanel({
             </button>
           )}
           <p className="muted">
-            运行 {run.runId} · {run.durationMs ?? 0} ms ·{' '}
+            运行 {run.runId} · <Elapsed timing={run} /> ·{' '}
             {run.assertions.filter((item) => item.status === 'passed').length}/{run.assertions.length}{' '}
             项断言通过
           </p>
@@ -404,7 +448,7 @@ export function TestPanel({
                 <div>
                   <strong>{step.path}</strong>
                   <span>
-                    {labels[step.status] ?? step.status} · {step.durationMs ?? 0} ms
+                    {labels[step.status] ?? step.status} · <Elapsed timing={step} />
                   </span>
                 </div>
                 <small className="muted">

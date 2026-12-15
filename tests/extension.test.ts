@@ -3441,89 +3441,94 @@ describe('runtime target routing through production Host and authenticated MCP I
       }
     });
   });
-  it('releases expired temporary ownership without restoring capture or replaying UI on the replacement VM', async () => {
-    await withTargets(async ({ vm, call, capture, describe }: any) => {
-      const { AutomationController } = await import('../src/automation/controller');
-      const { TestNetworkObserver } = await import('../src/testing/network');
-      let enter!: () => void;
-      let resume!: () => void;
-      const entered = new Promise<void>((resolve) => {
-        enter = resolve;
-      });
-      const gate = new Promise<void>((resolve) => {
-        resume = resolve;
-      });
-      const baseline = vi.spyOn(TestNetworkObserver.prototype, 'baseline').mockResolvedValue({
-        at: Date.now(),
-        httpIds: [],
-        wsIds: [],
-      });
-      const action = vi
-        .spyOn(AutomationController.prototype, 'executeWorkflow')
-        .mockImplementation(async () => {
-          enter();
-          await gate;
-          return { ok: true };
+  it.each(['wait_for_widget', 'tap'])(
+    'releases expired ownership during %s without restoring capture or replaying UI on the replacement VM',
+    async (phase) => {
+      const expectedTaps = phase === 'tap' ? 1 : 0;
+      await withTargets(async ({ vm, call, capture, describe }: any) => {
+        const { AutomationController } = await import('../src/automation/controller');
+        const { TestNetworkObserver } = await import('../src/testing/network');
+        let enter!: () => void;
+        let resume!: () => void;
+        const entered = new Promise<void>((resolve) => {
+          enter = resolve;
         });
-      try {
-        await writeScenes({
-          version: 1,
-          activeSceneId: null,
-          scenes: [
-            {
-              id: 'operations',
-              name: 'Operations',
-              httpRules: [],
-              wsRules: [],
-              targets: { confirm: { source: 'flutter', key: 'confirm' } },
-              actions: [
-                { id: 'submit', name: 'Submit', steps: [{ id: 'tap', type: 'tap', target: 'confirm' }] },
-              ],
-            },
-          ],
+        const gate = new Promise<void>((resolve) => {
+          resume = resolve;
         });
-        await message('project.reload');
-        await writeFile(
-          join(fake.workspace, '.flutter-pilot', 'tests.json'),
-          JSON.stringify({
-            version: 2,
-            tests: [
+        const baseline = vi.spyOn(TestNetworkObserver.prototype, 'baseline').mockResolvedValue({
+          at: Date.now(),
+          httpIds: [],
+          wsIds: [],
+        });
+        const action = vi
+          .spyOn(AutomationController.prototype, 'executeWorkflow')
+          .mockImplementation(async (_, tool) => {
+            if (tool !== phase) return { ok: true };
+            enter();
+            await gate;
+            return { ok: true };
+          });
+        try {
+          await writeScenes({
+            version: 1,
+            activeSceneId: null,
+            scenes: [
               {
-                id: 'expired',
-                name: 'Expired target',
-                action: { sceneId: 'operations', actionId: 'submit' },
-
-                expect: { ui: [{ id: 'visible', selector: { key: 'result' }, state: 'visible' }] },
+                id: 'operations',
+                name: 'Operations',
+                httpRules: [],
+                wsRules: [],
+                targets: { confirm: { source: 'flutter', key: 'confirm' } },
+                actions: [
+                  { id: 'submit', name: 'Submit', steps: [{ id: 'tap', type: 'tap', target: 'confirm' }] },
+                ],
               },
             ],
-          }),
-        );
-        const started = await call('run_test', { testId: 'expired' });
-        await entered;
-        const before = capture.mock.calls.length;
-        vm.client.emit('disconnected');
-        vm.state.status = 'connected';
-        resume();
-        await vi.waitFor(async () => {
-          const result = await call('get_test_run', { runId: started.runId });
-          expect(result.run.status).not.toBe('running');
-          expect(result.run.cleanup.status).toBe('failed');
-        });
-        expect(capture.mock.calls).toHaveLength(before);
-        expect(action.mock.calls.filter(([, tool]) => tool === 'tap')).toHaveLength(1);
-        expect(latest().state.tests).toMatchObject({ locked: false, cleanupPending: [] });
-        const target = (await describe()).runtimeTargets.find((t: any) => t.kind === 'flutter');
-        await call('deactivate_scene', {
-          target: { runtimeId: target.runtimeId, generation: target.generation },
-        });
-        expect(action.mock.calls.filter(([, tool]) => tool === 'tap')).toHaveLength(1);
-      } finally {
-        resume?.();
-        baseline.mockRestore();
-        action.mockRestore();
-      }
-    });
-  });
+          });
+          await message('project.reload');
+          await writeFile(
+            join(fake.workspace, '.flutter-pilot', 'tests.json'),
+            JSON.stringify({
+              version: 2,
+              tests: [
+                {
+                  id: 'expired',
+                  name: 'Expired target',
+                  action: { sceneId: 'operations', actionId: 'submit' },
+
+                  expect: { ui: [{ id: 'visible', selector: { key: 'result' }, state: 'visible' }] },
+                },
+              ],
+            }),
+          );
+          const started = await call('run_test', { testId: 'expired' });
+          await entered;
+          const before = capture.mock.calls.length;
+          vm.client.emit('disconnected');
+          vm.state.status = 'connected';
+          resume();
+          await vi.waitFor(async () => {
+            const result = await call('get_test_run', { runId: started.runId });
+            expect(result.run.status).not.toBe('running');
+            expect(result.run.cleanup.status).toBe('failed');
+          });
+          expect(capture.mock.calls).toHaveLength(before);
+          expect(action.mock.calls.filter(([, tool]) => tool === 'tap')).toHaveLength(expectedTaps);
+          expect(latest().state.tests).toMatchObject({ locked: false, cleanupPending: [] });
+          const target = (await describe()).runtimeTargets.find((t: any) => t.kind === 'flutter');
+          await call('deactivate_scene', {
+            target: { runtimeId: target.runtimeId, generation: target.generation },
+          });
+          expect(action.mock.calls.filter(([, tool]) => tool === 'tap')).toHaveLength(expectedTaps);
+        } finally {
+          resume?.();
+          baseline.mockRestore();
+          action.mockRestore();
+        }
+      });
+    },
+  );
   it('reports proxy WS as unsupported without exposing the connected VM WS state', async () => {
     await withTargets(async ({ vm, call, flutter, proxy }: any) => {
       vm.websocket.state.captureEnabled = true;
