@@ -43,5 +43,17 @@
     "ancestor": {
       "key": "order.confirmation"
     }
+  },
+  "historyPages": {
+    "source": "flutter",
+    "key": "history.pages"
+  },
+  "statementList": {
+    "source": "flutter",
+    "key": "history.statements.list"
+  },
+  "statementRow": {
+    "source": "flutter",
+    "key": "history.statements.row.42"
   }
 }

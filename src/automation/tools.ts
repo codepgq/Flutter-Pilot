@@ -104,6 +104,21 @@ const targeted = (extra: z.ZodRawShape = {}, allowPoint = false) =>
 const simple = (extra: z.ZodRawShape = {}) =>
   z.object({ ...session, ...backend, ...timeout, ...extra }).strict();
 
+export const jumpFields = {
+  offset: z.union([z.number().finite(), z.enum(['min', 'max'])]).optional(),
+  pageIndex: z.number().int().nonnegative().safe().optional(),
+};
+
+export function validJump(args: Record<string, unknown>) {
+  if (args.offset === undefined && args.pageIndex === undefined) return true;
+  return (
+    (args.offset === undefined || args.pageIndex === undefined) &&
+    !['direction', 'distance', 'durationMs', 'targetKey', 'targetSelector', 'maxSteps', 'untilTarget'].some(
+      (field) => args[field] !== undefined,
+    )
+  );
+}
+
 export const automationMcpTools = {
   get_automation_status: {
     description: '只读检查私有 Appium 环境、设备及分项能力；不会下载或连接设备。',
@@ -245,15 +260,27 @@ export const automationMcpTools = {
   },
   scroll: {
     description:
-      '滚动唯一指定区域，可选择嵌套子区域、横向和速度；targetKey/targetSelector 用于有界查找，不自动选择其他列表。',
+      '滚动唯一指定区域。Flutter Key 可用 offset（逻辑像素、min 或 max）或 pageIndex（从 0 开始的 TabBarView/PageView 页码）无动画定位，二选一，不能混用手势或查找参数。手势模式支持方向和速度，targetKey/targetSelector 用于有界查找。',
     schema: targeted({
       ...duration,
+      ...jumpFields,
       direction: z.enum(['up', 'down', 'left', 'right']).optional(),
       distance: z.number().finite().min(1).max(2000).optional(),
       targetKey: key.optional(),
       targetSelector: uiSelectorSchema.optional(),
       maxSteps: z.number().int().min(1).max(30).optional(),
     }).superRefine((a: any, c) => {
+      if (a.offset !== undefined || a.pageIndex !== undefined) {
+        if (
+          !validJump(a) ||
+          a.backend === 'device' ||
+          (a.key === undefined && (a.selector?.source !== 'flutter' || a.selector.key === undefined))
+        )
+          c.addIssue({
+            code: 'custom',
+            message: '无动画定位仅支持 Flutter Key，offset、pageIndex 与手势或查找参数互斥。',
+          });
+      }
       if (a.targetKey !== undefined && a.targetSelector !== undefined)
         c.addIssue({ code: 'custom', message: '只使用一种滚动目标。' });
     }),

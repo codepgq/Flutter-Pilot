@@ -333,7 +333,10 @@ export class WorkflowController {
         let dispatched = false;
         try {
           const selector = item.args.selector as Selector | undefined;
-          if (selector?.source === 'flutter' && (item.tool === 'tap' || item.tool === 'enter_text')) {
+          if (
+            selector?.source === 'flutter' &&
+            (item.tool === 'tap' || item.tool === 'enter_text' || item.tool === 'scroll')
+          ) {
             result = await this.host.execute(
               run.runId,
               'wait_for_widget',

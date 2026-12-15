@@ -311,6 +311,7 @@ auto 在设备连接后使用设备输入；失败不会换通道重放。device
 | `get_test_run` / `cancel_test_run`                 | 查询或取消测试；只有 passed 表示测试通过                                          |
 | `get_ui_snapshot`                                  | 获取有界的已挂载 UI 结构                                                          |
 | `find_widget`                                      | 按 Key 查询目标                                                                   |
+| `scroll` 无动画定位 | Flutter 稳定 Key 配 `offset:240`、`offset:"max"` 或 `pageIndex:2`，三选一。参见 [Scene 示例](workflows.md#flutter-无动画定位) |
 | `tap` / `enter_text` / `scroll`                    | 点击、替换输入内容、滚动                                                          |
 | `get_keyboard_state` / `hide_keyboard`             | 查询键盘状态或收起并确认稳定隐藏；之后再等待和点击目标                            |
 | `wait_for_widget`                                  | 等待出现、消失或可操作                                                            |

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { automationMcpTools, uiSelectorSchema } from '../automation/tools';
+import { automationMcpTools, jumpFields, uiSelectorSchema, validJump } from '../automation/tools';
 import type { Backend, Selector } from '../automation/model';
 import type { Scene, SceneDocument } from '../scene-model';
 import { webUiTools } from '../browser/ui-schema';
@@ -47,6 +47,7 @@ const step = z.discriminatedUnion('type', [
     .object({
       id: name,
       type: z.literal('scroll'),
+      ...jumpFields,
       target: name,
       untilTarget: name.optional(),
       timeoutMs: timeout,
@@ -196,6 +197,11 @@ export function validateSceneActions(doc: SceneDocument): SceneDocument {
           const targets = scene.targets ?? {};
           if (!own(targets, item.target)) invalid(`目标不存在：${scene.id}/${value.id}/${item.target}`);
           validateTemplates(targets[item.target], value.inputs ?? {});
+          if (item.type === 'scroll' && (item.offset !== undefined || item.pageIndex !== undefined)) {
+            const container = targets[item.target];
+            if (!validJump(item) || container.source !== 'flutter' || container.key === undefined)
+              invalid('无动画定位须使用 Flutter Key，不能混用偏移、页码、手势和查找参数。');
+          }
           if (item.type === 'scroll' && item.untilTarget) {
             if (!own(targets, item.untilTarget))
               invalid(`滚动目标不存在：${scene.id}/${value.id}/${item.untilTarget}`);

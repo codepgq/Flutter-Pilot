@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { VmRpc } from './client';
 import { dartLiteral } from './injection';
-import { uiSelectorSchema } from '../automation/tools';
+import { uiSelectorSchema, jumpFields, validJump } from '../automation/tools';
 import { validateTracks } from '../automation/gestures';
 
 export interface UiResult {
@@ -168,6 +168,15 @@ export class VmUiController {
     }
     if (tool === 'enter_text' && (typeof args.text !== 'string' || args.text.length > 16384))
       return failure('INVALID_ARGUMENT', '输入文本必须为字符串，且不超过 16384 个字符。');
+    if (tool === 'scroll' && (args.offset !== undefined || args.pageIndex !== undefined)) {
+      if (
+        !validJump(args) ||
+        !jumpFields.offset.safeParse(args.offset).success ||
+        !jumpFields.pageIndex.safeParse(args.pageIndex).success ||
+        (!validKey(args.key) && (args.selector as { key?: unknown } | undefined)?.key === undefined)
+      )
+        return failure('INVALID_ARGUMENT', '无动画定位需要有效 Key 和唯一的 offset 或 pageIndex。');
+    }
     if (
       tool === 'scroll' &&
       (!['up', 'down', 'left', 'right'].includes(String(args.direction ?? 'down')) ||

@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 const here = fileURLToPath(new URL('../', import.meta.url));
 const api = () => createRequire(import.meta.url)('../dist/debug-runner.cjs');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const casesafe = /^(?:[1-9]\d?|100)(?:\.html|\.jsonl?|\.evidence\.json|\.screen-[1-6]\.png)$/;
+const casesafe = /^(?:[1-9]\d{0,3}|10000)(?:\.html|\.jsonl?|\.evidence\.json|\.screen-[1-6]\.png)$/;
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
@@ -26,6 +26,7 @@ const { positionals, values } = parseArgs({
     'queue-worker': { type: 'boolean' },
     position: { type: 'string' },
     reports: { type: 'string' },
+    suites: { type: 'string' },
     suite: { type: 'string' },
     test: { type: 'string' },
     device: { type: 'string' },
@@ -85,7 +86,17 @@ const stopServer = async (server) => {
   server.closeAllConnections();
   await new Promise((done) => server.close(done));
 };
-const launch = (id, signal, onChange, selection = { suite: values.suite, testId: values.test }, onControl) =>
+const launch = (
+  id,
+  signal,
+  onChange,
+  selection = {
+    suiteIds: values.suites === undefined ? undefined : JSON.parse(values.suites),
+    suite: values.suite,
+    testId: values.test,
+  },
+  onControl,
+) =>
   api().runDebugSuite({
     workspace,
     ...selection,
@@ -140,7 +151,7 @@ async function main() {
       throw new Error('该报告没有可校验的恢复元数据。');
     const { matches, configHash } = await api().verifyDebugDefinition(
       workspace,
-      { suite: saved.suiteId, testId: saved.testId },
+      { suiteIds: saved.suiteIds, suite: saved.suiteId, testId: saved.testId },
       saved.configHash,
     );
     console.log(JSON.stringify({ matches, configHash, sourceRevision: saved.sourceRevision }, null, 2));
@@ -236,6 +247,7 @@ async function main() {
         });
       const result = await api().enqueueDebugBatch(center, {
         continueOnError: values['continue-on-error'],
+        suiteIds: values.suites === undefined ? undefined : JSON.parse(values.suites),
         suiteId: values.suite,
         testId: values.test,
         deviceId: values.device,
@@ -411,6 +423,7 @@ async function main() {
               '--batch-id',
               id,
               ...(selection.continueOnError ? ['--continue-on-error'] : []),
+              ...(selection.suiteIds ? ['--suites', JSON.stringify(selection.suiteIds)] : []),
               ...(selection.suite ? ['--suite', selection.suite] : []),
               ...(selection.testId ? ['--test', selection.testId] : []),
               ...((selection.deviceId ?? values.device)
@@ -687,9 +700,9 @@ async function main() {
               let body = '';
               for await (const chunk of req) {
                 body += chunk.toString();
-                if (Buffer.byteLength(body) > 4096) return json(res, 413, { error: '参数超过容量上限。' });
+                if (Buffer.byteLength(body) > 16384) return json(res, 413, { error: '参数超过容量上限。' });
               }
-              const { suiteId, testId, deviceId, continueOnError } = JSON.parse(body);
+              const { suiteIds, suiteId, testId, deviceId, continueOnError } = JSON.parse(body);
               if (
                 [suiteId, testId].some(
                   (value) =>
@@ -700,7 +713,13 @@ async function main() {
                   (typeof deviceId !== 'string' || !/^[\w.:-]{1,256}$/.test(deviceId)))
               )
                 return json(res, 400, { error: '套件、用例或设备 ID 无效。' });
-              selection = { suite: suiteId, testId, deviceId, continueOnError: continueOnError === true };
+              selection = {
+                suiteIds,
+                suite: suiteId,
+                testId,
+                deviceId,
+                continueOnError: continueOnError === true,
+              };
             } else {
               selection =
                 match[1] === 'suite'

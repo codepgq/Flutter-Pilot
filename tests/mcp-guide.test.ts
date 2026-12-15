@@ -351,6 +351,18 @@ describe('Agent usage guide contracts', () => {
     expect(keyboard.arguments).not.toHaveProperty('target');
   });
 
+  it('validates instant Flutter jumps in the offline guide and rejects incompatible routes', () => {
+    const examples = getUsageGuide('ui').examples as { tool: string; arguments: Record<string, unknown> }[];
+    const jumps = examples.filter(
+      (x) => x.tool === 'scroll' && ('pageIndex' in x.arguments || 'offset' in x.arguments),
+    );
+    expect(jumps).toHaveLength(2);
+    for (const example of jumps) {
+      expect(parseTool('scroll', example.arguments)).toMatchObject(example.arguments);
+      for (const extra of [{ backend: 'device' }, { distance: 1 }, { maxSteps: 1 }, { targetKey: 'row' }])
+        expect(() => parseTool('scroll', { ...example.arguments, ...extra })).toThrow();
+    }
+  });
   it('makes wait failures discoverable through direct, Scene and Test Case prompts', () => {
     for (const name of ['wait_for_widget', 'get_scene_action_run', 'get_test_run']) {
       const text = getMcpPrompt(name).messages[0].content.text;

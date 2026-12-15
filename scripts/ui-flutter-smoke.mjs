@@ -57,6 +57,7 @@ class _FixtureState extends State<Fixture> {
    Expanded(child: ListView.builder(key: const ValueKey('case-list-left'), itemCount: 50, itemExtent: 40, itemBuilder: (context, index) => Text('L$index', key: ValueKey('left.$index')))),
    Expanded(child: ListView.builder(key: const ValueKey('case-list-right'), itemCount: 5000, itemExtent: 40, itemBuilder: (context, index) => Text('R$index', key: ValueKey('right.$index')))),
   ])),
+  SizedBox(height: 100, child: PageView(key: const ValueKey('pages'), children: const [Text('First'), Text('Second', key: ValueKey('second'))])),
  ])));
  return Scaffold(body: SafeArea(child: Column(children: [
   Text('taps:$taps', key: const ValueKey('status')),
@@ -155,6 +156,11 @@ const ui = new VmUiController(client, { templatePath: join(root, 'resources/vm/u
 let passed = 0;
 const key = (value) => ({ type: typeof value === 'string' ? 'string' : 'int', value });
 const invoke = async (tool, args = {}) => ui.execute(tool, args);
+const waitForTaps = (count) =>
+  waitFor(async () => {
+    const current = await invoke('find_widget', { key: key('status'), afterFrame: true, timeoutMs: 5000 });
+    return current.widget?.text === 'taps:' + count && current;
+  }, 5000);
 const check = (condition, label) => {
   assert.ok(condition, label);
   passed++;
@@ -207,13 +213,8 @@ try {
   );
   check((await invoke('tap', { key: key('covered') })).code === 'NOT_HIT_TESTABLE', 'obscured button');
   check((await invoke('tap', { key: key('submit') })).ok, 'pointer click');
-  result = await invoke('find_widget', {
-    key: key('status'),
-    afterFrame: true,
-    settle: true,
-    timeoutMs: 5000,
-  });
-  check(result.widget.text === 'taps:1', 'settle waits through 20 scheduled frames for one tap');
+  result = await waitForTaps(1);
+  check(result.widget.text === 'taps:1', 'one tap updates status after 20 scheduled frames');
   result = await invoke('enter_text', { key: key('input'), text: '中文ABCDEF' });
   console.log('input', result);
   check(result.ok && result.formatted === true, 'text formatter respected');
@@ -314,12 +315,7 @@ try {
     concurrent.every((x) => x.ok),
     'serialized concurrent actions',
   );
-  result = await invoke('find_widget', {
-    key: key('status'),
-    afterFrame: true,
-    settle: true,
-    timeoutMs: 5000,
-  });
+  result = await waitForTaps(3);
   check(result.widget.text === 'taps:3', 'concurrent clicks execute once');
   await machine('app.restart', { appId, fullRestart: false, pause: false });
   check((await invoke('find_widget', { key: key('submit') })).ok, 'hot reload fresh lookup');
@@ -376,6 +372,11 @@ try {
     (await invoke('scroll', { key: key('case-list-left'), direction: 'down', distance: 120 })).ok,
     'explicit list Key scrolls uniquely',
   );
+  const listJump = await invoke('scroll', { key: key('case-list-left'), offset: 800 });
+  check(listJump.ok && listJump.offset === 800, 'list jumps to logical offset');
+  const pageJump = await invoke('scroll', { key: key('pages'), pageIndex: 1 });
+  check(pageJump.ok && pageJump.pageIndex === 1, 'PageView jumps to second page');
+  check((await invoke('find_widget', { key: key('second') })).widget?.visible, 'second page visible');
   check((await hash()) === before, 'fixture source unchanged during VM operations');
   await mkdir(join(root, 'artifacts'), { recursive: true });
   await writeFile(

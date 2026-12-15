@@ -625,6 +625,7 @@ async function save(file: string, value: string) {
   }
 }
 export interface DebugCaseReport {
+  suiteId?: string;
   testId: string;
   status: TestRun['status'] | 'skipped';
   generation?: number;
@@ -657,6 +658,7 @@ export interface DebugBatchReport {
   status: 'running' | 'passed' | 'failed' | 'error' | 'uncertain' | 'cancelled';
   startedAt: number;
   suiteId?: string;
+  suiteIds?: string[];
   activeIndex?: number;
   finishedAt?: number;
   device: string;
@@ -679,14 +681,33 @@ export interface DebugBatchReport {
 export function debugSelection(
   config: Awaited<ReturnType<typeof readDebugProject>>['config'],
   tests: Awaited<ReturnType<typeof readDebugProject>>['tests'],
-  selection: { suite?: string; testId?: string },
+  selection: { suiteIds?: string[]; suite?: string; testId?: string },
 ) {
   const asCase = (item: (typeof config.suites)[number]['cases'][number], commonScenes: string[] = []) => ({
     ...(typeof item === 'string'
       ? { testId: item, delayMs: 0, permissions: {}, systemPermission: undefined }
       : { ...item, systemPermission: item.systemPermission }),
     commonScenes,
+    ...(selection.suite ? { suiteId: selection.suite } : {}),
   });
+  if (selection.suiteIds !== undefined) {
+    const ids = selection.suiteIds;
+    if (
+      selection.suite ||
+      selection.testId ||
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.length > 100 ||
+      new Set(ids).size !== ids.length
+    )
+      throw new TestError('INVALID_SUITE', '批次套件列表无效。');
+    const cases = ids.flatMap((id) => {
+      const saved = config.suites.find((s) => s.id === id);
+      if (!saved) throw new TestError('INVALID_SUITE', '指定套件不存在。');
+      return saved.cases.map((item) => ({ ...asCase(item, saved.commonScenes), suiteId: id }));
+    });
+    return { suite: undefined, cases };
+  }
   const testId = selection.testId;
   let suite = config.suites.find(({ id }) => id === selection.suite);
   if ((selection.suite && !suite) || (testId && !tests.tests.some(({ id }) => id === testId)))
@@ -756,7 +777,7 @@ export async function freezeDebugDefinition(
 
 export async function verifyDebugDefinition(
   workspace: string,
-  selection: { suite?: string; testId?: string },
+  selection: { suiteIds?: string[]; suite?: string; testId?: string },
   expected: string,
 ) {
   const project = await readDebugProject(workspace);
@@ -782,6 +803,7 @@ async function projectFlutter(root: string) {
 export async function runDebugSuite(options: {
   continueOnError?: boolean;
   workspace: string;
+  suiteIds?: string[];
   suite?: string;
   testId?: string;
   reportDir: string;
@@ -814,12 +836,14 @@ export async function runDebugSuite(options: {
     coldStarts: 0,
     projectKey: hash(root),
     suiteId: suite?.id,
+    suiteIds: options.suiteIds,
     configHash: createHash('sha256').update(text({ config, tests })).digest('hex'),
-    cases: cases.map(({ testId, permissions }) => ({
+    cases: cases.map(({ testId, permissions, suiteId }) => ({
+      suiteId,
       testId,
       status: 'skipped',
       occurrence: randomUUID(),
-      contextHash: executionContextHash(config, suite?.id, testId),
+      contextHash: executionContextHash(config, suiteId ?? suite?.id, testId),
       caseHash: hash(JSON.stringify(tests.tests.find((test) => test.id === testId))),
       permissionFixture: permissions,
     })),
@@ -1037,6 +1061,9 @@ export async function runDebugSuite(options: {
     });
     if (!['preparing', 'adapter_ready'].includes(result.state))
       throw new TestError('BOOTSTRAP_REFUSED', '测试入口未接受本轮环境。');
+    // Queue anchor installation while the host prepares its adapters and mounts the app.
+    // The first UI command joins the same queue and validates the current isolate.
+    void ui.probe();
     while (!until.aborted) {
       const state = await bootstrapCall('status');
       until.throwIfAborted();
@@ -1442,14 +1469,14 @@ export async function runDebugSuite(options: {
           '独立 HTTP 仅支持直接 Mock 响应，不支持外发、重定向或断点。',
         );
     }
-    for (const item of selected) {
+    for (const used of cases) {
+      const item = selected.find((test) => test.id === used.testId)!;
       for (const { selector } of [
         ...(item.expect.ui ?? []),
         ...(item.outcomes ?? []).flatMap(({ ui }) => ui ?? []),
       ])
         if (selector.source !== 'flutter' || selector.key === undefined)
           throw new TestError('INVALID_SELECTOR', `用例 ${item.id} 的 UI 断言须使用明确的 Flutter Key。`);
-      const used = cases.find(({ testId }) => testId === item.id)!;
       const layers = [
         ...new Set([...config.commonScenes, ...used.commonScenes, ...(item.sceneId ? [item.sceneId] : [])]),
       ];
@@ -1582,6 +1609,7 @@ export async function runDebugSuite(options: {
             : undefined,
         testDocumentVersion: tests.version,
         suiteId: suite?.id,
+        suiteIds: options.suiteIds,
         testId: options.testId,
         entry: config.entry,
         commonScenes: config.commonScenes,

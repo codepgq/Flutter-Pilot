@@ -1,3 +1,4 @@
+import { instantPositionGuide } from '../automation/prompts';
 import type { GuideTopic } from './guide';
 import type { McpToolName } from './tools';
 
@@ -126,7 +127,17 @@ export const capabilityRoutes = [
   {
     id: 'ui',
     title: 'Widget 定位、交互与 Key 诊断',
-    requests: ['找控件', '点击按钮', '滚动列表', '拖拽', '缩放', '等待页面', '检查 Key'],
+    requests: [
+      '找控件',
+      '点击按钮',
+      '滚动列表',
+      '无动画定位',
+      '切换 Tab',
+      '拖拽',
+      '缩放',
+      '等待页面',
+      '检查 Key',
+    ],
     tools: [
       'get_ui_snapshot',
       'find_widget',
@@ -145,6 +156,7 @@ export const capabilityRoutes = [
     prompt: 'flutter_ui',
     topics: ['ui'],
     workflow:
+      instantPositionGuide +
       '重复流程先复用已有 Scene action；缺少操作或定位失效时才读取结构、确认真实稳定 Key。backend=flutter 可独立使用 VM；按实际指针交互，禁用或遮挡不绕过。等待失败先读 diagnostics 的实际选择器与最后状态。',
   },
   {

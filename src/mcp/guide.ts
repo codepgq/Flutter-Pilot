@@ -1,4 +1,4 @@
-import { automationGuide } from '../automation/prompts';
+import { automationGuide, instantPositionGuide } from '../automation/prompts';
 import { capabilityRoutes, describeCapabilityRoutes } from './capabilities';
 import savedScenesExample from '../../resources/example.scenes.json';
 import testExample from '../../resources/example.tests.json';
@@ -386,6 +386,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
   },
   ui: {
     ...automationGuide(),
+    instantPosition: instantPositionGuide,
     screenshots:
       '仅截图直接按 screenshot 指南 / app_screenshot Prompt 调用 take_screenshot，无需先查 Key、Scene 或网络；普通 Flutter App 截图无需 Appium，系统 UI 截图才需要设备通道。',
     waitDiagnostics: {
@@ -447,14 +448,15 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
         targets:
           '目标名称到稳定组合 Selector 的字典，如 {priceInput:{source:"flutter",key:"order.price"},confirm:{key:"confirm",ancestor:{key:"dialog"}}}；steps[].target 引用字典名称，编译后自动按真实 Key 精确匹配当前挂载控件，无需额外 find_widget。每步重新定位，重复、禁用或遮挡不绕过。每个操作只绑定实际使用的 targets，互不要求对方输入。原生目标可显式 source=device。禁用 ref 与 point。示例 Key 必须替换为源码中已验证的真实 Key。',
         steps:
-          '每步必须有唯一 id 和 type。type 仅允许 tap、enter_text、hide_keyboard、wait_for_widget、scroll、call；需要控件的步骤通过 target 引用 targets 中的名称。hide_keyboard 不需要 target，沿用运行输入通道，用于输入后显式收起键盘再等待并点击按钮。显式 source:flutter 的 tap、enter_text 在操作前等待 endOfFrame 和 hasScheduledFrame 为 false，再检查目标。持续动画可能导致超时，异步业务结果用 wait_for_widget 等待具体状态。',
+          '每步必须有唯一 id 和 type。type 仅允许 tap、enter_text、hide_keyboard、wait_for_widget、scroll、call；需要控件的步骤通过 target 引用 targets 中的名称。hide_keyboard 不需要 target，沿用运行输入通道，用于输入后显式收起键盘再等待并点击按钮。显式 source:flutter 的 tap、enter_text、scroll 在操作前通过 endOfFrame 连续检查目标位置、尺寸和可交互状态，异步业务结果用 wait_for_widget 等待具体状态。',
         tap: '{id,type:"tap",target,timeoutMs?}；点击一次，不自动重试。',
         enter_text:
           '{id,type:"enter_text",target,text,timeoutMs?}；text 可为 ${inputs.price}，替换输入内容。',
         wait_for_widget:
           '{id,type:"wait_for_widget",target,state?,text?,timeoutMs?}；state 为 present/absent/visible/enabled/actionable/text_equals/text_contains/text_changed，文字条件必须有 text。',
         scroll:
-          '{id,type:"scroll",target,untilTarget?,direction?,distance?,durationMs?,maxSteps?,timeoutMs?}；target 为容器，untilTarget 为同一 targets 中的滚动查找目标。',
+          '{id,type:"scroll",target,offset?,pageIndex?,untilTarget?,direction?,distance?,durationMs?,maxSteps?,timeoutMs?}；target 为容器，untilTarget 为同一 targets 中的滚动查找目标。' +
+          instantPositionGuide,
         call: '{id,type:"call",sceneId?,actionId,inputs?}；省略 sceneId 引用同 Scene。跨 Scene 仅复用操作，不切换 Mock；inputs 显式映射参数，如 {price:"${inputs.price}"}，预检引用、参数、循环和展开限额。',
         limits:
           'Scene 单资源最多16 MiB，每操作最多500步；无全库1000 Scene / 5000步骤限制；嵌套最多16层，一次展开最多1000动作。timeoutMs 为100..30000，maxSteps 为1..30。',

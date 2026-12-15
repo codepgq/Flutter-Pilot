@@ -228,9 +228,19 @@
   }
   bool actionHit(Element e, Element? owner, dynamic box, dynamic point) => hit(e, box, point) &&
       (owner == null || (!ancestorOf(owner, e) && !pointerTap(owner)) || hit(owner, boxFor(owner), point));
-  Map<String, dynamic> describe(Element e) {
+  Map<String, dynamic> describe(Element e, {bool settleOnly = false}) {
     final box = boxFor(e);
     final point = box == null ? null : box.localToGlobal(box.size.center(Offset.zero));
+    final target = actionTarget(e);
+    final isEnabled = actionEnabled(e, target);
+    final interaction = <String, dynamic>{
+      'enabled': isEnabled,
+      'actionable': target != null && isEnabled && point != null && actionHit(e, target, box, point),
+      'visible': point != null && hit(e, box, point),
+      if (box != null) 'bounds': {'x': box.localToGlobal(Offset.zero).dx, 'y': box.localToGlobal(Offset.zero).dy, 'width': box.size.width, 'height': box.size.height},
+    };
+    // Internal readiness checks only consume hit testing and geometry.
+    if (settleOnly) return interaction;
     dynamic location;
     try { location = locationFor(e); } catch (_) {}
     // A keyed design-system text wrapper may render Text or RichText directly.
@@ -242,8 +252,6 @@
       if (stable(parent.widget.key)) path.insert(0, keyData(parent.widget.key));
       return path.length < 24;
     });
-    final target = actionTarget(e);
-    final isEnabled = actionEnabled(e, target);
     final inputs = tree(e).where((child) => child.widget is EditableText).toList();
     final input = inputs.length == 1 ? inputs.single.widget as EditableText : null;
     dynamic inputBounds;
@@ -273,22 +281,16 @@
         selectionPoint = {'x': point.dx, 'y': point.dy};
       }
     }
-    return {'type': e.widget.runtimeType.toString(), 'key': keyData(e.widget.key), 'ancestorKeys': path, 'enabled': isEnabled, 'actionable': target != null && isEnabled && point != null && actionHit(e, target, box, point), 'visible': point != null && hit(e, box, point), 'actions': [if (target != null) ...['tap', 'double_tap', 'long_press', 'drag', 'swipe', 'pinch', 'rotate_gesture'], if (tree(e).where((child) => child.widget is EditableText).length == 1) ...['enter_text', 'edit_text'], if (tree(e).where((child) => child.widget is Scrollable).length == 1) 'scroll'], if (semantics != null) 'semantics': semantics, if (location != null) 'source': location, if (text != null) 'text': text.length > 1024 ? text.substring(0, 1024) : text, if (selectionPoint != null) 'selectionPoint': selectionPoint, if (inputBounds != null) 'inputBounds': inputBounds, if (inputFieldBounds != null) 'inputFieldBounds': inputFieldBounds, if (input != null) ...{'textLength': input.controller.text.length, 'focused': input.focusNode.hasFocus, 'selection': {'start': input.controller.selection.start, 'end': input.controller.selection.end}}, if (e.widget is EditableText && (e.widget as EditableText).obscureText) 'obscured': true, if (box != null) 'bounds': {'x': box.localToGlobal(Offset.zero).dx, 'y': box.localToGlobal(Offset.zero).dy, 'width': box.size.width, 'height': box.size.height}};
+    return {'type': e.widget.runtimeType.toString(), 'key': keyData(e.widget.key), 'ancestorKeys': path, ...interaction, 'actions': [if (target != null) ...['tap', 'double_tap', 'long_press', 'drag', 'swipe', 'pinch', 'rotate_gesture'], if (tree(e).where((child) => child.widget is EditableText).length == 1) ...['enter_text', 'edit_text'], if (tree(e).where((child) => child.widget is Scrollable).length == 1) 'scroll'], if (semantics != null) 'semantics': semantics, if (location != null) 'source': location, if (text != null) 'text': text.length > 1024 ? text.substring(0, 1024) : text, if (selectionPoint != null) 'selectionPoint': selectionPoint, if (inputBounds != null) 'inputBounds': inputBounds, if (inputFieldBounds != null) 'inputFieldBounds': inputFieldBounds, if (input != null) ...{'textLength': input.controller.text.length, 'focused': input.focusNode.hasFocus, 'selection': {'start': input.controller.selection.start, 'end': input.controller.selection.end}}, if (e.widget is EditableText && (e.widget as EditableText).obscureText) 'obscured': true};
   }
   Future<void> frame() async {
     binding.scheduleFrame();
     await binding.endOfFrame.timeout(const Duration(milliseconds: 800), onTimeout: () {});
   }
-  Future<bool> waitForFrame(int budgetMs, bool settle) async {
-    final clock = Stopwatch()..start();
-    do {
-      final remaining = budgetMs - clock.elapsedMilliseconds;
-      if (remaining <= 0 || state['active'] != true) return false;
-      final completed = await binding.endOfFrame.then((_) => true)
-          .timeout(Duration(milliseconds: remaining), onTimeout: () => false);
-      if (!completed || clock.elapsedMilliseconds > budgetMs) return false;
-    } while (settle && binding.hasScheduledFrame);
-    return state['active'] == true;
+  Future<bool> waitForFrame(num budgetMs) async {
+    if (budgetMs < 1 || state['active'] != true) return false;
+    return binding.endOfFrame.then((_) => true)
+        .timeout(Duration(milliseconds: budgetMs.floor()), onTimeout: () => false);
   }
   Map<String, dynamic> geometry() {
     final views = binding.renderViews.toList();
@@ -517,15 +519,15 @@
       return {'ok': true, 'issues': issues, 'truncated': issues.length >= limit || all.length >= 10000, 'scope': 'mounted_onstage_tree'};
     }
     if (tool == 'find_widget' && args['afterFrame'] == true) {
-      final settled = await waitForFrame(args['timeoutMs'] ?? 5000, args['settle'] == true);
+      final settled = await waitForFrame(args['timeoutMs'] ?? 5000);
       if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
-      if (!settled) return fail('WAIT_TIMEOUT', 'Flutter 帧未完成或持续有动画调度新帧。');
+      if (!settled) return fail('WAIT_TIMEOUT', '等待 Flutter 渲染帧超时。');
     }
     if (tool == 'wait_for_widget') {
       final deadline = DateTime.now().add(Duration(milliseconds: args['timeoutMs'] ?? 5000));
       final condition = args['condition'] ?? args['state'] ?? 'present';
       while (state['active'] == true) {
-        if (!await waitForFrame(deadline.difference(DateTime.now()).inMilliseconds, false)) {
+        if (!await waitForFrame(deadline.difference(DateTime.now()).inMilliseconds)) {
           return fail('WAIT_TIMEOUT', '等待 Widget 渲染帧超时。');
         }
         final found = locate(args);
@@ -544,7 +546,7 @@
       if (scrollables.isEmpty) return fail('NOT_SCROLLABLE', '指定区域中没有滚动组件。');
       return {'ok': true, 'scrolling': scrollables.any((e) => ((e as StatefulElement).state as ScrollableState).position.isScrollingNotifier.value)};
     }
-    if (tool == 'find_widget') return {'ok': true, 'count': 1, 'widget': describe(element)};
+    if (tool == 'find_widget') return {'ok': true, 'count': 1, 'widget': describe(element, settleOnly: args['settle'] == true)};
     if (tool == 'tap') {
       final target = actionTarget(element);
       if (!actionEnabled(element, target)) return fail('NOT_ENABLED', '目标当前不可操作。');
@@ -558,6 +560,66 @@
         return measureInput(() => pointer(element));
       }
       return measureInput(() => pointer(target));
+    }
+    if (tool == 'scroll' && (args['offset'] != null || args['pageIndex'] != null)) {
+      final page = args['pageIndex'];
+      // A TabBarView can mount several lists. Only its own PageView drives the tabs.
+      final candidates = <Element>[];
+      void collect(Element node) {
+        if (node.widget is Scrollable) {
+          candidates.add(node);
+          return;
+        }
+        node.debugVisitOnstageChildren(collect);
+      }
+      collect(element);
+      if (candidates.isEmpty) return fail('NOT_SCROLLABLE', '目标没有可定位的滚动区域。');
+      if (candidates.length != 1) return fail('AMBIGUOUS_SCROLL_TARGET', '请为唯一滚动区域指定 Key。');
+      final region = candidates.single;
+      final box = boxFor(region);
+      if (!enabled(element) || !enabled(region)) return fail('NOT_ENABLED', '滚动区域已禁用。');
+      if (box == null || !hit(region, box, box.localToGlobal(box.size.center(Offset.zero)))) {
+        return fail('NOT_HIT_TESTABLE', '滚动区域不可见或被遮挡。');
+      }
+      final scrollState = (region as StatefulElement).state as ScrollableState;
+      final position = scrollState.position;
+      if (!position.hasContentDimensions || !position.hasPixels) return fail('NOT_READY', '滚动范围尚未确定。');
+      final dynamic controller = (region.widget as Scrollable).controller;
+      final requested = args['offset'];
+      final offset = requested == 'min' ? position.minScrollExtent : requested == 'max' ? position.maxScrollExtent : requested;
+      if (page != null) {
+        dynamic view;
+        region.visitAncestorElements((parent) {
+          if (parent.widget.runtimeType.toString() == 'PageView') view = parent.widget;
+          return view == null && parent != element;
+        });
+        if (view == null || controller == null || controller.positions.length != 1 || !identical(controller.position, position)) {
+          return fail('NOT_PAGE_VIEW', '需要独立的 PageView 或 TabBarView。');
+        }
+        final count = view.childrenDelegate.estimatedChildCount;
+        if (count == null || page < 0 || page >= count) return fail('PAGE_OUT_OF_RANGE', '页码超出已知分页范围。');
+      } else if (offset is! num || !offset.isFinite || offset < position.minScrollExtent || offset > position.maxScrollExtent) {
+        return fail('OFFSET_OUT_OF_RANGE', '偏移量超出当前滚动范围。');
+      }
+      return measureInput(() async {
+        if (page != null) {
+          controller.jumpToPage(page);
+        } else {
+          position.jumpTo(offset.toDouble());
+        }
+        final deadline = DateTime.now().add(Duration(milliseconds: args['timeoutMs'] ?? 5000));
+        var rendered = await waitForFrame(deadline.difference(DateTime.now()).inMilliseconds);
+        while (rendered && region.mounted && position.isScrollingNotifier.value) {
+          rendered = await waitForFrame(deadline.difference(DateTime.now()).inMilliseconds);
+        }
+        final current = locate(args);
+        if (!rendered || state['active'] != true || current.length != 1 || current.single != element ||
+            !region.mounted || scrollState.position != position || position.isScrollingNotifier.value ||
+            (page == null ? (position.pixels - offset).abs() > 0.01 : controller.page != page)) {
+          return {...fail('JUMP_UNCONFIRMED', '未确认目标位置，请检查页面。'), 'uncertain': true};
+        }
+        return {'ok': true, 'offset': position.pixels, if (page != null) 'pageIndex': page};
+      });
     }
     if (tool == 'scroll') {
       final scrollables = element.widget is Scrollable ? [element] : tree(element).where((e) => e.widget is Scrollable).toList();

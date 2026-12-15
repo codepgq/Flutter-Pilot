@@ -232,6 +232,11 @@ export class AutomationController {
     signal?: AbortSignal,
     workflow?: WorkflowOwnership,
   ): Promise<UiResult> {
+    if (tool === 'scroll' && (args.offset !== undefined || args.pageIndex !== undefined)) {
+      if (args.backend === 'device')
+        return Promise.resolve(fail('INVALID_ARGUMENT', '无动画定位需要 Flutter 通道。'));
+      args = { ...args, backend: 'flutter' };
+    }
     const operation = this.queue.then(async () => {
       if (this.disposed) return fail('SESSION_INVALIDATED', '设备自动化已关闭。');
       if (workflow) {
@@ -713,12 +718,13 @@ export class AutomationController {
     };
     const flutter = selector.source === 'flutter';
     let attempts = 0;
+    let previousBounds: string | undefined;
     while (true) {
       checkCancelled(signal);
       let result: UiResult;
       try {
         const query = flutter
-          ? { ...args, afterFrame: true, timeoutMs: Math.max(1, until - Date.now()) }
+          ? { ...args, afterFrame: true, timeoutMs: Math.max(1, Math.floor(until - Date.now())) }
           : args;
         result = await this.find(query, signal);
       } catch (error) {
@@ -760,7 +766,11 @@ export class AutomationController {
             (condition === 'present' ||
               (['visible', 'enabled', 'actionable'].includes(condition) && widget[condition] === true) ||
               textMatches === true);
-      if (matches && (!args.settle || widget.enabled === true) && Date.now() <= until)
+      const ready = matches && (!args.settle || widget.enabled === true);
+      const bounds = ready ? JSON.stringify(widget.bounds) : undefined;
+      const stable = !args.settle || bounds === previousBounds;
+      previousBounds = bounds;
+      if (ready && stable && Date.now() <= until)
         return success({ condition, ...(result.widget ? { widget: result.widget } : {}) });
       if (Date.now() >= until) {
         const target = selector.key !== undefined ? `Key ${JSON.stringify(selector.key)}` : '目标控件';

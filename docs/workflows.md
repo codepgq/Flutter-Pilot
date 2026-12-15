@@ -85,7 +85,7 @@ Mock 场景页的运行状态、场景列表、场景详情、UI 操作、HTTP �
 
 此处定位链为 `emailInput → targets.emailInput → Key("emailEntry.input")`。执行器自动在当前已挂载的 Flutter 控件树中精确匹配这个 Key 并操作，Agent 无需先调用 `find_widget` 或截图识别。源码中必须存在对应的真实 Key；上例仅展示 Scene 的操作字段。
 
-对于显式 `source:flutter` 的目标，`tap` 前自动等待可操作，`enter_text` 前等待可见且启用，两者都先通过 Flutter 的 `endOfFrame` 等待至少一帧，若 `hasScheduledFrame` 为真则继续等，直到没有已调度的新帧，再重新定位。持续动画可能使预等待超时。显式 `wait_for_widget` 每帧后检查目标条件，允许动画仍在运行。预等待默认最多 5 秒，可用该步的 `timeoutMs` 调整，实际操作单独使用该超时。等待超时即停。若原控件位置不变、仅内容异步刷新，仍需用 `wait_for_widget` 等待预期文字或加载标识消失。
+对于显式 `source:flutter` 的目标，`tap` 前自动等待可操作，`enter_text` 和 `scroll` 前等待可见且启用。每次通过 Flutter 的 `endOfFrame` 等待渲染后重新定位，连续两次满足条件且目标位置和尺寸一致时执行。其他区域可持续播放动画。显式 `wait_for_widget` 每帧后检查目标条件，允许动画仍在运行。预等待默认最多 5 秒，可用该步的 `timeoutMs` 调整，实际操作单独使用该超时。等待超时即停。若原控件位置不变、仅内容异步刷新，仍需用 `wait_for_widget` 等待预期文字或加载标识消失。
 
 每一步都会重新匹配当前控件，不能跨页面缓存 Widget 对象。`wait_for_widget` 负责等待目标挂载并达到指定状态；Key 重复、控件禁用或被遮挡时，执行器会等待或返回明确错误，不会改用其他控件继续点击。
 
@@ -95,7 +95,7 @@ Mock 场景页的运行状态、场景列表、场景详情、UI 操作、HTTP �
 | `enter_text`      | `id,type,target,text` | `timeoutMs`                                                    |
 | `hide_keyboard`   | `id,type`             | `timeoutMs`                                                    |
 | `wait_for_widget` | `id,type,target`      | `state,text,timeoutMs`                                         |
-| `scroll`          | `id,type,target`      | `untilTarget,direction,distance,durationMs,maxSteps,timeoutMs` |
+| `scroll`          | `id,type,target`      | `offset,pageIndex,untilTarget,direction,distance,durationMs,maxSteps,timeoutMs` |
 | `call`            | `id,type,actionId`    | `sceneId,inputs`                                               |
 
 `hide_keyboard` 不需要 `target`，沿用本次运行的输入通道。输入文字后，如果键盘会改变后续按钮的位置，可显式收起键盘，再等待按钮可操作后点击。收起键盘本身不会提交表单，仍应验证后续页面或请求。
@@ -103,6 +103,38 @@ Mock 场景页的运行状态、场景列表、场景详情、UI 操作、HTTP �
 `call.sceneId` 省略时引用当前 Scene；跨 Scene 引用 `{id:"submit",type:"call",sceneId:"common_operations",actionId:"submit_order",inputs:{price:"${inputs.price}"}}` 只复用操作，不切换 Mock。参数必须显式映射。定位支持稳定 Key、文字、语义、类型及祖先范围，原生目标可显式指定 `source:device`；不能持久保存快照 ref、坐标或任意脚本。
 
 每操作最多 500 步；无全库 Scene 数量和步骤总量限制，嵌套最多 16 层，一次展开最多 1000 原子动作；`timeoutMs` 为 100..30000，滚动 `maxSteps` 为 1..30。预检拒绝未知目标、缺失参数、无效引用、循环及超限，在 UI 动作前完成校验。
+
+## Flutter 无动画定位
+
+业务用例只需到达目标时，给可见容器配置稳定的 `source:flutter` Key。能直接点击的入口用 `tap`，已知页序或绝对位置用以下两种 `scroll` 写法。完整示例见 [locate_statement](../resources/example-scenes/ed45e9bf-9ebf-52a1-8d2c-22609fbec60f/actions/locate_statement.json)。
+
+```json
+[
+  {
+    "id": "switchPage",
+    "type": "scroll",
+    "target": "historyPages",
+    "pageIndex": 2
+  },
+  {
+    "id": "positionList",
+    "type": "scroll",
+    "target": "statementList",
+    "offset": 240
+  },
+  {
+    "id": "verifyRow",
+    "type": "wait_for_widget",
+    "target": "statementRow",
+    "state": "visible"
+  }
+]
+```
+
+- `pageIndex` 从 0 开始，目标是带独立分页控制器、页数已知的 `TabBarView` 或 `PageView`。按权限和 Mock 校对实际页序，切页后检查目标页 Key。分页定位不触发 Tab 按钮的 onTap，验证按钮行为时用真实点击。
+- `offset` 是从滚动原点计算的绝对逻辑像素，也接受 `"min"`、`"max"` 表示当前布局边界。嵌套滚动给实际需要移动的外层或内层分别加 Key。目标范围里要有唯一最外层 Scrollable。懒加载条目位置未知时使用 `untilTarget` 有界查找。
+- 两种定位互斥，均省略 `direction`、`distance`、`durationMs`、`untilTarget` 和 `maxSteps`。禁用、遮挡、越界或歧义时停止。跳转后等待渲染并核对实际位置，结果未确认时先检查页面。业务断言单独核对本轮请求和 UI。
+- 只验证手势、动画或中间页时才逐页滑动。显式 Flutter 目标已自动等待可操作和布局稳定，紧邻同一目标的 `tap` 可直接带 `timeoutMs`。保留独立业务条件、键盘确认及跨页面等待。
 
 ## 发现和执行
 

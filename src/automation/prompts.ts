@@ -1,6 +1,9 @@
 import { automationMcpTools } from './tools';
 import { webUiTools } from '../browser/ui-schema';
 
+export const instantPositionGuide =
+  'Flutter 无动画定位用 scroll，稳定 Key 指向唯一列表时传 offset（绝对逻辑像素、min 或 max），指向 TabBarView/PageView 时传 pageIndex（从 0 开始）。二者互斥，省略手势和查找参数。按夹具确认页序，随后验证目标 Key 和业务结果。需要验证点击、拖动或过渡时保留真实手势。';
+
 export const screenshotPromptSteps = [
   '用户要求当前 Flutter App 截图、截屏、screenshot、长截图或布局对比时，优先使用 Flutter Pilot 的 take_screenshot；先 list_sessions 选择正确项目和当前设备，已有 App 直接复用。桌面、浏览器网页或其他目标使用对应工具，无目标上下文时先确认对象。',
   '普通截图直接 take_screenshot({sessionId,source:"flutter",mode:"screen"})，无需 Key、Scene、Mock 或 Appium，不需要先 get_ui_snapshot/find_widget，也不传 backend、key 或 selector。只截图不重启、不导航、不切换 Mock；缺少 VM 时说明前提，只有任务需要启动 App 时才按已有命名配置 start_app。',
@@ -97,6 +100,12 @@ export const automationPromptPlans = Object.fromEntries(
               'KEYBOARD_NOT_HIDDEN、KEYBOARD_STATE_UNCONFIRMED、超时或 uncertain 时停止后续点击，先 get_keyboard_state 和必要的界面查询确认实际状态，不自动重放输入、提交或切换后端；收起键盘不代表表单已提交或业务成功。',
             ]
           : []),
+        ...(name === 'scroll'
+          ? [
+              instantPositionGuide,
+              '示例 {"sessionId":"demo","backend":"flutter","key":"orders.list","offset":240} 或 {"sessionId":"demo","backend":"flutter","key":"history.pages","pageIndex":2}。越界或结果未确认时检查页面，勿自动重放。',
+            ]
+          : []),
         ...(name === 'wait_for_widget'
           ? [
               '失败时读取 diagnostics.selector、condition、timeoutMs、attempts 与 lastObservation；NOT_FOUND 表示本次定位未找到目标，FOUND 表示目标存在但等待条件未满足。文字匹配只记录布尔结果，不保存控件文字或期望文字。先核对当前页面、操作前提和新网络记录，再决定下一步。',
@@ -151,6 +160,11 @@ export function automationGuide() {
         arguments: { sessionId, key: 'search', action: 'select_range', start: 0, end: 2 },
       },
       { tool: 'editor_action', arguments: { sessionId, action: 'search' } },
+      {
+        tool: 'scroll',
+        arguments: { sessionId, backend: 'flutter', key: 'history.pages', pageIndex: 2 },
+      },
+      { tool: 'scroll', arguments: { sessionId, backend: 'flutter', key: 'orders.list', offset: 240 } },
       {
         tool: 'scroll',
         arguments: {

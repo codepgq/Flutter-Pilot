@@ -1,3 +1,4 @@
+import { instantPositionGuide } from '../automation/prompts';
 /** Same-name MCP prompts keep authoring separate from deterministic execution. */
 export const sceneActionPromptPlans = {
   list_scene_actions: {
@@ -14,7 +15,8 @@ export const sceneActionPromptPlans = {
     steps: [
       '托管 Web 页面必须传准确 Page target，backend 省略或 auto；复用 Scene v2 Web targets 与公共 call。整条展开预检后才输入，同 Context 锁阻止环境修改与插入点击，secret 逐层脱敏。Web 不执行 hide_keyboard/设备手势，预检失败不会先提交前面的步骤。',
       '先 list_sessions 确认项目和设备并复用已有 App；未运行时按已保存配置 start_app，TIMEOUT 先查会话不重复启动。list_scene_actions 选择已有流程，核对输入、起始页、登录账号和通道。需要 Mock 时另行 reload_rules、activate_scene 并检查相关域与 Dio 接入，不等待无关域；操作来源 Scene 与当前 Mock 可不同，不隐式切换环境。',
-      '记录触发前的请求/消息基线，传 sceneId、actionId、字符串 inputs 和可选 backend。全部步骤及子流程预检后返回 runId，插件自动按 targets 的真实 Key 每步重新定位和执行，无需每步 find_widget、整页快照或模型判断；输入后 hide_keyboard 确认键盘稳定收起再继续。显式 source:flutter 的 tap、enter_text 在操作前等待 endOfFrame 和 hasScheduledFrame 为 false，再检查目标。持续动画可能导致超时，异步业务结果用 wait_for_widget 等待具体状态。',
+      instantPositionGuide +
+        '记录触发前的请求/消息基线，传 sceneId、actionId、字符串 inputs 和可选 backend。全部步骤及子流程预检后返回 runId，插件自动按 targets 的真实 Key 每步重新定位和执行，无需每步 find_widget、整页快照或模型判断；输入后 hide_keyboard 确认键盘稳定收起再继续。显式 source:flutter 的 tap、enter_text、scroll 在操作前通过 endOfFrame 连续检查目标位置、尺寸和可交互状态，异步业务结果用 wait_for_widget 等待具体状态。',
       '使用 get_scene_action_run 查询直到终态；单次 MCP 调用返回后流程继续运行。WORKFLOW_BUSY 时查询已有运行，不能插入点击、输入或热重启。需要停止时 cancel_scene_action_run。',
       'completed 仅代表操作完成；独立确认最终 UI、基线后的新网络记录及后台初始化，检查 mocked、规则 ID、401/刷新循环。有意 Mock 503 退避和启动首请求注入窗口须单独说明。失败时按 step/path/target 修复，uncertain 先查结果，不自动重试 confirm、下单或整个流程；不清数据或更换账号来掩盖失败。',
     ],

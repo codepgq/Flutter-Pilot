@@ -15,6 +15,10 @@
     {
       "id": "login_and_submit_order",
       "file": "e3a36299-4e1d-544c-ba22-fa31098d028e.json"
+    },
+    {
+      "id": "locate_statement",
+      "file": "locate_statement.json"
     }
   ]
 }

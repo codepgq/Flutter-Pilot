@@ -440,7 +440,7 @@ export async function createFlowIndex(input: Project | string) {
     digest?: string;
     contextHash?: string;
     sceneHash?: string;
-    selection?: { suite?: string; testId?: string };
+    selection?: { suiteIds?: string[]; suite?: string; testId?: string };
     http?: DebugBatchReport['cases'][number]['http'];
     screenshots?: number;
     run?: TestRun;
@@ -510,13 +510,15 @@ export async function createFlowIndex(input: Project | string) {
             batch.status === 'running' || (batch.status === 'uncertain' && !batch.finishedAt)
               ? 'batch.json'
               : 'report.html',
-          suite: batch.suiteId,
+          suite: item.suiteId ?? batch.suiteId,
           occurrence: item.occurrence,
           status: item.status,
           digest: item.caseHash,
           contextHash: item.contextHash,
           sceneHash: item.sceneHash,
-          selection: { suite: batch.suiteId, testId: batch.cases.length === 1 ? item.testId : undefined },
+          selection: batch.suiteIds
+            ? { suiteIds: batch.suiteIds }
+            : { suite: batch.suiteId, testId: batch.cases.length === 1 ? item.testId : undefined },
           http: item.http,
           screenshots: item.screenshots?.filter((s) => s.status === 'saved').length,
           run: item.run,

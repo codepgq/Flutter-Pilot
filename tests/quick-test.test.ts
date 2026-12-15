@@ -10,7 +10,7 @@ import {
   saveBusinessSuites,
   renderQuickReport,
 } from '../src/testing/quick-test';
-import type { DebugBatchReport } from '../src/testing/debug-runner';
+import { debugSelection, type DebugBatchReport } from '../src/testing/debug-runner';
 it('uses the explicit suite order without automatically running unrelated special cases', () => {
   expect(quickPlan(undefined, ['only'])).toEqual(['only']);
   expect(quickPlan('{"suites":["a","b"]}', ['b', 'special', 'a'])).toEqual(['a', 'b']);
@@ -150,4 +150,32 @@ it('keeps repeated executions distinct and continues after a clean failure', () 
   expect(html).toContain('ASSERTION_FAILED · &lt;缺少响应&gt;');
   expect(canContinue({ ...report, cleanup: 'unconfirmed' })).toBe(false);
   expect(canContinue({ ...report, status: 'cancelled' })).toBe(false);
+});
+
+it('preserves suite fixtures and report offsets when business suites share a batch', () => {
+  const config = {
+    suites: ['first', 'second'].map((id) => ({ id, commonScenes: [id], cases: ['shared'] })),
+  } as Parameters<typeof debugSelection>[0];
+  const tests = { tests: [{ id: 'shared' }] } as Parameters<typeof debugSelection>[1];
+  const suiteIds = ['second', 'first'];
+  const { cases } = debugSelection(config, tests, { suiteIds });
+  expect(cases.map((item) => [item.suiteId, item.commonScenes])).toEqual([
+    ['second', ['second']],
+    ['first', ['first']],
+  ]);
+  expect(() => debugSelection(config, tests, { suiteIds: ['first', 'missing'] })).toThrow();
+  const html = renderQuickReport(
+    suiteIds.map((suite, offset) => ({
+      suite,
+      offset,
+      status: 'passed',
+      file: '/batch/report.html',
+      cases: [{ testId: 'shared', status: 'passed' as const }],
+    })),
+    [],
+    '完成',
+    'business',
+  );
+  expect(html).toContain('/batch/1.html');
+  expect(html).toContain('/batch/2.html');
 });

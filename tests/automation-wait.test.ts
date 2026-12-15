@@ -161,6 +161,23 @@ describe('wait target diagnostics', () => {
     expect(JSON.stringify(result)).not.toContain('private');
   });
 
+  it('sends integer frame budgets and waits for the same bounds on consecutive ready frames', async () => {
+    const at = (x: number, visible = true) => ({
+      ok: true,
+      widget: { visible, enabled: true, bounds: { x, y: 0, width: 40, height: 40 } },
+    });
+    const { controller, vmExecute } = fixture([at(30), at(10), at(10, false), at(10), at(10)]);
+    const result = await controller.execute('wait_for_widget', {
+      selector: { source: 'flutter', key: 'page' },
+      state: 'visible',
+      settle: true,
+      timeoutMs: 500.75,
+    });
+    expect(result.ok).toBe(true);
+    expect(vmExecute).toHaveBeenCalledTimes(5);
+    expect(vmExecute).toHaveBeenLastCalledWith('find_widget', expect.objectContaining({ timeoutMs: 460 }));
+  });
+
   it('requests settled frames within the remaining budget before input', async () => {
     const { controller, vmExecute } = fixture([
       { ok: false, code: 'NOT_FOUND' },

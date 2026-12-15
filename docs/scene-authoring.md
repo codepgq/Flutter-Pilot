@@ -37,6 +37,7 @@ Flutter 目标保存为 `{ "source": "flutter", "key": "emailEntry.input" }`，�
 - 通用表单 / 验证码 / 返回主页步骤放公共操作 Scene，入口通过 `call` 和显式参数映射复用。只保留一份通用步骤，保持对外 action ID 稳定。
 - 输入使用字符串参数；密码、验证码声明 `secret:true`，公共操作和入口都保持秘密属性。不记录真实凭据、认证 VM 地址或运行 sessionId。
 - 用 `wait_for_widget` 等待页面可见或按钮可操作。输入导致键盘改变布局时，`hide_keyboard` 确认收起，再等待下一控件；不用固定延时掩盖时序。
+- 业务定位优先用直接入口或 [Flutter 无动画定位](workflows.md#flutter-无动画定位)。根据夹具选择 `scroll.pageIndex` 或 `scroll.offset`，核验目标页和数据。滑动交互本身需使用真实手势。
 - 预检本次依赖闭包、引用、参数和展开限额，再运行。对动作整理前后的入口，比较展开后的工具、选择器和参数，避免只校验 JSON 能解析。
 
 ## 网络验证和阻塞处理

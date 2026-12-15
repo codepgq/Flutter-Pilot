@@ -1,6 +1,6 @@
 import type { GuideTopic } from './guide';
 import { describeCapabilityRoutes } from './capabilities';
-import { screenshotPromptSteps } from '../automation/prompts';
+import { screenshotPromptSteps, instantPositionGuide } from '../automation/prompts';
 
 export interface PromptTemplate {
   description: string;
@@ -60,7 +60,8 @@ export const capabilityPromptTemplates = {
       '先 list_scenes / list_scene_actions 检查已有操作与公共核心，只有没有合适操作、Key 失效或起点不符才 get_ui_snapshot / find_widget 探索。结合业务项目规范与源码确认真实稳定 ValueKey<String/int>；缺 Key 且任务允许改源码时补 Key，经 hot_reload 后复验唯一、可见、启用和实际交互区域，不直接调用业务回调。',
       '用 get_network_status 的 files.scenes 找到唯一运行配置 .flutter-pilot/scenes/index.json，根清单保持 version:2，增量编辑并保留其他场景与规则。Scene 可只含 Mock、操作、targets，或同时包含这些能力；不创建/读取 workflows.json。每个 action 包含 id、name、可选 description/inputs 和 steps，说明起点、账号要求、所需 Mock 及终点。',
       'Scene 的 targets 保存稳定选择器，例如 "emailInput":{"source":"flutter","key":"emailEntry.input"}；steps[].target="emailInput" 是别名。执行器自动按真实 Widget Key 匹配当前挂载控件，每步重新定位，不缓存页面对象，不保存临时 ref/坐标，也不在 Key 失败时静默换文字定位。',
-      '步骤支持 tap、enter_text、wait_for_widget、scroll、hide_keyboard 和 call。先等页面 visible 或按钮 actionable 再操作；enter_text 使用 text:"${inputs.email}"。输入影响布局时加入 {"id":"hide_email_keyboard","type":"hide_keyboard","timeoutMs":10000}，该步骤没有 target；确认键盘稳定隐藏后再等待并点击，不用固定 sleep 掩盖时序。',
+      instantPositionGuide +
+        '步骤支持 tap、enter_text、wait_for_widget、scroll、hide_keyboard 和 call。先等页面 visible 或按钮 actionable 再操作；enter_text 使用 text:"${inputs.email}"。输入影响布局时加入 {"id":"hide_email_keyboard","type":"hide_keyboard","timeoutMs":10000}，该步骤没有 target；确认键盘稳定隐藏后再等待并点击，不用固定 sleep 掩盖时序。',
       'inputs 声明 required/default/secret，运行输入为字符串。密码/验证码标记 secret:true；公共操作和所有入口保持秘密属性，通过 call 显式映射，例如 {"id":"login","type":"call","sceneId":"common_operations","actionId":"email_login","inputs":{"email":"${inputs.email}","code":"${inputs.code}"}}。省略 sceneId 引用同一 Scene；跨 Scene 只复用操作、不切换 Mock。',
       '把复用步骤放在 scenes/ 目录中的纯操作 Scene，按不同起始页保留稳定业务入口 ID，各入口 call 公共核心。目录只索引 sceneId/actionId、前提、参数、终点和验证状态，不复制步骤或另建运行 catalogue；可复用模板按项目约定归档。配置不写真实凭据、临时 sessionId 或认证 VM 地址。',
       '目录配置由 scenes/index.json version:2 映射到 Scene 目录，scene.json 映射 http/、ws/、actions/ 独立文件，targets.json 为选择器字典，非空正文默认 bodyFile/textFile 指向所属 bodies/；不可越界或用符号链接。list_scenes(offset,limit,search) 默认50、最多200。旧 scenes.json 使用显式迁移工具 --check / --apply，保留旧文件、拒绝覆盖已有目录；v2 自包含交换包正文内联，导出包含 call 依赖，追加导入不改变激活。overview.sceneStorage 与 workflow.reusable.storage 提供完整结构及冲突恢复说明。托管 Chromium 的 loopback HTTP 场景支持 dynamic JSONata，以 request 和 Context 内 state 生成响应，详见 http.fields.dynamic。',

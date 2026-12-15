@@ -155,6 +155,38 @@ Text(title, key: const ValueKey<String>('help.content'))
 | `scroll`          | `target` 指向滚动容器，`untilTarget` 指向要找到的项，用 `maxSteps` 限制次数                         |
 | `call`            | 引用已有 `actionId`。跨场景补充 `sceneId`，并在 `inputs` 中显式传参                                 |
 
+**业务用例的快速定位**
+
+目标为已挂载的 Flutter 容器时，在 `targets.json` 使用 `source:flutter` 和真实稳定 Key。按夹具确认 Tab 顺序，给 TabBarView 或 PageView 传从零开始的 `pageIndex`。列表传绝对逻辑像素 `offset` 或当前边界 `"min"`、`"max"`。两者互斥，省略方向、时长、距离和查找参数。嵌套列表定位实际滚动的那一层。确认落点后再检查业务数据。需要验证点击、手势或过渡时保留对应交互。
+
+```json
+{
+  "id": "locate_statement",
+  "name": "无动画切换到结单并定位记录",
+  "description": "从历史页开始，夹具固定第 3 页为结单，列表支持偏移 240，核对记录 42 可见。仅验证定位后的页面。",
+  "steps": [
+    {
+      "id": "switchPage",
+      "type": "scroll",
+      "target": "historyPages",
+      "pageIndex": 2
+    },
+    {
+      "id": "positionList",
+      "type": "scroll",
+      "target": "statementList",
+      "offset": 240
+    },
+    {
+      "id": "verifyRow",
+      "type": "wait_for_widget",
+      "target": "statementRow",
+      "state": "visible"
+    }
+  ]
+}
+```
+
 例如帮助页还支持搜索。先在同一场景的 `targets.json` 增加 `searchInput` 和 `searchSubmit` 两个别名，分别指向真实输入框和提交按钮。下面是可保存为 `actions/search_help.json` 的单个操作，登记方式同上。
 
 ```json

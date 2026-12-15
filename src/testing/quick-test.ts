@@ -91,6 +91,7 @@ export function quickTimeline(
   });
 }
 interface Row extends QuickSuite {
+  offset?: number;
   id?: string;
   status: string;
   file?: string;
@@ -156,7 +157,7 @@ export function renderQuickReport(
         .map((item, index) => {
           const label = escaped(item.name || item.testId);
           const link = row.file
-            ? `<a href="${escaped(pathToFileURL(join(dirname(row.file), `${index + 1}.html`)).href)}">${label}</a>`
+            ? `<a href="${escaped(pathToFileURL(join(dirname(row.file), `${(row.offset ?? 0) + index + 1}.html`)).href)}">${label}</a>`
             : label;
           return `<li><b class="${escaped(item.status)}">${escaped(statusLabel(item.status))}</b>${link}${item.durationMs === undefined ? '' : ' · ' + formatDuration(item.durationMs)}${item.reason ? '<p>' + escaped(item.reason) + '</p>' : ''}</li>`;
         })
@@ -237,45 +238,70 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
     excluded = tests.tests.filter((t) => !selected.has(t.id)).map((t) => t.id);
     await progress('正在准备 Flutter Pilot Test');
     const deviceId = await prepareTestSimulator(config.device);
-    for (const [i, row] of rows.entries()) {
-      const label = `${modeNames[row.stage!]} · ${i + 1}/${rows.length} · ${row.suite}`;
+    const business = rows.filter((row) => row.stage === 'business');
+    const batches = rows.filter((row) => row.stage === 'selfCheck').map((row) => [row]);
+    if (business.length) batches.push(business);
+    for (const group of batches) {
+      const suiteIds = group.map((row) => row.suite);
+      const selection = group.length === 1 ? { suiteId: suiteIds[0] } : { suiteIds };
+      const label = modeNames[group[0].stage!] + ' · ' + group[0].suite;
+      const planned = group.flatMap((row) => row.cases);
       await progress(label + ' · 启动中');
       const batch = await startDebugBatch(
         { workspace, entry, node: process.execPath },
-        { suiteId: row.suite, deviceId, continueOnError: true },
+        { ...selection, deviceId, continueOnError: true },
       );
-      row.id = batch.batchId;
-      row.status = '结果未确认';
+      let offset = 0;
+      for (const row of group) {
+        row.id = batch.batchId;
+        row.status = '结果未确认';
+        row.offset = offset;
+        offset += row.cases.length;
+      }
       let offline = 0;
       for (;;) {
         const state = await debugBatch(workspace, batch.batchId).catch(() => undefined);
-        if (state?.reportPath) {
+        if (state?.reportPath || (state?.live && state.report.status !== 'queued')) {
           const report: DebugBatchReport = state.report;
-          row.file = state.reportPath;
-          row.cleanup = report.cleanup;
-          row.status = report.status;
+          const done = !!state.reportPath;
           if (
-            report.suiteId !== row.suite ||
             report.device.toLowerCase() !== deviceId.toLowerCase() ||
-            JSON.stringify(report.cases.map((c) => c.testId)) !==
-              JSON.stringify(row.cases.map((c) => c.testId))
+            report.cases.length !== planned.length ||
+            group.some((row) =>
+              row.cases.some((item, i) => {
+                const actual = report.cases[row.offset! + i];
+                return actual?.testId !== item.testId || (actual.suiteId ?? report.suiteId) !== row.suite;
+              }),
+            )
           )
             throw Error('实际批次与计划不一致，已停止。');
-          row.cases = caseProgress(row.cases, report, true);
-          row.reason = [report.failure, ...(report.cleanupFailures ?? [])].filter(Boolean).join(' · ');
-          if (!canContinue(report))
-            throw Error(label + ' · ' + (row.reason || '批次中断或清理未确认，后续套件未执行。'));
-          break;
+          const cases = caseProgress(planned, report, done);
+          for (const row of group) {
+            row.cases = cases.slice(row.offset!, row.offset! + row.cases.length);
+            if (!done) continue;
+            row.file = state.reportPath;
+            row.cleanup = report.cleanup;
+            row.status =
+              canContinue(report) && !report.failure && row.cases.every((item) => item.status === 'passed')
+                ? 'passed'
+                : report.status;
+            row.reason = [report.failure, ...(report.cleanupFailures ?? [])].filter(Boolean).join(' · ');
+          }
+          if (done) {
+            if (!canContinue(report))
+              throw Error(label + ' · ' + (group[0].reason || '批次中断或清理未确认，后续套件未执行。'));
+            break;
+          }
         }
         if (!state?.live && ++offline >= 15)
           throw Error(`${label} 运行状态未确认。请核对批次 ${batch.batchId}，不要重复运行。`);
-        if (state?.live) {
-          offline = 0;
-          if (state.report.status !== 'queued') row.cases = caseProgress(row.cases, state.report, false);
-        }
+        if (state?.live) offline = 0;
         const index = state?.report.activeIndex;
+        const current = group.find((row) => index !== undefined && index < row.offset! + row.cases.length);
         await progress(
-          `${label} · ${index === undefined ? (state?.report.status === 'queued' ? '排队中' : '准备中') : `${index + 1}/${row.cases.length} ${row.cases[index]?.testId ?? ''}`}`,
+          index === undefined || !current
+            ? label + (state?.report.status === 'queued' ? ' · 排队中' : ' · 准备中')
+            : `${modeNames[current.stage!]} · ${rows.indexOf(current) + 1}/${rows.length} · ${current.suite} · ${index - current.offset! + 1}/${current.cases.length} ${planned[index].testId}`,
         );
         await delay(1000);
       }

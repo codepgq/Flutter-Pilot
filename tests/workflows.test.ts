@@ -222,6 +222,40 @@ describe('Scene action compilation', () => {
     expect(result.steps[1].args).toMatchObject({ selector: { key: 'account-test-user' } });
     expect(result.secrets).toEqual(['pass']);
   });
+  it('compiles keyed instant positioning and rejects mixed gesture fields before dispatch', () => {
+    const compile = (fields: Record<string, unknown>) =>
+      compileSceneAction(
+        validateSceneDocument(
+          doc({
+            id: 'position',
+            name: '定位',
+            targets: { list: { source: 'flutter', key: 'orders' } },
+            steps: [{ id: 'jump', type: 'scroll', target: 'list', ...fields }],
+          }),
+        ),
+        'orders',
+        'position',
+        {},
+        'flutter',
+      );
+    for (const args of [
+      { offset: 0 },
+      { offset: 240.5 },
+      { offset: 'min' },
+      { offset: 'max' },
+      { pageIndex: 0 },
+      { pageIndex: 2 },
+    ])
+      expect(compile(args).steps[0].args).toMatchObject(args);
+    for (const args of [
+      { pageIndex: -1 },
+      { pageIndex: 1.5 },
+      { pageIndex: 2, offset: 0 },
+      { offset: 0, durationMs: 80 },
+      { offset: 'min', untilTarget: 'list' },
+    ])
+      expect(() => compile(args)).toThrow();
+  });
   it('compiles scrolling to another stable named target', () => {
     const flow = {
       id: 'list',

@@ -264,6 +264,11 @@ describe('MCP local session transport', () => {
       const capabilities = await client.getPrompt({ name: 'capabilities' });
       const capabilityText = JSON.stringify(capabilities);
       expect(capabilityText).not.toContain('尚未指定具体任务');
+      for (const name of ['scroll', 'scene_action_authoring', 'capabilities']) {
+        const text = JSON.stringify(await client.getPrompt({ name }));
+        expect(text).toContain('pageIndex');
+        expect(text).toContain('offset');
+      }
       for (const name of Object.keys(mcpTools)) expect(capabilityText).toContain(`- ${name}：`);
       await expect(client.getPrompt({ name: 'http_mock', arguments: { extra: 'x' } })).rejects.toMatchObject({
         code: -32602,

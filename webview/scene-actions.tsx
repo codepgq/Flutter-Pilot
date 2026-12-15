@@ -112,6 +112,10 @@ function stepSummary(step: WorkflowStep, scene: Scene, state: WorkbenchState) {
     wait_for_widget: '等待控件',
     scroll: '滚动',
   };
+  if (step.type === 'scroll' && step.pageIndex !== undefined)
+    return `无动画切页 · ${step.target} · pageIndex ${step.pageIndex}`;
+  if (step.type === 'scroll' && step.offset !== undefined)
+    return `无动画定位 · ${step.target} · offset ${step.offset}`;
   return `${labels[step.type]} · ${step.target}${step.type === 'scroll' && step.untilTarget ? ` → ${step.untilTarget}` : ''}`;
 }
 

@@ -92,6 +92,18 @@
           "ancestor": {
             "key": "order.confirmation"
           }
+        },
+        "historyPages": {
+          "source": "flutter",
+          "key": "history.pages"
+        },
+        "statementList": {
+          "source": "flutter",
+          "key": "history.statements.list"
+        },
+        "statementRow": {
+          "source": "flutter",
+          "key": "history.statements.row.42"
         }
       },
       "actions": [
@@ -244,6 +256,31 @@
             }
           ],
           "description": "仅执行操作，不切换当前 Mock；执行前确认起始页面。"
+        },
+        {
+          "id": "locate_statement",
+          "name": "无动画切换到结单并定位记录",
+          "description": "从历史页开始，夹具固定第 3 页为结单，列表支持偏移 240，核对记录 42 可见。仅验证定位后的页面。",
+          "steps": [
+            {
+              "id": "switchPage",
+              "type": "scroll",
+              "target": "historyPages",
+              "pageIndex": 2
+            },
+            {
+              "id": "positionList",
+              "type": "scroll",
+              "target": "statementList",
+              "offset": 240
+            },
+            {
+              "id": "verifyRow",
+              "type": "wait_for_widget",
+              "target": "statementRow",
+              "state": "visible"
+            }
+          ]
         }
       ]
     },
