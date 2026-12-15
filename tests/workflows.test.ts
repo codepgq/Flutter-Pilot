@@ -85,6 +85,28 @@ async function terminal(controller: WorkflowController, runId: string) {
   throw new Error('Run did not settle');
 }
 
+describe('Flutter VM tap dispatch', () => {
+  it.each([false, true])('preserves the pre-dispatch checkpoint when required (%s)', async (checkpoint) => {
+    const events: string[] = [];
+    const action = {
+      id: 'click',
+      name: '点击确认',
+      targets: { confirm: { source: 'flutter', key: 'confirm' } },
+      steps: [{ id: 'confirm', type: 'tap', target: 'confirm' }],
+    };
+    const { host, controller } = await fixture(doc(action), async (_owner, tool, args) => {
+      events.push(tool);
+      if (tool === 'tap') expect(args.waitForActionable).toBe(!checkpoint);
+      return { ok: true };
+    });
+    host.vmTap = true;
+    if (checkpoint) host.onDispatch = () => void events.push('checkpoint');
+    const { runId } = await controller.start('orders', 'click', {}, 'flutter');
+    expect((await terminal(controller, runId)).status).toBe('completed');
+    expect(events).toEqual(checkpoint ? ['wait_for_widget', 'checkpoint', 'tap'] : ['tap']);
+  });
+});
+
 describe('Scene action compilation', () => {
   it.each(['auto', 'flutter', 'device'] as const)(
     'compiles target-free keyboard dismissal with the %s execution backend',

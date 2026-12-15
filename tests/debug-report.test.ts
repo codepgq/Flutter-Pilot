@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { recoverDebugReport } from '../src/testing/debug-report';
+import { recoverDebugReport, summarizeDebugBatch } from '../src/testing/debug-report';
 import type { DebugBatchReport } from '../src/testing/debug-runner';
 
 it('reads persisted cases after a crash without relying on position alone or inferring completion', async () => {
@@ -37,4 +37,38 @@ it('reads persisted cases after a crash without relying on position alone or inf
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it('keeps a 2000-case batch index within the reader budget while retaining the active case details', () => {
+  const detail = {
+    runId: randomUUID(),
+    name: '资产查询',
+    status: 'passed',
+    durationMs: 2300,
+    cleanup: { status: 'completed' },
+    steps: Array.from({ length: 40 }, (_, i) => ({
+      path: 'Assets path '.repeat(16) + i,
+      status: 'completed',
+      durationMs: 45,
+    })),
+    assertions: [{ id: 'asset', status: 'passed' }],
+  };
+  const batch = {
+    cases: Array.from({ length: 2000 }, (_, i) => ({
+      testId: 'assets',
+      occurrence: randomUUID(),
+      status: 'passed',
+      run: { ...detail, runId: String(i) },
+    })),
+  } as unknown as DebugBatchReport;
+  const compact = summarizeDebugBatch(batch, 1999);
+  expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(8 * 1024 * 1024);
+  expect(compact.cases).toHaveLength(2000);
+  expect(compact.cases[0].run).toMatchObject({
+    durationMs: 2300,
+    cleanup: { status: 'completed' },
+    steps: [],
+  });
+  expect(compact.cases[1999]).toBe(batch.cases[1999]);
+  expect(batch.cases[0].run?.steps).toHaveLength(40);
 });

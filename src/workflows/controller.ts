@@ -11,6 +11,7 @@ export interface SceneActionSource {
 }
 
 export interface WorkflowHost {
+  vmTap?: boolean;
   preflight?(compiled: CompiledWorkflow): void;
   acquire(owner: string): Promise<void>;
   execute(owner: string, tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<UiResult>;
@@ -214,7 +215,7 @@ export class WorkflowController {
       this.host.preflight?.(compiled);
       if (this.disposed) throw new WorkflowError('SESSION_INVALIDATED', '场景操作会话已关闭。');
       const owner = randomUUID();
-      const secrets = compiled.secrets.sort((a, b) => b.length - a.length);
+      const secrets = [...compiled.secrets].sort((a, b) => b.length - a.length);
       const clean = (value: string) =>
         secrets.reduce((result, secret) => result.split(secret).join('[REDACTED]'), value);
       const run: WorkflowRun = {
@@ -333,8 +334,15 @@ export class WorkflowController {
         let dispatched = false;
         try {
           const selector = item.args.selector as Selector | undefined;
+          const vmTap =
+            this.host.vmTap &&
+            item.tool === 'tap' &&
+            item.args.backend === 'flutter' &&
+            selector?.source === 'flutter' &&
+            selector.key !== undefined;
           if (
             selector?.source === 'flutter' &&
+            !(vmTap && !this.host.onDispatch) &&
             (item.tool === 'tap' || item.tool === 'enter_text' || item.tool === 'scroll')
           ) {
             result = await this.host.execute(
@@ -356,7 +364,10 @@ export class WorkflowController {
               result = await this.host.execute(
                 run.runId,
                 item.tool,
-                structuredClone(item.args),
+                {
+                  ...structuredClone(item.args),
+                  ...(vmTap ? { waitForActionable: !this.host.onDispatch } : {}),
+                },
                 controller.signal,
               );
             }

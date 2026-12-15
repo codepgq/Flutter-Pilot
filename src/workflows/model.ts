@@ -168,8 +168,30 @@ interface LocatedAction {
   action: SceneAction;
 }
 
+const frozenScenes = new WeakMap<SceneDocument, Map<string, CompiledWorkflow>>();
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/** Normalize once for an independent batch, where scene definitions cannot change mid-run. */
+export function freezeSceneActions(doc: SceneDocument): SceneDocument {
+  const snapshot = freeze(validateSceneActions(structuredClone(doc)));
+  frozenScenes.set(snapshot, new Map());
+  return snapshot;
+}
+
+export function sceneActionsAreFrozen(doc: SceneDocument): boolean {
+  return frozenScenes.has(doc);
+}
+
 /** Validate and normalize action definitions without modifying the source snapshot. */
 export function validateSceneActions(doc: SceneDocument): SceneDocument {
+  if (sceneActionsAreFrozen(doc)) return doc;
   const normalized = { ...doc, scenes: doc.scenes.map((scene) => ({ ...scene })) };
   const all = new Map<string, LocatedAction>();
   for (const scene of normalized.scenes) {
@@ -259,6 +281,10 @@ export function compileSceneAction(
   backend: Backend = 'auto',
 ): CompiledWorkflow {
   doc = validateSceneActions(doc);
+  const cache = Object.keys(supplied).length === 0 ? frozenScenes.get(doc) : undefined;
+  const cacheKey = JSON.stringify([sceneId, actionId, backend]);
+  const cached = cache?.get(cacheKey);
+  if (cached) return cached;
   const scene = doc.scenes.find((item) => item.id === sceneId);
   if (!scene) throw new WorkflowError('SCENE_NOT_FOUND', '指定场景不存在，请先调用 list_scenes。');
   const root = scene.actions?.find((item) => item.id === actionId);
@@ -353,5 +379,7 @@ export function compileSceneAction(
     }
   };
   expand(scene, root, rootInputs, actionPath(scene.id, root.id), 1);
-  return { sceneId, action: root, inputs: rootInputs, secrets: [...secrets], steps };
+  const compiled = { sceneId, action: root, inputs: rootInputs, secrets: [...secrets], steps };
+  cache?.set(cacheKey, freeze(compiled));
+  return compiled;
 }

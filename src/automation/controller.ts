@@ -27,6 +27,7 @@ import {
 
 export interface AutomationHost {
   vmExecute(tool: string, args: Record<string, unknown>): Promise<UiResult>;
+  vmFrameWait?: boolean;
   vmInvalidate(): void;
   vmConnected(): boolean;
   vmIdentity?(): { generation: string; deviceId?: string };
@@ -260,7 +261,8 @@ export class AutomationController {
       ].includes(tool)
         ? setTimeout(
             () => controller.abort(),
-            ['wait_for_widget', 'hide_keyboard'].includes(tool)
+            ['wait_for_widget', 'hide_keyboard'].includes(tool) ||
+              (tool === 'tap' && args.waitForActionable === true)
               ? (args.timeoutMs ?? 5000) + 2000
               : (args.timeoutMs ?? (tool === 'take_screenshot' ? 65000 : 30000)),
           )
@@ -614,6 +616,29 @@ export class AutomationController {
   }
   private async gesture(tool: string, args: Record<string, any>, signal: AbortSignal): Promise<UiResult> {
     const backend = this.backend(args);
+    if (backend === 'flutter' && tool === 'tap' && typeof args.waitForActionable === 'boolean') {
+      const result = await this.vm('tap', args);
+      const action: UiResult = { ...result, backend, inputMethod: 'flutter_pointer', dispatched: result.ok };
+      if (['TIMEOUT', 'UI_UNAVAILABLE', 'SESSION_INVALIDATED'].includes(result.code ?? ''))
+        action.uncertain = true;
+      if (result.code === 'WAIT_TIMEOUT') {
+        const widget = result.widget as Record<string, unknown> | undefined;
+        action.diagnostics = {
+          selector: selectorFor(args),
+          condition: 'actionable',
+          timeoutMs: args.timeoutMs ?? 5000,
+          attempts: result.attempts,
+          lastObservation: {
+            code: widget ? 'FOUND' : result.code,
+            present: result.present,
+            visible: widget?.visible,
+            enabled: widget?.enabled,
+            actionable: widget?.actionable,
+          },
+        };
+      }
+      return action;
+    }
     const target =
       tool === 'perform_gesture'
         ? await this.resolve({ point: { x: 1, y: 1 } }, backend, signal)
@@ -717,6 +742,33 @@ export class AutomationController {
       source: this.isNativeSelector(args) ? 'device' : 'flutter',
     };
     const flutter = selector.source === 'flutter';
+    if (flutter && this.host.vmFrameWait && args.settle && ['actionable', 'visible'].includes(condition)) {
+      const result = await this.vm('wait_for_widget', {
+        ...args,
+        timeoutMs: Math.max(1, Math.floor(timeoutMs)),
+      });
+      checkCancelled(signal);
+      if (result.ok) return result;
+      const widget = (result.widget ?? {}) as Record<string, unknown>;
+      return {
+        ...result,
+        diagnostics: {
+          selector,
+          condition,
+          timeoutMs,
+          attempts: result.attempts,
+          lastObservation: {
+            code: result.widget ? 'FOUND' : (result.code ?? 'UI_OPERATION_FAILED'),
+            ...(typeof result.present === 'boolean' ? { present: result.present } : {}),
+            ...Object.fromEntries(
+              ['visible', 'enabled', 'actionable'].flatMap((key) =>
+                typeof widget[key] === 'boolean' ? [[key, widget[key]]] : [],
+              ),
+            ),
+          },
+        },
+      };
+    }
     let attempts = 0;
     let previousBounds: string | undefined;
     while (true) {

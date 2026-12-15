@@ -16,7 +16,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-function fixture(results: UiResult[]) {
+function fixture(results: UiResult[], vmFrameWait = false) {
   const runtime = new EventEmitter() as any;
   runtime.dispose = vi.fn();
   runtime.stop = vi.fn();
@@ -27,6 +27,7 @@ function fixture(results: UiResult[]) {
   });
   const controller = new AutomationController(runtime, {
     vmConnected: () => true,
+    vmFrameWait,
     vmExecute,
     vmInvalidate: vi.fn(),
     changed: vi.fn(),
@@ -87,6 +88,26 @@ async function nativeFixture(error: Error) {
 }
 
 describe('wait target diagnostics', () => {
+  it('reports a timed-out VM tap without dispatching a second request', async () => {
+    const selector = { source: 'flutter', key: 'confirm' };
+    const { controller, vmExecute } = fixture([
+      { ok: false, code: 'WAIT_TIMEOUT', attempts: 2, present: true, widget: { actionable: false } },
+    ]);
+    const args = { backend: 'flutter', selector, waitForActionable: true, timeoutMs: 500 };
+    expect(await controller.execute('tap', args)).toMatchObject({
+      ok: false,
+      code: 'WAIT_TIMEOUT',
+      dispatched: false,
+      diagnostics: {
+        selector,
+        timeoutMs: 500,
+        attempts: 2,
+        lastObservation: { present: true, actionable: false },
+      },
+    });
+    expect(vmExecute).toHaveBeenCalledExactlyOnceWith('tap', args);
+  });
+
   it('identifies the actual Key and missing mounted target after repeated observations', async () => {
     const { controller, vmExecute } = fixture([
       { ok: false, code: 'NOT_FOUND', message: '当前已挂载界面没有匹配的 Key。' },
@@ -192,6 +213,35 @@ describe('wait target diagnostics', () => {
     });
     expect(result.ok).toBe(true);
     expect(vmExecute).toHaveBeenCalledTimes(3);
+  });
+
+  it('uses a single Flutter RPC for a frame-driven wait and preserves the last observation', async () => {
+    const { controller, vmExecute } = fixture(
+      [
+        {
+          ok: false,
+          code: 'WAIT_TIMEOUT',
+          attempts: 7,
+          present: true,
+          widget: { visible: true, enabled: false },
+        },
+      ],
+      true,
+    );
+    const result = await controller.execute('wait_for_widget', {
+      selector: { source: 'flutter', key: 'button' },
+      state: 'actionable',
+      settle: true,
+      timeoutMs: 500,
+    });
+    expect(vmExecute).toHaveBeenCalledExactlyOnceWith(
+      'wait_for_widget',
+      expect.objectContaining({ settle: true, timeoutMs: 500 }),
+    );
+    expect(result).toMatchObject({
+      code: 'WAIT_TIMEOUT',
+      diagnostics: { attempts: 7, lastObservation: { code: 'FOUND', visible: true, enabled: false } },
+    });
   });
 
   it('requests settled frames within the remaining budget before input', async () => {

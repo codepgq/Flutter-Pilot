@@ -349,6 +349,52 @@ describe('strict fixture transport', () => {
 });
 
 describe('host project definition edits', () => {
+  it('discovers an offline launch, preserves explicit values and rejects ambiguous or incomplete profiles', async () => {
+    const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const { readDebugProject } = await import('../src/testing/debug-runner');
+    const root = await mkdtemp(join(tmpdir(), 'pilot-offline-launch-'));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    for (const dir of ['.flutter-pilot', '.vscode', 'apps/demo/lib', 'lib'])
+      await mkdir(join(root, dir), { recursive: true });
+    await writeFile(join(root, '.flutter-pilot/tests.json'), JSON.stringify(document()));
+    await writeFile(join(root, 'apps/demo/lib/dev.dart'), 'void main() {}');
+    await writeFile(join(root, 'lib/main.dart'), 'void main() {}');
+    const profile = {
+      name: 'demo',
+      type: 'dart',
+      request: 'launch',
+      cwd: '${workspaceFolder}/apps/demo',
+      program: 'lib/dev.dart',
+      deviceId: 'emulator-5554',
+      toolArgs: ['--flavor', 'dev', '--dart-define=API=dev', '--dart-define', 'BRAND=demo'],
+    };
+    const setProfiles = (configurations: unknown[]) =>
+      writeFile(
+        join(root, '.vscode/launch.json'),
+        `// local profiles\n${JSON.stringify({ configurations })}`,
+      );
+    const config = { version: 1, runtime: 'offline_ui', suites: [{ id: 'suite', cases: ['buy'] }] };
+    const read = (overrides: object = {}) =>
+      readDebugProject(root, { file: 'suites.json', raw: JSON.stringify({ ...config, ...overrides }) });
+
+    await setProfiles([profile]);
+    expect((await read({ dartDefines: { API: 'test' } })).config).toMatchObject({
+      launchConfiguration: 'demo',
+      flutterRoot: 'apps/demo',
+      entry: 'lib/dev.dart',
+      device: 'emulator-5554',
+      flavor: 'dev',
+      dartDefines: { API: 'test', BRAND: 'demo' },
+    });
+    await setProfiles([profile, { ...profile, name: 'env', env: { REQUIRED: 'value' } }]);
+    await expect(read()).rejects.toMatchObject({ code: 'LAUNCH_AMBIGUOUS' });
+    expect((await read({ launchConfiguration: 'demo' })).entry).toBe('lib/dev.dart');
+    await expect(read({ launchConfiguration: 'env' })).rejects.toMatchObject({ code: 'INVALID_LAUNCH' });
+    expect((await read({ entry: 'lib/main.dart' })).entry).toBe('lib/main.dart');
+  });
+
   it('resolves a nested Flutter launch without moving the Scene or tests catalog', async () => {
     const { cp, mkdtemp, readFile, rm, symlink, writeFile } = await import('node:fs/promises');
     const { join } = await import('node:path');

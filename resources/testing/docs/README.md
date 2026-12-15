@@ -1,5 +1,7 @@
 # Flutter Pilot 宿主项目使用手册
 
+适用于 Flutter Pilot `0.0.40`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+
 你可以先观察 App 发出的请求，再让指定接口返回可控数据，最后把点击、输入和结果检查保存为可重复运行的测试。
 
 **想往测试库加一条用例？** 直接看[创建测试用例](#创建测试用例)。新增一条用例只需保存一个 JSON 对象并在清单里登记。测试中心会根据文件建立查询索引，整个过程无需写 SQL。
@@ -345,7 +347,7 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 
 ## 报告与故障排查
 
-单条调试在工作台查看运行结果。流程图选中用例后可看历史通过率和平均耗时，选择套件会缩小统计范围。通过率按通过次数除以通过与失败次数之和计算，平均耗时只统计其中有耗时记录的运行。独立测试中心按执行实例查历史，先看首个失败步骤，再沿时间线核对请求、消息、断言和清理。批次默认保存到 `.flutter-pilot/reports/<批次 ID>/`，打开 `report.html` 查看汇总，`batch.json` 与逐例 JSON 保存结构化结果。需要 Flutter 检查点截图时，在 `launch` 加入 `"reportScreenshots": true`，使用合成数据并留意截图中的可见内容。
+单条调试在工作台查看运行结果。流程图选中用例后可看历史通过率和平均耗时，选择套件会缩小统计范围。通过率按通过次数除以通过与失败次数之和计算，平均耗时只统计其中有耗时记录的运行。独立测试中心按执行实例查历史，先看首个失败步骤，再沿时间线核对请求、消息、断言和清理。批次默认保存到 `.flutter-pilot/reports/<批次 ID>/`，打开 `report.html` 查看汇总，`batch.json` 与逐例 JSON 保存结构化结果。在 `launch` 设置 `"reportScreenshots": true` 保留完整截图检查点，使用 `"case_end"` 只采集终态，或用 `"failure"` 只在失败时采集。用完整截图模式做性能对比时保持同一批用例、设备和配置。
 
 | 状态        | 怎么处理                                                   |
 | ----------- | ---------------------------------------------------------- |
@@ -408,3 +410,11 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 | `reports/`                                          | 本地独立批次结果、时间线与可选截图                                     |
 
 手工修改 `scenes/` 后重载规则，修改 `tests/` 后刷新测试列表。导入交换包后，后续修改请落在正式目录。分享示例时使用合成数据，保留稳定的业务 ID，将运行时凭据、VM 认证地址和临时会话 ID 留在本机。
+
+### 用例隔离与批量回归
+
+默认严格 Mock 使用现有 Debug 宿主的启动屏障。纯离线 UI 套件可在测试目录的 `launch` 设置 `runtime: "offline_ui"`，复用普通 Debug 入口和自动捕获的 VM。新套件的 `betweenCases` 默认为 `auto`。需要共享页面时，在离线套件的 `isolation.resetAction` 和 `isolation.verifyAction` 分别声明公共恢复动作和只读状态验证动作，均使用 `{ "sceneId": "...", "actionId": "..." }` 引用。起点验证动作仅使用 Flutter ValueKey 的 `wait_for_widget`。涉及全局、账户、持久化及原生状态的用例选择满足隔离需求的宿主或热重启策略。
+
+离线 UI 模式下，省略 `entry` 会自动使用唯一的 `.vscode/launch.json` Flutter Debug 配置。有多个时使用 `launchConfiguration` 指定名称。找不到配置时使用 Flutter 工作目录的 `lib/main.dart`。严格 Mock 模式需要显式指定已接入启动屏障的 Debug 入口。同 isolate 复用要求宿主声明 `residentReset`，并逐例确认清理和新 Mock 代次。缺少常驻能力的 `auto` 批次保留热重启。显式 `host_reset` 在隔离前提不满足时停止。
+
+用例应能单独运行，参数通过公共动作传递。提交步骤单独命名，使用 v3 `.dispatch` 锚点关联本轮请求和 Mock 命中，再验证最终界面。先验证单例，再交换顺序复验。批次结束后结合逐例报告核对动作、断言、截图、网络证据与清理。

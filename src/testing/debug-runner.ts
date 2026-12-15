@@ -1,13 +1,25 @@
-import { requireTestSimulator } from '../../scripts/test-simulator.cjs';
+import { findBootedTestSimulator, requireTestSimulator } from '../../scripts/test-simulator.cjs';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  statfs,
+  writeFile,
+} from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
+import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
+import { appLaunchConfiguration, appLaunchConfigurations, validLaunchDeviceId } from '../mcp/app-launch';
 import { AutomationController } from '../automation/controller';
 import { AutomationError } from '../automation/model';
 import { DeviceLease } from '../automation/lease';
@@ -28,8 +40,15 @@ import type { SceneDocument } from '../scene-model';
 import { VmServiceClient } from '../vm/client';
 import { VmUiController } from '../vm/ui';
 import { composeScreenshot } from '../screenshot';
-import { renderDebugReport, type DebugScreenshot } from './debug-report';
+import {
+  renderDebugReport,
+  summarizeDebugBatch,
+  summarizeDebugCase,
+  type DebugScreenshot,
+} from './debug-report';
 import { TestController, type TestRun } from './controller';
+import { WorkflowController } from '../workflows/controller';
+import { compileSceneAction, freezeSceneActions } from '../workflows/model';
 import { FlutterMachine } from './flutter-machine';
 import { TestError, testActionReferences, validateTestDocument } from './model';
 import { compileTestMock } from './mock-model';
@@ -50,10 +69,14 @@ import { debugWsReplies, debugWsUrl } from './strict-ws';
 export { debugReportScriptHash, recoverDebugReport, offlineReportNote } from './debug-report';
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
+const actionRef = z.object({ sceneId: id, actionId: id }).strict();
+const suiteIsolation = z.object({ resetAction: actionRef, verifyAction: actionRef }).strict();
 const spec = z
   .object({
     version: z.literal(1),
-    entry: z.string().min(1),
+    entry: z.string().min(1).default('lib/main.dart'),
+    runtime: z.enum(['offline_ui', 'strict_mock']).default('strict_mock'),
+    launchConfiguration: z.string().min(1).max(256).optional(),
     flutterRoot: z.string().min(1).default('.'),
     flavor: id.optional(),
     dartDefines: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(2048)).default({}),
@@ -108,7 +131,8 @@ const spec = z
         z
           .object({
             id,
-            betweenCases: z.literal('hot_restart'),
+            betweenCases: z.enum(['auto', 'hot_restart', 'ui_reset', 'host_reset']).default('auto'),
+            isolation: suiteIsolation.optional(),
             commonScenes: z.array(id).max(20).default([]),
             cases: z
               .array(
@@ -243,6 +267,89 @@ export function executionContextHash(config: z.infer<typeof spec>, suiteId?: str
       );
   return hash(JSON.stringify([launch, context]));
 }
+async function resolveOfflineLaunch(root: string, config: z.infer<typeof spec>, explicitEntry: boolean) {
+  if (config.runtime !== 'offline_ui' || (explicitEntry && !config.launchConfiguration)) return config;
+  const raw = await readText(root, '.vscode/launch.json', 1024 * 1024);
+  const errors: ParseError[] = [];
+  const profiles = raw ? parseJsonc(raw, errors, { allowTrailingComma: true })?.configurations : undefined;
+  if (errors.length) throw new TestError('INVALID_LAUNCH', '无法解析 .vscode/launch.json。');
+  const choices = appLaunchConfigurations(profiles, root);
+  const name = config.launchConfiguration ?? (choices.length === 1 ? choices[0].name : undefined);
+  if (!name) {
+    if (choices.length > 1)
+      throw new TestError(
+        'LAUNCH_AMBIGUOUS',
+        '检测到多个 Flutter Debug 启动项，请在 launchConfiguration 指定名称。',
+      );
+    return config;
+  }
+  if (!choices.some((choice) => choice.name === name))
+    throw new TestError('INVALID_LAUNCH', '指定的 Flutter Debug 启动项不存在或不支持。');
+  const profile = appLaunchConfiguration(profiles, root, name);
+  const unsupported = [
+    'args',
+    'env',
+    'envFile',
+    'programArgs',
+    'vmAdditionalArgs',
+    'preLaunchTask',
+    'postDebugTask',
+  ].filter((key) => {
+    const value = profile[key];
+    return (
+      value != null &&
+      (!Array.isArray(value) || value.length > 0) &&
+      (typeof value !== 'object' || Object.keys(value).length > 0)
+    );
+  });
+  if (unsupported.length || (profile.toolArgs !== undefined && !Array.isArray(profile.toolArgs)))
+    throw new TestError('INVALID_LAUNCH', '启动项包含独立运行器未支持的环境、任务或参数。');
+  const device = config.device ?? profile.deviceId;
+  if (
+    device !== undefined &&
+    (typeof device !== 'string' || device.includes('${') || !validLaunchDeviceId(device))
+  )
+    throw new TestError('INVALID_LAUNCH', '启动项需要明确的原生设备 ID。');
+  const expand = (value: unknown, fallback: string) =>
+    typeof value === 'string' ? value.replaceAll('${workspaceFolder}', root) : fallback;
+  const flutterRoot = resolve(root, expand(profile.cwd, config.flutterRoot));
+  const entry = resolve(flutterRoot, expand(profile.program, config.entry));
+  const dartDefines: Record<string, string> = Object.create(null);
+  let flavor: string | undefined;
+  const args = Array.isArray(profile.toolArgs) ? profile.toolArgs : [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === '--flavor' || (typeof arg === 'string' && arg.startsWith('--flavor='))) {
+      const value = arg === '--flavor' ? args[++index] : arg.slice('--flavor='.length);
+      if (!id.safeParse(value).success || value.includes('${'))
+        throw new TestError('INVALID_LAUNCH', '启动项的 flavor 无效。');
+      flavor = value;
+    } else if (arg === '--dart-define' || (typeof arg === 'string' && arg.startsWith('--dart-define='))) {
+      const definition = arg === '--dart-define' ? args[++index] : arg.slice('--dart-define='.length);
+      if (
+        typeof definition !== 'string' ||
+        definition.includes('${') ||
+        !/^[A-Za-z_][A-Za-z0-9_]*=/.test(definition)
+      )
+        throw new TestError('INVALID_LAUNCH', '启动项的 dart-define 无效。');
+      const split = definition.indexOf('=');
+      const key = definition.slice(0, split);
+      dartDefines[key] = definition.slice(split + 1);
+    } else {
+      throw new TestError('INVALID_LAUNCH', '启动项包含独立运行器未支持的参数，请在测试清单显式配置入口。');
+    }
+  }
+  return spec.parse({
+    ...config,
+    launchConfiguration: name,
+    flutterRoot: relative(root, flutterRoot) || '.',
+    entry: relative(flutterRoot, entry),
+    device,
+    flavor: config.flavor ?? flavor,
+    dartDefines: { ...dartDefines, ...config.dartDefines },
+  });
+}
+
 export async function readDebugProject(
   workspace: string,
   candidate?: { file: DefinitionFile; raw: string },
@@ -255,9 +362,21 @@ export async function readDebugProject(
     candidate?.file === 'suites.json' ? candidate.raw : await configText(project, 'suites.json');
   if (!manifest || (!directoryMode(project) && Buffer.byteLength(manifest) > limit))
     throw new TestError('INVALID_SUITE', '缺少套件清单，或清单超过 2 MiB。');
-  const config = spec.parse(JSON.parse(manifest));
+  const saved = JSON.parse(manifest);
+  const config = await resolveOfflineLaunch(root, spec.parse(saved), saved.entry !== undefined);
+  if (config.runtime === 'strict_mock' && saved.entry === undefined)
+    throw new TestError('BOOTSTRAP_REQUIRED', '严格 Mock 需要显式配置已接入启动屏障的 Debug 入口。');
   if (new Set(config.suites.map(({ id }) => id)).size !== config.suites.length)
     throw new TestError('INVALID_SUITE', '套件 ID 重复。');
+  for (const suite of config.suites) {
+    if (suite.betweenCases === 'ui_reset' && (config.runtime !== 'offline_ui' || !suite.isolation))
+      throw new TestError(
+        'ISOLATION_UNSUPPORTED',
+        `套件 ${suite.id} 的 UI 恢复需要离线启动配置、恢复动作和起点验证。`,
+      );
+    if (suite.betweenCases === 'host_reset' && config.runtime !== 'strict_mock')
+      throw new TestError('ISOLATION_UNSUPPORTED', `套件 ${suite.id} 的宿主清理需要严格 Mock 启动配置。`);
+  }
   const wsReplyRules = config.network?.wsReplyRules ?? [];
   if (new Set(wsReplyRules).size !== wsReplyRules.length)
     throw new TestError('INVALID_SUITE', 'WS 应答规则 ID 重复。');
@@ -469,6 +588,16 @@ export async function updateDebugDefinitions(workspace: string, request: unknown
       ...parsed.config.suites.flatMap((suite) => suite.commonScenes),
     ]);
     const checked = new Set<string>();
+    for (const suite of parsed.config.suites) {
+      if (suite.isolation)
+        for (const ref of [suite.isolation.resetAction, suite.isolation.verifyAction]) {
+          const key = JSON.stringify(ref);
+          if (!checked.has(key)) {
+            await scenes.getAction(ref.sceneId, ref.actionId);
+            checked.add(key);
+          }
+        }
+    }
     for (const test of parsed.tests.tests) {
       for (const ref of testActionReferences(test)) {
         const key = JSON.stringify(ref);
@@ -640,8 +769,12 @@ export interface DebugCaseReport {
     initializeMs?: number;
     probeMs?: number;
     firstUiMs?: number;
+    firstInputMs?: number;
     screenshotsMs?: number;
+    restoreMs?: number;
+    verifyMs?: number;
   };
+  isolationMode?: 'cold_start' | 'hot_restart' | 'ui_reset' | 'host_reset';
   suiteId?: string;
   testId: string;
   status: TestRun['status'] | 'skipped';
@@ -667,6 +800,7 @@ export interface DebugCaseReport {
     coverage: 'registered-transports-only';
   };
   screenshots?: DebugScreenshot[];
+  screenshotCount?: number;
   skippedScreenshots?: number;
   run?: TestRun;
 }
@@ -707,12 +841,17 @@ export function debugSelection(
   tests: Awaited<ReturnType<typeof readDebugProject>>['tests'],
   selection: { suiteIds?: string[]; suite?: string; testId?: string },
 ) {
-  const asCase = (item: (typeof config.suites)[number]['cases'][number], commonScenes: string[] = []) => ({
+  const asCase = (
+    item: (typeof config.suites)[number]['cases'][number],
+    suite?: (typeof config.suites)[number],
+  ) => ({
     ...(typeof item === 'string'
       ? { testId: item, delayMs: 0, permissions: {}, systemPermission: undefined }
       : { ...item, systemPermission: item.systemPermission }),
-    commonScenes,
-    ...(selection.suite ? { suiteId: selection.suite } : {}),
+    commonScenes: suite?.commonScenes ?? [],
+    suiteId: suite?.id,
+    isolation: suite?.isolation,
+    betweenCases: suite?.betweenCases ?? 'auto',
   });
   if (selection.suiteIds !== undefined) {
     const ids = selection.suiteIds;
@@ -728,7 +867,7 @@ export function debugSelection(
     const cases = ids.flatMap((id) => {
       const saved = config.suites.find((s) => s.id === id);
       if (!saved) throw new TestError('INVALID_SUITE', '指定套件不存在。');
-      return saved.cases.map((item) => ({ ...asCase(item, saved.commonScenes), suiteId: id }));
+      return saved.cases.map((item) => asCase(item, saved));
     });
     return { suite: undefined, cases };
   }
@@ -739,15 +878,19 @@ export function debugSelection(
   if (!testId) {
     suite ??= config.suites.length === 1 ? config.suites[0] : undefined;
     if (!suite) throw new TestError('INVALID_SUITE', '请选择一个已保存的测试套件。');
-    const { cases, commonScenes } = suite;
-    return { suite, cases: cases.map((item) => asCase(item, commonScenes)) };
+    return { suite, cases: suite.cases.map((item) => asCase(item, suite)) };
   }
-  const matches = (suite ? [suite] : config.suites).flatMap(({ cases, commonScenes }) =>
-    cases.map((item) => asCase(item, commonScenes)).filter((item) => item.testId === testId),
+  const matches = (suite ? [suite] : config.suites).flatMap((candidate) =>
+    candidate.cases.map((item) => asCase(item, candidate)).filter((item) => item.testId === testId),
   );
   if (suite && !matches.length)
     throw new TestError('INVALID_SUITE', `用例 ${testId} 不在套件 ${suite.id} 内。`);
-  if (matches.some((item) => !isDeepStrictEqual({ ...item }, { ...matches[0] })))
+  if (
+    matches.some(({ suiteId: _id, ...item }) => {
+      const { suiteId: _firstId, ...first } = matches[0];
+      return !isDeepStrictEqual(item, first);
+    })
+  )
     throw new TestError('FIXTURE_AMBIGUOUS', `用例 ${testId} 有多个不同环境；请指定含唯一夹具的套件。`);
   return { suite, cases: [matches[0] ?? asCase(testId)] };
 }
@@ -762,6 +905,9 @@ export function debugSceneDependencies(
   const ids = [
     ...new Set([
       ...commonScenes,
+      ...cases.flatMap(({ isolation }) =>
+        isolation ? [isolation.resetAction.sceneId, isolation.verifyAction.sceneId] : [],
+      ),
       ...selected.flatMap((test) => [
         ...testActionReferences(test).map(({ sceneId }) => sceneId),
         ...(test.sceneId ? [test.sceneId] : []),
@@ -824,6 +970,23 @@ async function projectFlutter(root: string) {
   return 'flutter';
 }
 
+export async function resolveDebugDevice(device?: string, signal?: AbortSignal) {
+  if (device === undefined && process.platform === 'darwin') {
+    try {
+      return await findBootedTestSimulator(signal);
+    } catch {
+      signal?.throwIfAborted();
+      throw new TestError(
+        'DEVICE_REQUIRED',
+        '请启动唯一的「Flutter Pilot Test」模拟器，或指定精确测试设备 ID。',
+      );
+    }
+  }
+  if (!device || !validLaunchDeviceId(device) || device.toLowerCase() === 'all')
+    throw new TestError('DEVICE_REQUIRED', '请指定一个支持热重启的 Debug 设备 ID。');
+  return device;
+}
+
 export async function runDebugSuite(options: {
   continueOnError?: boolean;
   workspace: string;
@@ -844,14 +1007,18 @@ export async function runDebugSuite(options: {
   const definition = await readDebugProject(options.workspace);
   const { root, flutterRoot, config, tests, entry } = definition;
   const { suite, cases } = debugSelection(config, tests, options);
+  const casesById = new Map(tests.tests.map((test) => [test.id, test]));
+  const contextHashes = new Map<string, string>();
+  const contextHash = (suiteId: string | undefined, testId: string) => {
+    const key = suiteId ? `suite:${suiteId}` : `case:${testId}`;
+    const existing = contextHashes.get(key);
+    if (existing) return existing;
+    const digest = executionContextHash(config, suiteId, testId);
+    contextHashes.set(key, digest);
+    return digest;
+  };
   const flutter = options.flutterBin ?? config.flutterBin ?? (await projectFlutter(root));
-  const device = options.device ?? config.device;
-  if (
-    !device ||
-    ['all', 'web-server', 'chrome', 'edge'].includes(device.toLowerCase()) ||
-    device.startsWith('-')
-  )
-    throw new TestError('DEVICE_REQUIRED', '请指定一个支持热重启的 Debug 设备 ID。');
+  const device = await resolveDebugDevice(options.device ?? config.device, options.signal);
   const batch: DebugBatchReport = {
     id: options.batchId ?? randomUUID(),
     status: 'running',
@@ -867,8 +1034,8 @@ export async function runDebugSuite(options: {
       testId,
       status: 'skipped',
       occurrence: randomUUID(),
-      contextHash: executionContextHash(config, suiteId ?? suite?.id, testId),
-      caseHash: hash(JSON.stringify(tests.tests.find((test) => test.id === testId))),
+      contextHash: contextHash(suiteId ?? suite?.id, testId),
+      caseHash: hash(JSON.stringify(casesById.get(testId))),
       permissionFixture: permissions,
     })),
   };
@@ -876,15 +1043,22 @@ export async function runDebugSuite(options: {
   await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
   await mkdir(dir, { mode: 0o700 });
   let batchWrites = Promise.resolve();
+  const compactReports = cases.length > 100;
+  let lastPersist = -Infinity;
   const persist = () => {
-    const current = text(batch);
+    lastPersist = performance.now();
+    const current = text(compactReports ? summarizeDebugBatch(batch) : batch);
     const write = batchWrites.then(() => save(join(dir, 'batch.json'), current));
     batchWrites = write.catch(() => {});
     return write;
   };
+  let lastNotification = -Infinity;
   const notify = () => {
+    lastNotification = performance.now();
     try {
-      options.onChange?.(structuredClone(batch));
+      options.onChange?.(
+        structuredClone(compactReports ? summarizeDebugBatch(batch, batch.activeIndex) : batch),
+      );
     } catch {
       /* detached UI */
     }
@@ -897,11 +1071,15 @@ export async function runDebugSuite(options: {
   const vm = new VmServiceClient({ timeoutMs: 10000 });
   const machine = new FlutterMachine(flutterRoot, flutter);
   const http = new StrictHttp();
-  const ui = new VmUiController(vm, { templatePath: join(options.resources, 'vm', 'ui.dart.txt') });
+  const ui = new VmUiController(vm, {
+    templatePath: join(options.resources, 'vm', 'ui.dart.txt'),
+    observeIsolateExit: true,
+  });
   const automationRuntime = debugAutomation(options.resources);
   let permissionSession: NativeSession | undefined;
   const automation = new AutomationController(automationRuntime, {
     vmExecute: (tool, args) => ui.execute(tool, args),
+    vmFrameWait: true,
     vmInvalidate: () => ui.invalidate(),
     vmConnected: () => !!vm.endpoint,
     changed: () => {},
@@ -912,7 +1090,10 @@ export async function runDebugSuite(options: {
     generation = 0,
     readyRun: string | undefined,
     activeRun: string | undefined;
+  let supportsHostReset = false;
+  let hostCaseClosed = false;
   let locksSafe = true,
+    blocked = false,
     saveError: unknown,
     writes = Promise.resolve();
   let index = 0;
@@ -950,7 +1131,7 @@ export async function runDebugSuite(options: {
   };
   let simulatorOwner: { device: string; appId: string; pid: number } | undefined;
   const lastReceipt = new Map<number, string>();
-  let screenshotBytes = 0;
+  const offline = config.runtime === 'offline_ui';
   let controller: TestController;
   const signal = options.signal;
   const stopping = () => {
@@ -983,6 +1164,7 @@ export async function runDebugSuite(options: {
       runId?: string;
       channels?: string[];
       blockedEgress?: number;
+      residentReset?: boolean;
       permissionState?: PermissionState;
       locale?: string;
     }>(bootstrap, { isolateId: isolate, op, ...extra });
@@ -1071,9 +1253,10 @@ export async function runDebugSuite(options: {
   };
   let requiresWs = false;
   let bridgeHost: '127.0.0.1' | '10.0.2.2' = '127.0.0.1';
-  const initialize = async (runId: string, until: AbortSignal, prior?: string) => {
-    isolate = await isolateWithBootstrap(until, prior);
+  const initialize = async (runId: string, until: AbortSignal, prior?: string, resident = false) => {
+    if (!resident) isolate = await isolateWithBootstrap(until, prior);
     until.throwIfAborted();
+    hostCaseClosed = false;
     const targetGeneration = String(++generation);
     // Compile the UI anchor concurrently with bootstrap. Commands join the same queue.
     const metrics = currentReport().performance!;
@@ -1089,6 +1272,7 @@ export async function runDebugSuite(options: {
       permissions: JSON.stringify(currentCase().permissions),
       wsEnabled: String(requiresWs),
     });
+    supportsHostReset = result.residentReset === true;
     if (!['preparing', 'adapter_ready'].includes(result.state))
       throw new TestError('BOOTSTRAP_REFUSED', '测试入口未接受本轮环境。');
     while (!until.aborted) {
@@ -1168,7 +1352,133 @@ export async function runDebugSuite(options: {
     }
     throw until.reason;
   };
-  const finish = async () => {
+  type Isolation = z.infer<typeof suiteIsolation>;
+  type Case = (typeof cases)[number];
+  const canReuse = (previous: Case | undefined, next: Case) =>
+    !!previous &&
+    previous.suiteId === next.suiteId &&
+    next.betweenCases !== 'hot_restart' &&
+    !!next.isolation;
+  const isolationPlans = new Map<string, ReturnType<typeof compileSceneAction>>();
+  const isolationKey = (ref: z.infer<typeof actionRef>) => `${ref.sceneId}/${ref.actionId}`;
+  const validateIsolation = (isolation: Isolation) => {
+    for (const [field, ref] of Object.entries(isolation)) {
+      const key = isolationKey(ref);
+      const compiled =
+        isolationPlans.get(key) ?? compileSceneAction(snapshot, ref.sceneId, ref.actionId, {}, 'flutter');
+      if (
+        compiled.steps.some(({ tool, args }) => {
+          if (tool === 'hide_keyboard' && field === 'resetAction') return false;
+          const selector = args.selector as { source?: string; key?: unknown } | undefined;
+          return (
+            !selector ||
+            selector.source !== 'flutter' ||
+            !selector.key ||
+            (field === 'verifyAction' && tool !== 'wait_for_widget')
+          );
+        })
+      )
+        throw new TestError(
+          'INVALID_ISOLATION',
+          '恢复动作须使用 Flutter Key，验证动作只允许等待具体验证状态。',
+        );
+      isolationPlans.set(key, compiled);
+    }
+  };
+  const runIsolation = async (ref: z.infer<typeof actionRef>, until: AbortSignal) => {
+    const guard = new WorkflowController(
+      { read: async () => snapshot },
+      {
+        acquire: async () => {},
+        release: async () => {},
+        execute: (_owner, tool, args, actionSignal) =>
+          automation.execute(tool, { ...args, backend: 'flutter' }, AbortSignal.any([actionSignal, until])),
+        changed: () => {},
+      },
+    );
+    until.throwIfAborted();
+    const run = await guard.start(ref.sceneId, ref.actionId, {}, 'flutter');
+    const cancel = () => guard.cancel(run.runId);
+    until.addEventListener('abort', cancel, { once: true });
+    if (until.aborted) cancel();
+    try {
+      await guard.waitForIdle();
+      until.throwIfAborted();
+      const result = guard.get(run.runId).run;
+      if (result.status !== 'completed')
+        throw new TestError(
+          'ISOLATION_UNCONFIRMED',
+          `隔离动作 ${ref.sceneId}/${ref.actionId} 未完成（${result.failure?.code ?? result.status}）。`,
+          true,
+        );
+    } finally {
+      until.removeEventListener('abort', cancel);
+      await guard.dispose();
+    }
+  };
+  const prepareOffline = async (runId: string, until: AbortSignal) => {
+    const item = currentCase();
+    const report = currentReport();
+    const metrics = report.performance!;
+    const start = performance.now();
+    const previous = isolate;
+    report.isolationMode = previous
+      ? canReuse(cases[index - 1], item)
+        ? 'ui_reset'
+        : 'hot_restart'
+      : 'cold_start';
+    if (report.isolationMode === 'hot_restart') {
+      ui.invalidate();
+      await machine.restart(true, until);
+      metrics.restartMs = Math.round(performance.now() - start);
+    }
+    if (report.isolationMode === 'ui_reset') {
+      const probe = await ui.probe();
+      if (!probe.supported || probe.isolateId !== previous)
+        throw new TestError('ISOLATION_UNCONFIRMED', '常驻 Flutter isolate 已失效。', true);
+    } else {
+      while (!until.aborted) {
+        const probe = await ui.probe();
+        if (probe.supported && probe.isolateId && probe.isolateId !== previous) {
+          isolate = probe.isolateId;
+          generation++;
+          break;
+        }
+        if (probe.isolateId === previous && previous) ui.invalidate();
+        await delay(50, undefined, { signal: until });
+      }
+    }
+    until.throwIfAborted();
+    metrics.initializeMs = Math.round(performance.now() - start) - (metrics.restartMs ?? 0);
+    if (item.isolation && item.betweenCases !== 'hot_restart') {
+      const verifyStart = performance.now();
+      await runIsolation(item.isolation.verifyAction, until);
+      metrics.verifyMs = Math.round(performance.now() - verifyStart);
+    }
+    readyRun = runId;
+  };
+  const finish = async (runId: string, status?: TestRun['status']) => {
+    if (offline) {
+      try {
+        const item = currentCase();
+        if (readyRun !== runId)
+          throw new TestError('TEARDOWN_UNCONFIRMED', '本例 Flutter UI 会话未确认。', true);
+        const next = cases[index + 1];
+        if (
+          (status === 'passed' || status === 'failed' || (status === 'error' && options.continueOnError)) &&
+          !signal.aborted &&
+          next &&
+          canReuse(item, next)
+        ) {
+          const start = performance.now();
+          await runIsolation(item.isolation!.resetAction, currentSignal());
+          currentReport().performance!.restoreMs = Math.round(performance.now() - start);
+        }
+      } finally {
+        readyRun = undefined;
+      }
+      return;
+    }
     readyRun = undefined;
     const records = http.records();
     const wsRecords = http.ws.records();
@@ -1233,15 +1543,18 @@ export async function runDebugSuite(options: {
     if (!isolate) return evidence;
     const result = await bootstrapCall('finish').catch(() => undefined);
     await evidence;
-    if (result?.state !== 'closed')
+    if (result?.state !== 'closed' || result.runId !== runId || result.generation !== String(generation))
       throw new TestError('TEARDOWN_UNCONFIRMED', '宿主数据空间清理未确认。', true);
+    hostCaseClosed = true;
     const coverage = currentReport().network;
     if (coverage) coverage.blockedEgress = result.blockedEgress;
-    if (typeof result.blockedEgress === 'number' && result.blockedEgress > 0)
+    if (typeof result.blockedEgress === 'number' && result.blockedEgress > 0) {
+      blocked = true;
       throw new TestError(
         'EGRESS_BLOCKED',
         `发现 ${result.blockedEgress} 次未接入夹具通道的 Dart HTTP 外发尝试，已阻断。`,
       );
+    }
   };
   const changed = () => {
     const id = controller.snapshot.activeRunId ?? activeRun;
@@ -1251,7 +1564,7 @@ export async function runDebugSuite(options: {
     item.status = run.status;
     if (generation) item.generation = generation;
     item.run = run;
-    notify();
+    if (run.status !== 'running' || performance.now() - lastNotification >= 150) notify();
     const file = join(dir, `${index + 1}.json`);
     const receipt = text(item);
     if (lastReceipt.get(index) === receipt) return;
@@ -1312,11 +1625,6 @@ export async function runDebugSuite(options: {
             return;
           if (signal.aborted) return;
           item.screenshots ??= [];
-          // Keep the last slot for a failure, even when a case has many UI checkpoints.
-          if (item.screenshots.length >= (assertion ? 5 : 6)) {
-            item.skippedScreenshots = (item.skippedScreenshots ?? 0) + 1;
-            return;
-          }
           const captureStart = performance.now();
           const receipt: DebugScreenshot = {
             status: 'unavailable',
@@ -1347,10 +1655,6 @@ export async function runDebugSuite(options: {
               receipt.reason = 'UI_UNAVAILABLE';
               return;
             }
-            if (screenshotBytes >= 64 * 1024 * 1024) {
-              receipt.reason = 'REPORT_LIMIT';
-              return;
-            }
             const result = await ui.execute('take_screenshot', { mode: 'screen' }, until);
             until.throwIfAborted();
             if (!result.ok) {
@@ -1358,13 +1662,12 @@ export async function runDebugSuite(options: {
               return;
             }
             const png = composeScreenshot(result);
-            if (png.length > 2 * 1024 * 1024 || screenshotBytes + png.length > 64 * 1024 * 1024) {
+            if (png.length > 2 * 1024 * 1024) {
               receipt.reason = 'REPORT_LIMIT';
               return;
             }
             const file = `${index + 1}.screen-${item.screenshots.length + 1}.png`;
             await writeFile(join(dir, file), png, { mode: 0o600, flag: 'wx' });
-            screenshotBytes += png.length;
             Object.assign(receipt, { status: 'saved', file, width: result.width, height: result.height });
           } catch {
             receipt.reason = until.aborted ? 'CAPTURE_INTERRUPTED' : 'CAPTURE_FAILED';
@@ -1379,9 +1682,14 @@ export async function runDebugSuite(options: {
       : undefined,
     acquire: async () => {},
     release: async () => {},
+    vmTap: true,
     changed,
     prepare: async (runId, sceneId, mock, requirements, _snapshot, caseSignal) => {
       await assertOwnership();
+      if (offline) {
+        await prepareOffline(runId, AbortSignal.any([currentSignal(), ...(caseSignal ? [caseSignal] : [])]));
+        return;
+      }
       const selected = [
         ...new Set([...config.commonScenes, ...currentCase().commonScenes, ...(sceneId ? [sceneId] : [])]),
       ];
@@ -1390,7 +1698,10 @@ export async function runDebugSuite(options: {
         if (!scene) throw new TestError('INVALID_SCENE', '指定 Mock Scene 不存在。');
         return scene;
       });
-      const fail = (failure: TestError) => controller.failActive(failure);
+      const fail = (failure: TestError) => {
+        blocked = true;
+        controller.failActive(failure);
+      };
       http.plan(
         runId,
         [
@@ -1415,8 +1726,24 @@ export async function runDebugSuite(options: {
       const until = AbortSignal.any([currentSignal(), ...(caseSignal ? [caseSignal] : [])]);
       const metrics = currentReport().performance!;
       const start = performance.now();
-      if (!isolate) {
-        await initialize(runId, until);
+      const current = currentCase();
+      const freshIsolate =
+        current.systemPermission ||
+        Object.keys(current.permissions).length ||
+        casesById.get(current.testId)?.steps?.some((step) => 'runtime' in step);
+      const useHostReset =
+        !!isolate &&
+        supportsHostReset &&
+        hostCaseClosed &&
+        !freshIsolate &&
+        ['auto', 'host_reset'].includes(current.betweenCases);
+      if (isolate && current.betweenCases === 'host_reset' && !useHostReset)
+        throw new TestError('ISOLATION_UNSUPPORTED', '当前宿主或用例不满足同 isolate 的完整清理契约。');
+      currentReport().isolationMode = useHostReset ? 'host_reset' : isolate ? 'hot_restart' : 'cold_start';
+      if (!isolate || useHostReset) {
+        await initialize(runId, until, undefined, useHostReset);
+        if (current.betweenCases === 'host_reset' && !supportsHostReset)
+          throw new TestError('ISOLATION_UNSUPPORTED', '宿主未声明支持同 isolate 的完整清理。');
       } else {
         const previous = isolate;
         ui.invalidate();
@@ -1442,8 +1769,10 @@ export async function runDebugSuite(options: {
         const state = await bootstrapCall('quiesce');
         if (state.state !== 'quiesced')
           throw new TestError('RESTART_UNCONFIRMED', '旧代次宿主后台任务未确认结束。', true);
-        if (state.blockedEgress)
+        if (state.blockedEgress) {
+          blocked = true;
           throw new TestError('EGRESS_BLOCKED', '热重启前发现未接入夹具通道的 Dart HTTP 外发尝试，已阻断。');
+        }
         http.rotate();
         ui.invalidate();
         await machine.restart(true, until);
@@ -1471,7 +1800,12 @@ export async function runDebugSuite(options: {
       const metrics = currentReport().performance!;
       const start = performance.now();
       const result = await automation.execute(tool, { ...args, backend: 'flutter' }, actionSignal);
-      metrics.firstUiMs ??= Math.round(performance.now() - start);
+      const duration = Math.round(performance.now() - start);
+      metrics.firstUiMs ??= duration;
+      if (['tap', 'enter_text', 'scroll'].includes(tool)) {
+        const timings = result.timings as Record<string, number> | undefined;
+        metrics.firstInputMs ??= Math.round(timings?.inputMs ?? duration);
+      }
       return result;
     },
     baseline: async () => ({ at: runnerClock(), httpIds: [], wsIds: [] }),
@@ -1489,9 +1823,9 @@ export async function runDebugSuite(options: {
       snapshot: frozen,
       configHash,
     } = await freezeDebugDefinition(definition, cases);
-    snapshot = frozen;
+    snapshot = freezeSceneActions(frozen);
     batch.configHash = configHash;
-    const sceneHash = hash(JSON.stringify(snapshot.scenes));
+    const sceneHash = hash(JSON.stringify(frozen.scenes));
     for (const item of batch.cases) item.sceneHash = sceneHash;
     const fixtureIds = new Set([
       ...commonScenes,
@@ -1510,8 +1844,9 @@ export async function runDebugSuite(options: {
           '独立 HTTP 仅支持直接 Mock 响应，不支持外发、重定向或断点。',
         );
     }
+    const validated = new Set<string>();
     for (const used of cases) {
-      const item = selected.find((test) => test.id === used.testId)!;
+      const item = casesById.get(used.testId)!;
       for (const { selector } of [
         ...(item.expect.ui ?? []),
         ...(item.outcomes ?? []).flatMap(({ ui }) => ui ?? []),
@@ -1523,6 +1858,35 @@ export async function runDebugSuite(options: {
       ];
       const activeScenes = snapshot.scenes.filter(({ id }) => layers.includes(id));
       const wsRules = activeScenes.flatMap(({ wsRules }) => wsRules).filter(({ enabled }) => enabled);
+      if (
+        used.betweenCases === 'host_reset' &&
+        (offline ||
+          used.systemPermission ||
+          Object.keys(used.permissions).length ||
+          item.steps?.some((step) => 'runtime' in step))
+      )
+        throw new TestError(
+          'ISOLATION_UNSUPPORTED',
+          'host_reset 需要严格 Mock，权限及重启专项用例使用 hot_restart。',
+        );
+      if (
+        offline &&
+        (config.network ||
+          used.delayMs ||
+          used.systemPermission ||
+          Object.keys(used.permissions).length ||
+          item.mock ||
+          item.events?.length ||
+          item.expect.http?.length ||
+          item.expect.ws?.length ||
+          item.outcomes?.length ||
+          item.steps?.some((step) => 'runtime' in step) ||
+          wsRules.length ||
+          activeScenes.some(({ httpRules }) => httpRules.some(({ enabled }) => enabled)))
+      )
+        throw new TestError('OFFLINE_UI_REQUIRED', `用例 ${item.id} 需要严格 Mock 或宿主运行能力。`);
+      if (offline && used.isolation && used.betweenCases !== 'hot_restart') validateIsolation(used.isolation);
+
       if (
         (wsRules.length ||
           item.expect.ws?.length ||
@@ -1569,7 +1933,10 @@ export async function runDebugSuite(options: {
             'MOCK_CONFLICT',
             `用例 ${item.id} 含相同匹配条件与优先级的 HTTP 规则：${rule.id}。`,
           );
-      await controller.validate(item.id, 'flutter');
+      if (!validated.has(item.id)) {
+        await controller.validate(item.id, 'flutter');
+        validated.add(item.id);
+      }
     }
     batch.startup = { validationMs: Date.now() - batch.startedAt };
     const deviceStart = performance.now();
@@ -1680,7 +2047,24 @@ export async function runDebugSuite(options: {
         })),
       }),
     );
-    port = await http.start();
+    if (config.reportScreenshots) {
+      const disk = await statfs(dir);
+      const uiCheckpoints = (checks: { ui?: readonly unknown[]; uiGroups?: readonly unknown[] }) =>
+        (checks.ui?.length ?? 0) + (checks.uiGroups?.length ?? 0);
+      const maxImages = cases.reduce((sum, { testId }) => {
+        const test = casesById.get(testId)!;
+        return (
+          sum +
+          1 +
+          (config.reportScreenshots === true
+            ? uiCheckpoints(test.expect) + Math.max(0, ...(test.outcomes ?? []).map(uiCheckpoints))
+            : 0)
+        );
+      }, 0);
+      if (disk.bavail * disk.bsize < maxImages * 2 * 1024 * 1024)
+        throw new TestError('REPORT_DISK_SPACE', '报告磁盘空间不足以保存本批次截图。');
+    }
+    if (!offline) port = await http.start();
     signal.throwIfAborted();
     batch.coldStarts++;
     await persist();
@@ -1696,7 +2080,10 @@ export async function runDebugSuite(options: {
     batch.startup.launchMs = Math.round(performance.now() - launchStart);
     const connectStart = performance.now();
     await vm.connect(endpoint);
-    await vm.call('streamListen', { streamId: 'Extension' });
+    await Promise.all([
+      vm.call('streamListen', { streamId: 'Extension' }),
+      vm.call('streamListen', { streamId: 'Isolate' }),
+    ]);
     batch.startup.connectMs = Math.round(performance.now() - connectStart);
     const setupStart = performance.now();
     if (environment.platform === 'ios' && environment.emulator && appId) {
@@ -1752,6 +2139,7 @@ export async function runDebugSuite(options: {
           signal.aborted ||
           batch.status !== 'running' ||
           !Number.isInteger(position) ||
+          (offline && cases.some(({ isolation }) => isolation)) ||
           position <= index ||
           position >= cases.length ||
           (occurrence !== undefined && batch.cases[position]?.occurrence !== occurrence)
@@ -1774,7 +2162,7 @@ export async function runDebugSuite(options: {
       signal.throwIfAborted();
       batch.activeIndex = index;
       currentReport().performance = {};
-      await persist();
+      if (!compactReports || performance.now() - lastPersist >= 1000) await persist();
       const result = await controller.start(currentCase().testId, {}, 'flutter');
       activeRun = result.runId;
       if (signal.aborted) stopping();
@@ -1785,9 +2173,14 @@ export async function runDebugSuite(options: {
       await assertOwnership();
       await writes;
       if (saveError) throw saveError;
+      await save(join(dir, `${index + 1}.html`), renderDebugReport(batch, index));
       const item = currentReport();
-      const recoverable = item.status === 'failed' || (options.continueOnError && item.status === 'error');
-      if (item.status !== 'passed' && !(recoverable && item.run?.cleanup.status === 'completed')) break;
+      lastReceipt.delete(index);
+      if (compactReports) batch.cases[index] = summarizeDebugCase(item);
+      const recoverable =
+        !blocked && (item.status === 'failed' || (options.continueOnError && item.status === 'error'));
+      if (blocked || (item.status !== 'passed' && !(recoverable && item.run?.cleanup.status === 'completed')))
+        break;
     }
     const statuses = batch.cases.map(({ status }) => status);
     batch.status = statuses.includes('uncertain')
@@ -1859,15 +2252,15 @@ export async function runDebugSuite(options: {
         batch.failure ??
         (batch.status === 'cancelled' ? '批次已取消。' : '此前的运行或清理未确认，不执行后续项。');
       await save(join(dir, `${i + 1}.json`), text(item));
+      await save(join(dir, `${i + 1}.html`), renderDebugReport(batch, i));
       await appendFile(
         join(dir, `${i + 1}.jsonl`),
         `${JSON.stringify({ at: batch.finishedAt, status: 'skipped', reason: item.skippedReason })}\n`,
         { mode: 0o600 },
       );
     }
-    for (const [index] of batch.cases.entries())
-      await save(join(dir, `${index + 1}.html`), renderDebugReport(batch, index));
-    await save(join(dir, 'report.html'), renderDebugReport(batch));
+
+    await save(join(dir, 'report.html'), renderDebugReport(summarizeDebugBatch(batch)));
     await persist();
     notify();
   }

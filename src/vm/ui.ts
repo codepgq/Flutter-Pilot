@@ -18,6 +18,8 @@ export interface UiKey {
 }
 export interface VmUiOptions {
   templatePath?: string;
+  /** Caller subscribes to Isolate events and invalidates before any restart. */
+  observeIsolateExit?: boolean;
   timeoutMs?: number;
 }
 type EventRpc = VmRpc & {
@@ -249,6 +251,7 @@ export class VmUiController {
   }
 
   private async ensureAnchor(generation: number) {
+    if (this.anchor && this.options.observeIsolateExit) return;
     const vm = await this.rpc.call<any>('getVM');
     const isolates = (vm.isolates ?? []).filter((item: any) => !item.isSystemIsolate);
     if (this.anchor && isolates.some((item: any) => item.id === this.anchor!.isolateId)) return;

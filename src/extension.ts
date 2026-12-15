@@ -2374,8 +2374,10 @@ class Workbench {
         return {
           totalSuites: config.suites.length,
           totalTests: tests.tests.length,
-          suites: config.suites.slice(offset, end).map(({ id, cases }) => ({
+          runtime: config.runtime,
+          suites: config.suites.slice(offset, end).map(({ id, cases, betweenCases }) => ({
             id,
+            betweenCases,
             cases: cases.map((item) => (typeof item === 'string' ? item : item.testId)),
           })),
           tests: tests.tests
@@ -2396,6 +2398,7 @@ class Workbench {
         return await startDebugBatch(
           { workspace, node, entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs') },
           {
+            suiteIds: args.suiteIds as string[] | undefined,
             suiteId: args.suiteId as string | undefined,
             testId: args.testId as string | undefined,
             deviceId: args.deviceId as string | undefined,

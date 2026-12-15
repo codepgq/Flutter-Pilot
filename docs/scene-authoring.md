@@ -62,6 +62,8 @@ Mock 使用假 token 时，登录后的账号详情、地址、组合、通知�
 
 动作定义保存在业务 `scenes/` 的公共操作 Scene；可复用模式整理进 [随包示例](../resources/example.scenes.json)，仅作为新项目的模板，不是业务项目的第二配置来源。[动作目录](scene-actions-catalogue.md) 只索引 ID、前提、参数和验证状态，不复制步骤或生成运行 catalogue。Test Case 使用独立的 `tests/index.json` 目录库或旧版 `tests.json` 管理环境与断言。首次编写可参考宿主的 `.flutter-pilot/docs/README.md`。
 
+单次启动的批量回归把恢复动作与起点验证动作放在公共 Scene，由套件引用。验证应包含能区分初始业务状态的 Flutter Key 条件，例如筛选值或账户标识。提交动作保留实际指针步骤，在 v3 用例用 `.dispatch` 绑定本轮网络观察窗口。按单例、正序和反序核对通过状态、业务证据和清理。见 [批次配置](testing.md#单次启动的-ui-批次)。
+
 协议和示例用生产目录 schema、`validateScenePackage` / `compileSceneAction` 校验。重构保持展开后的原子行为不变，并确认公共操作没有修改 `activeSceneId`；适当验证 secret 传播与执行锁。工作台涉及布局或操作交互时补相应 UI 回归；VM 模板变化同时验证真实注入上下文。
 
 交付记录分别注明 schema / 单元验证、模拟器实际流程、真实设备和未覆盖业务，不把某次成功耗时当作性能保证。本轮 Wali 登录 15 步、工作台手动返回主页 4 步与网络验证记录见 [验收记录](validation.md)；历史证据不代替未来改动后的复验。

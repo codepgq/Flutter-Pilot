@@ -174,6 +174,7 @@ final class PilotFixtures {
 /// without starting business work. [start] runs only after runner verification.
 /// [finish] cleans the current data namespace and must report cleanup errors.
 void registerPilotBootstrap({
+  bool residentReset = false,
   Future<Set<String>> Function(PilotFixtures)? install,
   Future<String> Function(String)? readPermission,
   Future<void> Function(PilotFixtures)? quiesce,
@@ -197,7 +198,12 @@ void registerPilotBootstrap({
           permissionState = 'unsupported';
         }
       case 'prepare':
-        if (state != 'waiting') break;
+        if (state != 'waiting' && !(residentReset && state == 'closed')) break;
+        if ((network?.blocked ?? 0) > 0) {
+          state = 'error';
+          break;
+        }
+        channels.clear();
         final url = Uri.parse(args['url']!);
         if (url.scheme != 'http' ||
             !['127.0.0.1', '10.0.2.2'].contains(url.host) ||
@@ -272,6 +278,7 @@ void registerPilotBootstrap({
       'runId': fixtures?.runId,
       'generation': fixtures?.generation,
       'channels': channels.toList(),
+      if (residentReset) 'residentReset': true,
       'locale': Platform.localeName,
       if (permissionState != null) 'permissionState': permissionState,
       'blockedEgress': network?.blocked ?? 0,

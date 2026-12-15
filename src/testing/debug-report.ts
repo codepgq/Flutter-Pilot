@@ -17,18 +17,46 @@ export async function readDebugReportFile<T>(path: string, max = 8 * 1024 * 1024
 /** Never resume or rewrite a batch from disk. Queue positions may have changed before the interruption. */
 export async function recoverDebugReport(dir: string, report: DebugBatchReport): Promise<DebugBatchReport> {
   if (report.status !== 'running') return report;
-  return {
-    ...report,
-    cases: await Promise.all(
-      report.cases.map(async (item, index) => {
+  const cases = report.cases.slice();
+  const readConcurrency = 32;
+  for (let offset = 0; offset < cases.length; offset += readConcurrency) {
+    await Promise.all(
+      cases.slice(offset, offset + readConcurrency).map(async (item, position) => {
+        const index = offset + position;
         const saved = await readDebugReportFile<DebugCaseReport>(join(dir, `${index + 1}.json`)).catch(
           () => undefined,
         );
-        return saved?.occurrence && saved.occurrence === item.occurrence && saved.testId === item.testId
-          ? saved
-          : item;
+        if (saved?.occurrence && saved.occurrence === item.occurrence && saved.testId === item.testId)
+          cases[index] = saved;
       }),
-    ),
+    );
+  }
+  return { ...report, cases };
+}
+
+export function summarizeDebugCase(item: DebugCaseReport): DebugCaseReport {
+  const run = item.run;
+  if (!run) return item;
+  const { screenshots, ...summary } = item;
+  return {
+    ...summary,
+    screenshotCount: item.screenshotCount ?? screenshots?.filter(({ status }) => status === 'saved').length,
+    run: {
+      ...run,
+      name: run.name.slice(0, 256),
+      steps: [],
+      assertions: [],
+      events: [],
+      inputs: {},
+      vars: {},
+    },
+  };
+}
+
+export function summarizeDebugBatch(batch: DebugBatchReport, activeIndex?: number): DebugBatchReport {
+  return {
+    ...batch,
+    cases: batch.cases.map((item, index) => (index === activeIndex ? item : summarizeDebugCase(item))),
   };
 }
 
@@ -81,7 +109,7 @@ function evidenceCard(screenshot: DebugScreenshot, caseNumber: number) {
   if (
     screenshot.status === 'saved' &&
     screenshot.file &&
-    new RegExp(`^${caseNumber}\\.screen-[1-6]\\.png$`).test(screenshot.file)
+    new RegExp(`^${caseNumber}\\.screen-[1-9]\\d{0,2}\\.png$`).test(screenshot.file)
   ) {
     const file = screenshot.file;
     return `<figure><button type="button" class="photo" data-image="${file}" aria-haspopup="dialog" aria-label="查看原图 · ${title}"><img alt="${title} · Flutter 截图" src="${file}" loading="lazy" /><span>查看原图</span></button>${caption}</figure>`;
@@ -108,13 +136,26 @@ export const debugReportScriptHash = `'sha256-${createHash('sha256').update(prev
 
 /** The same standalone report works on disk and from the project-specific local server. */
 export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
-  const cases = batch.cases.flatMap((item, index) =>
-    caseIndex === undefined || index === caseIndex ? [{ item, number: index + 1 }] : [],
-  );
+  const cases =
+    caseIndex === undefined
+      ? batch.cases.map((item, index) => ({ item, number: index + 1 }))
+      : batch.cases[caseIndex]
+        ? [{ item: batch.cases[caseIndex], number: caseIndex + 1 }]
+        : [];
+  const durations = cases
+    .flatMap(({ item }) => (item.run?.durationMs === undefined ? [] : [item.run.durationMs]))
+    .sort((a, b) => a - b);
+  const average = durations.length
+    ? durations.reduce((total, ms) => total + ms, 0) / durations.length
+    : undefined;
+  const p95 = durations[Math.ceil(durations.length * 0.95) - 1];
+  const slowest = durations.at(-1);
   const cleanup = batch.cleanup === 'unconfirmed' ? '待确认' : batch.cleanup ? '已确认' : '—';
   const passed = cases.filter(({ item }) => item.status === 'passed').length;
   const screenshots = cases.reduce(
-    (total, { item }) => total + (item.screenshots?.filter(({ status }) => status === 'saved').length ?? 0),
+    (total, { item }) =>
+      total +
+      (item.screenshotCount ?? item.screenshots?.filter(({ status }) => status === 'saved').length ?? 0),
     0,
   );
   const title = caseIndex === undefined ? '批次报告' : '用例报告';
@@ -341,6 +382,7 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
   }
   </style></head><body><main><header><p class="brand">FLUTTER PILOT / ${title}</p><h1>${escaped(focus?.run?.name ?? focus?.testId ?? batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(focus?.status ?? batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 批次清理${cleanup}${batch.finishedAt === undefined ? '' : ' · 批次总耗时 ' + formatDuration(batch.finishedAt - batch.startedAt)}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
   ${batch.startup ? `<p>批次校验 ${formatDuration(batch.startup.validationMs)} · 设备与环境 ${formatMetric(batch.startup.deviceMs)} · Flutter 启动 ${formatMetric(batch.startup.launchMs)} · VM 连接 ${formatMetric(batch.startup.connectMs)} · 接入后准备 ${formatMetric(batch.startup.setupMs)}</p>` : ''}
+  ${durations.length > 1 ? `<p>单例平均 ${formatMetric(average)} · P95 ${formatMetric(p95)} · 最慢 ${formatMetric(slowest)}</p>` : ''}
   <div class="stats"><div class="stat"><strong>${passed}/${cases.length}</strong><span>用例通过</span></div><div class="stat"><strong>${batch.coldStarts}</strong><span>批次 App 冷启动</span></div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
   <nav class="row links" aria-label="批次文件">${focus ? '<a href="report.html">批次报告</a>' : ''}<a href="batch.json">批次 JSON</a><a href="definition.json">脱敏定义快照</a></nav>
   ${batch.environment ? `<details><summary>设备、SDK 和构建标识</summary><pre>${escaped(JSON.stringify(batch.environment, null, 2))}</pre></details>` : ''}
@@ -348,13 +390,14 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
     .map(({ item, number }) => {
       const gallery = item.screenshots?.map((screenshot) => evidenceCard(screenshot, number)).join('') ?? '';
       return `<article><div class="row"><h2>${escaped(item.run?.name ?? item.testId)}</h2>${statusBadge(item.status)}${item.run?.durationMs === undefined ? '' : '<span>用例耗时 ' + formatDuration(item.run.durationMs) + '</span>'}</div>
-    ${item.performance ? `<p>热重启 ${formatMetric(item.performance.restartMs)} · 初始化 ${formatMetric(item.performance.initializeMs)} · 首个 UI 操作 ${formatMetric(item.performance.firstUiMs)} · UI 预热（并行）${formatMetric(item.performance.probeMs)} · 截图（累计）${formatMetric(item.performance.screenshotsMs)}</p>` : ''}
+    ${item.performance ? `<p>热重启 ${formatMetric(item.performance.restartMs)} · 初始化 ${formatMetric(item.performance.initializeMs)} · 首个 UI 操作 ${formatMetric(item.performance.firstUiMs)} · 首次输入 ${formatMetric(item.performance.firstInputMs)} · UI 预热（并行）${formatMetric(item.performance.probeMs)} · 截图（累计）${formatMetric(item.performance.screenshotsMs)}</p>` : ''}
+    ${item.isolationMode ? `<p>隔离 ${item.isolationMode} · 恢复 ${formatMetric(item.performance?.restoreMs)} · 起点验证 ${formatMetric(item.performance?.verifyMs)}</p>` : ''}
     ${item.run?.steps?.length ? `<details><summary>步骤耗时</summary><ol>${item.run.steps.map((step) => `<li>${escaped(step.path)} · ${escaped(step.tool)} · ${step.durationMs === undefined ? '—' : formatDuration(step.durationMs)}</li>`).join('')}</ol></details>` : ''}
     ${item.run?.failure ? `<p>${escaped(item.run.failure.code)} · ${escaped(item.run.failure.message)}</p>` : ''}
-    <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : '<p class="muted">本例没有保存截图。</p>'}
+    <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : item.screenshotCount ? `<p class="muted">共 ${item.screenshotCount} 张，打开逐例 HTML 查看。</p>` : '<p class="muted">本例没有保存截图。</p>'}
     ${item.skippedScreenshots ? `<p class="muted">超过单例截图上限，省略 ${item.skippedScreenshots} 个检查点。</p>` : ''}
     ${item.run || item.skippedReason ? `<nav class="row links" aria-label="逐例文件">${focus ? '' : `<a href="${number}.html">逐例 HTML</a>`}<a href="${number}.json">逐例 JSON</a><a href="${number}.jsonl">日志</a>${item.http ? `<a href="${number}.evidence.json">网络证据</a>` : ''}</nav>` : ''}
-    <details><summary>逐例记录</summary><pre>${escaped(JSON.stringify(item, null, 2))}</pre></details></article>`;
+    ${focus ? `<details><summary>逐例记录</summary><pre>${escaped(JSON.stringify(item, null, 2))}</pre></details>` : ''}</article>`;
     })
     .join('')}</div>
   </main>${screenshots ? `<dialog id="image-preview" aria-label="截图预览"><form method="dialog"><button type="submit" autofocus aria-label="关闭预览" title="关闭预览">×</button><img alt="" /></form></dialog><script>${previewScript}</script>` : ''}</body></html>`;

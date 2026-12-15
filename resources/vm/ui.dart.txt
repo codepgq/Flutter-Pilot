@@ -462,7 +462,8 @@
       finally { timings['inputMs'] = (timings['inputMs'] ?? 0) + clock.elapsedMicroseconds / 1000; }
     }
     if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
-    if (binding.rootElement == null) return fail('APP_NOT_READY', 'Flutter 尚未挂载根 Widget。');
+    final waitForTap = tool == 'tap' && args['waitForActionable'] == true;
+    if (binding.rootElement == null && !waitForTap) return fail('APP_NOT_READY', 'Flutter 尚未挂载根 Widget。');
     if (tool == 'probe') return {'ok': true, 'experimental': true, 'keyTypes': ['string', 'int']};
     if (tool == 'get_ui_geometry') return geometry();
     if (tool == 'perform_gesture') return gesture(args['tracks']);
@@ -556,19 +557,45 @@
         }
       }
     }
-    if (tool == 'wait_for_widget') {
+    if (tool == 'wait_for_widget' || waitForTap) {
       final deadline = DateTime.now().add(Duration(milliseconds: args['timeoutMs'] ?? 5000));
-      final condition = args['condition'] ?? args['state'] ?? 'present';
+      final condition = waitForTap ? 'actionable' : args['condition'] ?? args['state'] ?? 'present';
+      final settle = waitForTap || (args['settle'] == true && (condition == 'visible' || condition == 'actionable'));
+      final waitClock = Stopwatch()..start();
+      Map<String, dynamic>? lastWidget;
+      dynamic previousBounds;
+      Element? previousElement;
+      var attempts = 0;
       while (state['active'] == true) {
         if (!await waitForFrame(deadline.difference(DateTime.now()).inMilliseconds)) {
-          return fail('WAIT_TIMEOUT', '等待 Widget 渲染帧超时。');
+          return {...fail('WAIT_TIMEOUT', '等待 Widget 渲染帧超时。'), if (settle) 'attempts': attempts, if (settle && attempts != 0) 'present': lastWidget != null, if (lastWidget != null) 'widget': lastWidget};
         }
+        if (state['active'] != true) break;
+        attempts++;
         final found = locate(args);
         if (found.length > 1) return fail('AMBIGUOUS_KEY', '范围内存在多个匹配 Key。');
+        if (settle) {
+          lastWidget = found.isEmpty ? null : describe(found.single, settleOnly: true);
+          final ready = lastWidget?[condition] == true && lastWidget?['enabled'] == true;
+          final bounds = ready ? lastWidget!['bounds'] : null;
+          if (bounds != null && previousBounds != null &&
+              ['x', 'y', 'width', 'height'].every((key) => bounds[key] == previousBounds[key]) &&
+              !DateTime.now().isAfter(deadline)) {
+            if (!waitForTap) return {'ok': true, 'condition': condition, 'widget': lastWidget, 'attempts': attempts};
+            if (identical(previousElement, found.single)) {
+              timings['waitMs'] = waitClock.elapsedMicroseconds / 1000;
+              sampled = found;
+              break;
+            }
+          }
+          previousBounds = bounds;
+          previousElement = ready ? found.single : null;
+          continue;
+        }
         if ((condition == 'absent' && found.isEmpty) || (found.length == 1 && (condition == 'present' || (condition == 'visible' && describe(found.single)['visible'] == true) || (condition == 'enabled' && describe(found.single)['enabled'] == true) || (condition == 'actionable' && describe(found.single)['actionable'] == true)))) return {'ok': true, 'condition': condition, if (found.isNotEmpty) 'widget': describe(found.single)};
         if (DateTime.now().isAfter(deadline)) return fail('WAIT_TIMEOUT', '等待 Widget 状态超时。');
       }
-      return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
+      if (sampled == null) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
     }
     final found = sampled ?? locate(args);
     if (found.isEmpty) return fail('NOT_FOUND', '当前已挂载界面没有匹配的 Key。');
@@ -581,6 +608,21 @@
     }
     if (tool == 'find_widget') return {'ok': true, 'count': 1, 'widget': describe(element, settleOnly: args['settle'] == true)};
     if (tool == 'tap') {
+      if (args['waitForActionable'] is bool) {
+        // A settled sample and this dispatch run in the same Flutter frame.
+        if (!waitForTap && describe(element, settleOnly: true)['actionable'] != true) {
+          return fail('NOT_HIT_TESTABLE', '实际派发前目标已不可操作。');
+        }
+        final box = boxFor(element);
+        if (box == null) return fail('NOT_VISIBLE', '目标尚未布局或不可见。');
+        final point = box.localToGlobal(box.size.center(Offset.zero));
+        return measureInput(() => gesture([{'actions': [
+          {'type': 'pointerMove', 'x': point.dx, 'y': point.dy},
+          {'type': 'pointerDown'},
+          {'type': 'pause', 'duration': 45},
+          {'type': 'pointerUp'},
+        ]}]));
+      }
       final target = actionTarget(element);
       if (!actionEnabled(element, target)) return fail('NOT_ENABLED', '目标当前不可操作。');
       if (target == null) return fail('AMBIGUOUS_ACTION_TARGET', '指定 Key 必须对应唯一交互目标。');

@@ -605,7 +605,9 @@
           <section id="cases-panel" aria-labelledby="cases-title">
             <div class="section-head">
               <h2 id="cases-title">用例与套件</h2>
-              <button id="suite">运行套件</button>
+              <div class="row">
+                <button id="suite">运行套件</button><button id="suite-batch">合批运行</button>
+              </div>
             </div>
             <div class="row">
               <label
@@ -614,10 +616,17 @@
               ></label>
             </div>
             <div id="suite-pages"></div>
+            <details id="suite-batch-picker">
+              <summary>选择合批套件</summary>
+              <div id="suite-batch-options" class="row"></div>
+            </details>
             <ul id="tests" class="list"></ul>
             <details>
               <summary>管理用例和套件定义</summary>
-              <p>宿主项目使用手册 <code>.flutter-pilot/docs/README.md</code> 介绍 Scene、API Mock、UI 操作和测试，附可复制的示例。</p>
+              <p>
+                宿主项目使用手册 <code>.flutter-pilot/docs/README.md</code> 介绍 Scene、API Mock、UI
+                操作和测试，附可复制的示例。
+              </p>
               <p>
                 用表单新建、复制和编辑用例；高级 JSON
                 可编辑完整定义。删除用例前请先移除套件引用。运行中的批次使用冻结快照。

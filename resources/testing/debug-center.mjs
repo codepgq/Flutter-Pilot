@@ -12,9 +12,9 @@ let state,
   editing = 0,
   saving = false;
 const hdr = { 'x-pilot-center': '1', 'content-type': 'application/json' };
-async function post(route, headers = hdr) {
+async function post(route, headers = hdr, body) {
   try {
-    const res = await request(route, { method: 'POST', headers });
+    const res = await request(route, { method: 'POST', headers, body });
     el('error').textContent = res.ok ? '' : (await res.json()).error;
   } catch {
     el('error').textContent = '无法访问测试中心。';
@@ -37,7 +37,10 @@ const badge = (status) =>
 const withClass = (tag, className, text) => Object.assign(make(tag, text), { className });
 const empty = (text) => withClass('li', 'empty', text);
 let suiteOffset = 0;
-let caseListKey, historyListKey, queueListKey;
+let timelineBatch, timelineOffset;
+const timelinePageSize = 50;
+let caseListKey, historyListKey, queueListKey, suitePickerKey;
+const selectedSuites = new Set();
 function draw(data) {
   state = data;
   updateFlow(data);
@@ -63,6 +66,25 @@ function draw(data) {
   const waiting = data.queue ?? [];
   const queueFull = waiting.length >= 20;
   el('suite').disabled = queueFull || !data.suites.length;
+  const pickerKey = JSON.stringify(data.suites.map(({ id }) => id));
+  if (pickerKey !== suitePickerKey) {
+    suitePickerKey = pickerKey;
+    el('suite-batch-options').replaceChildren(
+      ...data.suites.map(({ id }) => {
+        const label = make('label', id);
+        const choice = Object.assign(make('input'), { type: 'checkbox', checked: selectedSuites.has(id) });
+        choice.onchange = () => {
+          if (choice.checked) selectedSuites.add(id);
+          else selectedSuites.delete(id);
+          el('suite-batch').disabled = queueFull || !selectedSuites.size || selectedSuites.size > 100;
+        };
+        label.prepend(choice);
+        return label;
+      }),
+    );
+  }
+  el('suite-batch').disabled = queueFull || !selectedSuites.size || selectedSuites.size > 100;
+
   el('cancel').disabled = !active;
   const casesKey = JSON.stringify([data.tests, queueFull]);
   if (caseListKey !== casesKey) {
@@ -93,10 +115,10 @@ function draw(data) {
     queueListKey = queueKey;
     el('batch-queue').replaceChildren(
       ...(waiting.length
-        ? waiting.map(({ id, suite, testId }, index) => {
+        ? waiting.map(({ id, suite, suiteIds, testId }, index) => {
             const item = withClass('li', 'item');
             item.append(
-              make('strong', `${index + 1}. ${testId ?? suite}`),
+              make('strong', `${index + 1}. ${testId ?? suite ?? suiteIds?.join('、') ?? ''}`),
               button('取消排队', () => post(`cancel/${id}`)),
             );
             return item;
@@ -115,9 +137,22 @@ function draw(data) {
   setOptions(el('next-case'), pending);
   el('next').disabled = !pending.length;
   const snapshot = data.active ?? data.interrupted?.report;
-  el('run').textContent = snapshot ? JSON.stringify(snapshot, null, 2) : '暂无运行';
+  const { cases: executionRows = [], ...batchSummary } = snapshot ?? {};
+  if (timelineBatch !== snapshot?.id) {
+    timelineBatch = snapshot?.id;
+    timelineOffset = undefined;
+  }
+  const offset =
+    timelineOffset ?? Math.floor((snapshot?.activeIndex ?? 0) / timelinePageSize) * timelinePageSize;
+  const visibleRows =
+    executionRows.length <= timelinePageSize
+      ? executionRows
+      : executionRows.slice(offset, offset + timelinePageSize);
+  el('run').textContent = snapshot
+    ? JSON.stringify({ ...batchSummary, cases: visibleRows }, null, 2)
+    : '暂无运行';
   el('recovery').textContent = data.launchFailure ?? (busy ? '' : (data.interrupted?.note ?? ''));
-  const timeline = (snapshot?.cases ?? []).map((item) => {
+  const timeline = visibleRows.map((item) => {
     const lines = (item.run?.steps ?? []).map(
       ({ path, status, startedAt, durationMs, failure, wait, timings }) => {
         const time =
@@ -165,6 +200,25 @@ function draw(data) {
   el('timeline').replaceChildren(
     ...(timeline.length ? timeline : [empty(busy ? '等待运行器启动' : '当前没有正在运行的批次')]),
   );
+  if (executionRows.length > timelinePageSize) {
+    const navigate = (next) => {
+      timelineOffset = next;
+      draw(data);
+    };
+    el('timeline').append(
+      row(
+        make(
+          'span',
+          `${offset + 1}–${Math.min(offset + timelinePageSize, executionRows.length)} / ${executionRows.length}`,
+        ),
+        ...(offset ? [button('上一页', () => navigate(offset - timelinePageSize))] : []),
+        ...(offset + timelinePageSize < executionRows.length
+          ? [button('下一页', () => navigate(offset + timelinePageSize))]
+          : []),
+        button('跟随当前用例', () => navigate(undefined)),
+      ),
+    );
+  }
   drawHistory(data.history);
 }
 function drawHistory(history) {
@@ -230,6 +284,7 @@ el('filter').onchange = el('report-query').oninput = () => {
   if (state) drawHistory(state.history);
 };
 el('suite').onclick = () => post(`suite/${encodeURIComponent(el('suites').value)}`);
+el('suite-batch').onclick = () => post('enqueue', hdr, JSON.stringify({ suiteIds: [...selectedSuites] }));
 el('cancel').onclick = () => state?.active?.id && post(`cancel/${state.active.id}`);
 el('next').onclick = () => {
   const batch = state?.active;
@@ -704,6 +759,34 @@ function render(sync = true) {
     ),
   );
   if (draft.file === 'suites.json') {
+    fields.append(
+      row(
+        field(
+          '例间隔离',
+          item.betweenCases ?? 'auto',
+          (value) => {
+            item.betweenCases = value;
+            if (value === 'ui_reset')
+              item.isolation ??= { resetAction: firstAction(), verifyAction: firstAction() };
+            if (value === 'hot_restart' || value === 'host_reset') delete item.isolation;
+            render();
+          },
+          [
+            { id: 'auto', name: '自动' },
+            { id: 'hot_restart', name: '热重启' },
+            { id: 'ui_reset', name: 'UI 恢复' },
+            { id: 'host_reset', name: '宿主清理' },
+          ],
+        ),
+      ),
+    );
+    if (item.isolation)
+      fields.append(
+        make('p', '恢复动作'),
+        actionEditor(item.isolation.resetAction, render),
+        make('p', '只读起点验证动作'),
+        actionEditor(item.isolation.verifyAction, render),
+      );
     item.cases.forEach((value, i) => {
       const fixture = typeof value === 'string' ? { testId: value } : value;
       const set = (key, val) => {
@@ -839,7 +922,8 @@ function render(sync = true) {
         }
       }),
     );
-    el('impact').textContent = `逐例 hot restart · 公共 Scene：${draft.commonScenes.join('、') || '无'}`;
+    el('impact').textContent =
+      `隔离 ${item.betweenCases ?? 'auto'} · 公共 Scene：${draft.commonScenes.join('、') || '无'}`;
   } else {
     fields.append(
       row(
@@ -1069,7 +1153,7 @@ el('new').onclick = () => {
         }
       : {
           id: unique('new_suite'),
-          betweenCases: 'hot_restart',
+          betweenCases: 'auto',
           cases: state.tests[0] ? [state.tests[0].id] : [],
         };
   selection().push(item);

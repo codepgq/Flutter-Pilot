@@ -288,3 +288,35 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 - `PILOT_E2E_DEVICE=<专用示例模拟器 ID> npm run test:debug:center:device` 验证中心派发、调整下一例、关闭中心后从 CLI 查询并保持一次冷启动，以及中心取消。不要使用日常调试设备。
 - `PILOT_E2E_DEVICE=<专用 iOS 模拟器 ID> npm run test:debug:network:device` 在临时工程故意制造启动、热重启和惰性请求漏 Mock，并用独立监听端验证没有连接。
 - [示例验收与报告索引](debug-runner-validation.md) 分开记录协议测试、模拟器和真实业务宿主验收。
+
+### 单次启动的 UI 批次
+
+插件一键测试、CLI 和 Web 测试中心使用同一个独立运行器。可在 Web 测试中心勾选套件合批运行，或使用 CLI 的 `--suites` 与 MCP 的 `suiteIds` 指定相同的运行顺序。运行器从本轮 Flutter machine protocol 读取 VM 地址，业务用例按原顺序执行。
+
+离线 UI 模式省略 `entry` 时会查找 `.vscode/launch.json` 中的 Flutter Debug 配置。只有一个有效配置时直接使用。有多个时在 `launch.launchConfiguration` 保存名称。无配置时使用 Flutter 工作目录的 `lib/main.dart`。可读取配置的 `cwd`、`program`、`deviceId` 及 `toolArgs` 中的 `--flavor`、`--dart-define`。测试清单的设备、flavor 和同名 define 优先。引用 IDE 环境变量、任务或其他参数的启动项会在预检中报错。
+
+macOS 未指定设备时，使用唯一已启动的专用 iOS 模拟器「Flutter Pilot Test」。Android 模拟器使用完整设备 ID。
+
+- 默认 `launch.runtime: "strict_mock"`。显式指定已接入启动屏障的 Debug 入口，在启动前安装并验证必需通道。漏 Mock 或夹具传输故障停止整批。普通 VM 的 Dio/WS 实例发现仍可能错过启动和惰性请求，需要首请求隔离的项目使用已经验证的宿主。原生、WebView 和后台 isolate 的覆盖以该宿主通道验证为准。
+- 明确无需业务网络、权限夹具或重启步骤的 UI 套件，可使用 `launch.runtime: "offline_ui"` 直接启动普通入口。该模式依赖 App 在用例涉及的路径上保持离线，预检拒绝网络规则和断言。
+- `betweenCases: "auto"` 根据运行方式选择已配置的恢复策略。无恢复能力时执行 Hot Restart。显式 `hot_restart` 强制重建 Dart isolate。涉及持久化或原生状态的用例应保留原有宿主隔离。
+- `ui_reset` 适用于同一离线套件内的共享页面。配置真实 UI 恢复动作与只读起点验证动作，首例同样验证起始状态。跨套件执行 Hot Restart。恢复或验证失败即停止，恢复动作不计入业务步骤。
+- 严格 Mock 的 `host_reset` 需要宿主明确支持 `residentReset` 握手，清理上一例的 Widget、传输、后台任务和存储后才装载下一例。每例仍有新凭证、运行 ID 和通道探针。权限和例内重启专项使用 `hot_restart`。
+
+离线套件配置示例使用现有 v3 测试定义和 Scene 动作引用。
+
+```json
+{
+  "id": "assets_ui",
+  "betweenCases": "ui_reset",
+  "isolation": {
+    "resetAction": { "sceneId": "assets_operations", "actionId": "back_to_assets_home" },
+    "verifyAction": { "sceneId": "assets_operations", "actionId": "verify_assets_home" }
+  },
+  "cases": ["assets_empty", "assets_filtered"]
+}
+```
+
+将返回流程保存在公共 Scene。验证动作使用 Flutter ValueKey 的 `wait_for_widget` 检查页面和实际业务基线，例如选中筛选条件。每例独立运行，再验证正序和反序。提交动作单独命名，在 v3 检查点用 `.dispatch` 锚定本轮请求，核对真实请求参数、Mock 规则 ID、业务响应和最终 UI。
+
+批次报告提供平均、P95、最慢单例以及逐例隔离策略。单例计时包含恢复和清理。完整步骤、截图与脱敏证据按例保存在编号文件中。通过批次 HTML 打开对应的逐例报告。超过 100 例时，批次 JSON 保存摘要及活动用例索引，Web 时间线分页显示。

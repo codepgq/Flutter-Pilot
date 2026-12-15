@@ -46,7 +46,7 @@ test('host project center copies and edits via production revision validation, a
             generation: 1,
             runId: randomUUID(),
             assertionId: 'filledHistoryRow',
-            file: '1.screen-1.png',
+            file: '1.screen-7.png',
           },
         ],
       },
@@ -58,7 +58,7 @@ test('host project center copies and edits via production revision validation, a
   await writeFile(join(dir, '1.html'), renderDebugReport(report, 0));
   const png = new PNG({ width: 2, height: 2 });
   png.data.fill(255);
-  await writeFile(join(dir, '1.screen-1.png'), PNG.sync.write(png));
+  await writeFile(join(dir, '1.screen-7.png'), PNG.sync.write(png));
   const extra = join(workspace, 'other-reports');
   const interruptedId = randomUUID(),
     occurrence = randomUUID();
@@ -189,10 +189,10 @@ test('host project center copies and edits via production revision validation, a
     await thumbnail.click();
     await page.mouse.click(2, 2);
     await expect(preview).toBeHidden();
-    expect((await page.request.get(`${url}${id}/1.screen-1.png`)).headers()['content-type']).toBe(
+    expect((await page.request.get(`${url}${id}/1.screen-7.png`)).headers()['content-type']).toBe(
       'image/png',
     );
-    expect((await page.request.get(`${url}${id}/1.screen-7.png`)).status()).toBe(404);
+    expect((await page.request.get(`${url}${id}/1.screen-8.png`)).status()).toBe(404);
     await page.goto(`${url}${id}/1.html`);
     await expect(page.getByRole('heading', { name: 'btc_filled', exact: true }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: '批次报告', exact: true })).toBeVisible();

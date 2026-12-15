@@ -12,7 +12,12 @@ import {
   type WorkflowStepResult,
   type WorkflowFailure,
 } from '../workflows/controller';
-import { compileSceneAction, validateSceneActions, type ActionReference } from '../workflows/model';
+import {
+  compileSceneAction,
+  validateSceneActions,
+  sceneActionsAreFrozen,
+  type ActionReference,
+} from '../workflows/model';
 import type { SceneDocument } from '../scene-model';
 import { TestStore } from './store';
 import {
@@ -57,7 +62,7 @@ export interface TestHost extends WorkflowHost {
   ): Promise<void>;
   /** Resolve connections created by setup before the main observation window. */
   ready?(runId: string, signal: AbortSignal): Promise<void>;
-  cleanup(runId: string): Promise<void>;
+  cleanup(runId: string, status?: TestRun['status']): Promise<void>;
   aroundAction?(stepId: string, execute: () => Promise<void>, signal: AbortSignal): Promise<void>;
   baseline(): Promise<NetworkBaseline>;
   http(baseline: NetworkBaseline): Promise<HistoryEntry[]>;
@@ -613,7 +618,7 @@ export class TestController {
     }
     return {
       test: structuredClone(test),
-      scenes: immutable(structuredClone(scenes)),
+      scenes: sceneActionsAreFrozen(scenes) ? scenes : immutable(structuredClone(scenes)),
       inputs,
       secrets,
       mock,
@@ -724,31 +729,29 @@ export class TestController {
   ) {
     check(active);
     const offset = active.run.steps.length;
+    const checkpoint = `${prefix}.dispatch`;
+    const needsDispatch = [
+      ...prepared.awaitByAssertion.values(),
+      ...(prepared.test.steps ?? []).filter((step) => 'selectOutcome' in step),
+    ].some(({ since }) => since === checkpoint);
     const inner = new WorkflowController(
       { read: async () => prepared.scenes },
       {
         acquire: async () => {},
         release: async () => {},
+        vmTap: this.host.vmTap,
         mockSceneId: () => active.run.mockSceneId,
-        onDispatch: async (item) => {
-          if (
-            item.tool === 'wait_for_widget' ||
-            ![
-              ...prepared.awaitByAssertion.values(),
-              ...(prepared.test.steps ?? []).filter((step) => 'selectOutcome' in step),
-            ].some(({ since }) => since === `${prefix}.dispatch`)
-          )
-            return;
-          const checkpoint = `${prefix}.dispatch`;
-          if (!active.checkpoints.has(checkpoint)) {
-            const source = await this.host.clock?.();
-            active.checkpoints.set(checkpoint, {
-              monotonic: performance.now(),
-              ...(source === undefined ? {} : { source }),
-            });
-            this.changed();
-          }
-        },
+        onDispatch: needsDispatch
+          ? async (item) => {
+              if (item.tool === 'wait_for_widget' || active.checkpoints.has(checkpoint)) return;
+              const source = await this.host.clock?.();
+              active.checkpoints.set(checkpoint, {
+                monotonic: performance.now(),
+                ...(source === undefined ? {} : { source }),
+              });
+              this.changed();
+            }
+          : undefined,
         execute: async (_owner, tool, args, signal) => {
           check(active);
           if (tool !== 'wait_for_widget') active.mutationDispatched = true;
@@ -1669,7 +1672,7 @@ export class TestController {
       for (const event of run.events) if (event.status === 'pending') event.status = 'skipped';
       try {
         if (preparedAttempted) {
-          await this.host.cleanup(run.runId);
+          await this.host.cleanup(run.runId, terminal);
           run.cleanup.status = 'completed';
         } else run.cleanup.status = 'skipped';
       } catch (error) {

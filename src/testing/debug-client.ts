@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { debugSelection, readDebugProject, type DebugBatchReport } from './debug-runner';
+import { debugSelection, readDebugProject, resolveDebugDevice, type DebugBatchReport } from './debug-runner';
 import { TestError } from './model';
 
 import {
@@ -106,8 +106,10 @@ export async function startDebugBatch(
   const center = await findDebugCenter(host.workspace, signal);
   signal?.throwIfAborted();
   if (center) return enqueueDebugBatch(center, selection, signal);
-  if (!(selection.deviceId ?? config.device ?? process.env.PILOT_E2E_DEVICE))
-    throw new TestError('DEVICE_REQUIRED', '请选择精确设备 ID。');
+  const device = await resolveDebugDevice(
+    selection.deviceId ?? process.env.PILOT_E2E_DEVICE ?? config.device,
+    signal,
+  );
   signal?.throwIfAborted();
   const batchId = randomUUID();
   const child = await launchDebugProcess(host, [
@@ -118,7 +120,8 @@ export async function startDebugBatch(
     ...(selection.testId ? ['--test', selection.testId] : []),
     ...(selection.suiteIds ? ['--suites', JSON.stringify(selection.suiteIds)] : []),
     ...(selection.suiteId ? ['--suite', selection.suiteId] : []),
-    ...(selection.deviceId ? ['--device', selection.deviceId] : []),
+    '--device',
+    device,
   ]);
   // After dispatch, do not tie the independent batch to the MCP request's lifetime.
   for (let i = 0; i < 40; i++) {

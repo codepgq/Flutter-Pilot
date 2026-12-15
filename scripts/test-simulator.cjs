@@ -36,6 +36,12 @@ async function listSimulators(signal) {
 async function requireTestSimulator(device, signal) {
   checkSimulator(device, await listSimulators(signal));
 }
+async function findBootedTestSimulator(signal) {
+  const inventory = await listSimulators(signal);
+  const target = selectSimulator(inventory);
+  checkSimulator(target.udid, inventory);
+  return target.udid;
+}
 // Only an explicit one-click run may boot the already dedicated simulator.
 async function prepareTestSimulator(device, signal) {
   const target = selectSimulator(await listSimulators(signal), device);
@@ -66,6 +72,7 @@ module.exports = {
   prepareTestSimulator,
   checkSimulator,
   requireTestSimulator,
+  findBootedTestSimulator,
   checkFlutterTestDevice,
   simulatorId,
 };

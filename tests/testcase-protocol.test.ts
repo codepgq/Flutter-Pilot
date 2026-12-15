@@ -213,6 +213,16 @@ describe('Test Case MCP contracts', () => {
       name: 'run_debug_suite',
       arguments: { sessionId: 'project', suiteId: 'trading', deviceId: 'emulator-5562' },
     });
+    const grouped = await client.callTool({
+      name: 'run_debug_suite',
+      arguments: { sessionId: 'project', suiteIds: ['trading', 'assets'], deviceId: 'emulator-5562' },
+    });
+    expect(grouped.isError).not.toBe(true);
+    const duplicate = await client.callTool({
+      name: 'run_debug_suite',
+      arguments: { sessionId: 'project', suiteIds: ['trading', 'trading'] },
+    });
+    expect(duplicate.isError).toBe(true);
     for (const name of ['get_debug_batch', 'cancel_debug_batch'])
       await client.callTool({ name, arguments: { sessionId: 'project', batchId } });
     expect(calls).toEqual([
@@ -227,6 +237,10 @@ describe('Test Case MCP contracts', () => {
       {
         tool: 'run_debug_suite',
         args: { sessionId: 'project', suiteId: 'trading', deviceId: 'emulator-5562' },
+      },
+      {
+        tool: 'run_debug_suite',
+        args: { sessionId: 'project', suiteIds: ['trading', 'assets'], deviceId: 'emulator-5562' },
       },
       { tool: 'get_debug_batch', args: { sessionId: 'project', batchId } },
       { tool: 'cancel_debug_batch', args: { sessionId: 'project', batchId } },

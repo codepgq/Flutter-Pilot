@@ -23,44 +23,53 @@ void main() {
     return client;
   }
 
-  registerPilotBootstrap(readPermission: (id) async {
-    return await permissions.invokeMethod<String>('status', id) ??
-        'unsupported';
-  }, start: (scope) async {
-    final trading = clientFor(scope);
-    final session = await trading
-        .getUri<Object?>(Uri.https('api.example.test', '/v1/session'));
-    if (session.statusCode != 200) throw StateError('Startup fixture rejected');
-    final storage = namespace(scope);
-    await storage.create();
-    final file = File('${storage.path}/order.json');
-    final order = await file.exists()
-        ? (jsonDecode(await file.readAsString()) as Map).cast<String, String>()
-        : null;
-    final updates = scope.wsEnabled
-        ? await scope
-            .connectWebSocket(Uri.parse('wss://api.example.test/orders'))
-        : null;
-    Dio? deposits;
-    runApp(MaterialApp(
-        home: Desk(
-      scope: scope,
-      order: order,
-      file: file,
-      updates: updates,
-      trading: trading,
-      depositClient: () => deposits ??= clientFor(scope),
-    )));
-    await WidgetsBinding.instance.endOfFrame;
-  }, quiesce: (_) async {
-    for (final client in clients) {
-      client.close(force: true);
-    }
-    clients.clear();
-  }, finish: (scope) async {
-    final storage = namespace(scope);
-    if (await storage.exists()) await storage.delete(recursive: true);
-  });
+  registerPilotBootstrap(
+      residentReset: true,
+      readPermission: (id) async {
+        return await permissions.invokeMethod<String>('status', id) ??
+            'unsupported';
+      },
+      start: (scope) async {
+        final trading = clientFor(scope);
+        final session = await trading
+            .getUri<Object?>(Uri.https('api.example.test', '/v1/session'));
+        if (session.statusCode != 200)
+          throw StateError('Startup fixture rejected');
+        final storage = namespace(scope);
+        await storage.create();
+        final file = File('${storage.path}/order.json');
+        final order = await file.exists()
+            ? (jsonDecode(await file.readAsString()) as Map)
+                .cast<String, String>()
+            : null;
+        final updates = scope.wsEnabled
+            ? await scope
+                .connectWebSocket(Uri.parse('wss://api.example.test/orders'))
+            : null;
+        Dio? deposits;
+        runApp(MaterialApp(
+            home: Desk(
+          scope: scope,
+          order: order,
+          file: file,
+          updates: updates,
+          trading: trading,
+          depositClient: () => deposits ??= clientFor(scope),
+        )));
+        await WidgetsBinding.instance.endOfFrame;
+      },
+      quiesce: (_) async {
+        runApp(const SizedBox.shrink());
+        await WidgetsBinding.instance.endOfFrame;
+        for (final client in clients) {
+          client.close(force: true);
+        }
+        clients.clear();
+      },
+      finish: (scope) async {
+        final storage = namespace(scope);
+        if (await storage.exists()) await storage.delete(recursive: true);
+      });
 }
 
 class Desk extends StatefulWidget {

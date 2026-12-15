@@ -17,12 +17,12 @@ export const capabilityRoutes = [
   {
     id: 'debugTests',
     title: '独立 Flutter Debug 测试批次',
-    requests: ['独立测试', 'Flutter 批量回归', '宿主项目测试中心', '逐例热重启'],
+    requests: ['独立测试', 'Flutter 批量回归', '宿主项目测试中心', '逐例热重启', '离线 UI 测试与恢复'],
     tools: ['list_debug_tests', 'run_debug_suite', 'get_debug_batch', 'cancel_debug_batch'],
     prompt: 'run_debug_suite',
     topics: ['workflow', 'overview'],
     workflow:
-      'CLI、测试中心和 MCP 共用独立 runner；一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。iOS 批次只复用唯一已启动的 Flutter Pilot Test，按完整 UDID 指定，不按用例创建或克隆模拟器。用 get_debug_batch 查报告，取消不重放。',
+      'CLI、测试中心和 MCP 共用独立 runner。每批一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。用 get_debug_batch 查报告，取消不重放。',
   },
   {
     id: 'browser',

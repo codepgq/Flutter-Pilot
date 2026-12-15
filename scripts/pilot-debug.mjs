@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 const here = fileURLToPath(new URL('../', import.meta.url));
 const api = () => createRequire(import.meta.url)('../dist/debug-runner.cjs');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const casesafe = /^(?:[1-9]\d{0,3}|10000)(?:\.html|\.jsonl?|\.evidence\.json|\.screen-[1-6]\.png)$/;
+const casesafe = /^(?:[1-9]\d{0,3}|10000)(?:\.html|\.jsonl?|\.evidence\.json|\.screen-[1-9]\d{0,2}\.png)$/;
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
@@ -488,7 +488,10 @@ async function main() {
               tests: cases.map(({ testId, status }) => ({ testId, status })),
               screenshots: cases.reduce(
                 (total, item) =>
-                  total + (item.screenshots?.filter(({ status }) => status === 'saved').length ?? 0),
+                  total +
+                  (item.screenshotCount ??
+                    item.screenshots?.filter(({ status }) => status === 'saved').length ??
+                    0),
                 0,
               ),
             }))
@@ -619,8 +622,14 @@ async function main() {
           if (!Array.isArray(selections) || !selections.length || selections.length + queue.length > 20)
             return json(res, 429, { error: '选择项超过队列剩余容量（最多 20 项）。' });
           const { config, tests } = await api().readDebugProject(workspace);
-          if (!(values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device))
-            return json(res, 400, { error: '请先配置测试设备。' });
+          let deviceId;
+          try {
+            deviceId = await api().resolveDebugDevice(
+              values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device,
+            );
+          } catch (error) {
+            return json(res, 400, { error: error.message });
+          }
           const pending = [];
           for (const { testId, suite } of selections) {
             if (
@@ -629,7 +638,7 @@ async function main() {
               (suite !== undefined && (typeof suite !== 'string' || !suite))
             )
               return json(res, 400, { error: '无效测试选择。' });
-            const selection = { testId, suite };
+            const selection = { testId, suite, deviceId };
             api().debugSelection(config, tests, selection);
             pending.push({ id: randomUUID(), selection, queuedAt: Date.now() });
           }
@@ -728,8 +737,9 @@ async function main() {
             }
             const { config, tests } = await api().readDebugProject(workspace);
             api().debugSelection(config, tests, selection);
-            if (!(selection.deviceId ?? values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device))
-              return json(res, 400, { error: '请在项目清单或启动参数指定测试设备 ID。' });
+            selection.deviceId = await api().resolveDebugDevice(
+              selection.deviceId ?? values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device,
+            );
           } catch (error) {
             return json(res, 400, {
               error:

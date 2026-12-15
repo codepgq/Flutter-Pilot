@@ -183,3 +183,7 @@ Admin 默认 `3102` 只提供前端，未进入托管 Context 的登录 POST 对
 - 页签的 Key 可见不代表其标签对应实际点击目标；新交易表单依赖已核对的默认限价、价格字段及最终 LIMIT 请求，不点击装饰性标签。包装的异步按钮可能只有 `onPressedAsync` 非空；要核验真实已注册的指针识别器，不绕过遮挡或禁用。
 - 一次资源编辑误把子树快照的局部变量用进 `inspect_key_issues` 分支，结果在真实 VM 编译报 `UI_UNAVAILABLE`；修复后用真实 Dart 模板测试、EXIO 上机均成功。关键模板改动不能只跑 TypeScript 测试；测试启动命令也须使用宿主需要的 Dart defines（EXIO `EXIO_ENV=dev`）。
 - EXIO 挂单在严格价格合同下发现 UI 把整串替换误删数字。先核对本轮脱敏故障及源码，修复宿主 formatter；不要扩大 Mock 规则来掩盖错误订单，也不要在结果未确认时自动点击。
+
+## 常驻 Flutter 等待模板的条件表达式（2026-12-15）
+
+- EXIO 批次 `6638d412-41d2-4968-9256-03de394eca86` 在首例报告 `UI_UNAVAILABLE` 并停止。Dart 把三元表达式中未加括号的 `lastWidget?['bounds']` 解析为歧义语法。显式判定 `ready` 后读取 `lastWidget!['bounds']`，先对插值后的完整模板做 Dart 语法检查，再在专用模拟器验证真实 VM 注入。
