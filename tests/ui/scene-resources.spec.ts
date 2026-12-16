@@ -280,6 +280,11 @@ test('v2 search preserves typing while IPC is delayed and rejects reversed query
   await input.pressSequentially('orders', { delay: 10 });
   await expect(input).toHaveValue('orders');
   await expect.poll(async () => (await last(page, 'scenes.query')).search).toBe('orders');
+  await page.getByRole('button', { name: '刷新场景' }).click();
+  await last(page, 'scenes.reload');
+  await page.getByRole('button', { name: '刷新全部' }).click();
+  await last(page, 'project.reload');
+  await expect(input).toHaveValue('orders');
   const old = await last(page, 'scenes.query');
   await input.fill('payments');
   await expect.poll(async () => (await last(page, 'scenes.query')).search).toBe('payments');

@@ -644,6 +644,12 @@ function App() {
           </details>
         </div>
       </header>
+      <div className="toolbar-actions">
+        <Button action="project.reload" disabled={environmentBusy || !!state.tests?.quick?.running}>
+          刷新全部
+        </Button>
+        <small>项目设置、启动配置、场景、测试用例与套件</small>
+      </div>
       <WorkbenchNavigation state={state} tab={tab} setTab={setTab} />
       {state.lastError && (
         <div className="error-banner" role="alert">
@@ -1979,6 +1985,9 @@ function Scenes({
           >
             新建场景
           </Button>
+          <Button action="scenes.reload" disabled={environmentBusy}>
+            刷新场景
+          </Button>
           <Button action="rules.import" disabled={environmentBusy}>
             导入场景
           </Button>
@@ -2042,12 +2051,37 @@ function Scenes({
         >
           {state.scenePage && (
             <div className="scene-pagination">
-              <input
-                aria-label="搜索场景"
-                placeholder="搜索场景、规则或操作"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              <div className="scene-search">
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <circle cx="10" cy="10" r="7" />
+                  <path d="M15 15l6 6" />
+                </svg>
+                <input
+                  aria-label="搜索场景"
+                  placeholder="搜索场景、规则或操作"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search && (
+                  <button
+                    aria-label="清空搜索"
+                    onClick={(e) => {
+                      e.currentTarget.parentElement?.querySelector('input')?.focus();
+                      setSearch('');
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
               <button
                 disabled={state.scenePage.offset === 0 || search !== state.scenePage.search}
                 onClick={() =>

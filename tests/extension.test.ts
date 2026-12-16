@@ -790,7 +790,13 @@ describe('Scene 操作与业务测试扩展整合', () => {
         ['send_ws_message', { connectionId: 'socket', text: '{}' }],
       ] as const)
         expect(await call(descriptor, tool, args)).toMatchObject({ ok: false, code: 'TEST_BUSY' });
-      for (const event of ['scenes.activate', 'project.reload', 'connectAndroid', 'selectHost']) {
+      for (const event of [
+        'scenes.activate',
+        'scenes.reload',
+        'project.reload',
+        'connectAndroid',
+        'selectHost',
+      ]) {
         await message(event, { id: 'operations', host: '127.0.0.1' });
         expect(latest().state.lastError).toContain('测试环境尚未释放');
       }

@@ -10,7 +10,7 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想用浏览器或 Agent 联调：[Web 运行时](#web-运行时) · [MCP 与编码 Agent](#mcp-与编码-agent)。
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.40`。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.40` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.41`。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.41` 对应的源码。
 
 ## 功能与入口
 
@@ -43,8 +43,8 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.40.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.40.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.41.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.41.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -59,7 +59,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.40.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.41.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 

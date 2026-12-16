@@ -3377,6 +3377,13 @@ class Workbench {
           void this.panel?.webview.postMessage({ type: 'browser.result', tool, target: args.target, result });
           break;
         }
+        case 'scenes.reload': {
+          const result = await this.mcpNetwork.reload();
+          this.sentScenePage = undefined;
+          this.sentSceneDetail = undefined;
+          if ('error' in result) throw new Error(result.error || '场景刷新失败');
+          break;
+        }
         case 'scenes.select':
           this.sceneRequestId = Number(payload.requestId ?? 0);
           this.scenes.select(String(payload.id));
@@ -3539,14 +3546,37 @@ class Workbench {
           break;
         }
         case 'project.reload': {
-          await this.project.reload();
-          this.projectSettings.autoConnectVm = this.project.config.settings?.autoConnectVm;
-          if (this.projectSettings.autoConnectVm === undefined) delete this.projectSettings.autoConnectVm;
-          this.updateVmAutoConnect();
-          const reload = await this.mcpNetwork.reload();
-          if (!reload.ok) throw new Error('部分规则读取或同步失败，请检查项目规则文件');
-          this.projectNotice =
-            '项目文件已读取，规则和 VM 自动连接设置已同步；接入方式和采集参数的变更在重新加载窗口后生效。';
+          const errors: string[] = [];
+          const refresh = async (name: string, read: () => Promise<void>) => {
+            try {
+              await read();
+            } catch (error) {
+              errors.push(name + '：' + messageOf(error));
+            }
+          };
+          await refresh('项目设置', async () => {
+            await this.project.reload();
+            this.projectSettings.autoConnectVm = this.project.config.settings?.autoConnectVm;
+            if (this.projectSettings.autoConnectVm === undefined) delete this.projectSettings.autoConnectVm;
+            this.updateVmAutoConnect();
+          });
+          await refresh('启动配置', async () => {
+            await this.projectLaunch.reload();
+          });
+          await refresh('场景', async () => {
+            const result = await this.mcpNetwork.reload();
+            this.sentScenePage = undefined;
+            this.sentSceneDetail = undefined;
+            if ('error' in result) throw new Error(result.error || '场景刷新失败');
+          });
+          await refresh('测试用例与套件', async () => {
+            await this.refreshTests();
+            if (this.testError) throw new Error(this.testError);
+          });
+          this.projectNotice = errors.length
+            ? errors.join('；')
+            : '已刷新项目、启动配置、场景、测试用例与套件。仅修改接入方式或启动时采集参数时，需重新加载窗口使这些设置生效。';
+          if (errors.length) throw new Error(this.projectNotice);
           break;
         }
         case 'web.register': {

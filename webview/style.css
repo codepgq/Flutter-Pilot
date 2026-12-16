@@ -3655,3 +3655,44 @@ footer {
   margin-top: 4px;
   white-space: pre-wrap;
 }
+
+.scene-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.scene-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0 8px;
+  min-height: 40px;
+  border: 1px solid var(--vscode-focusBorder, #3985ce);
+  border-radius: 6px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+}
+.scene-search:focus-within {
+  outline: 2px solid var(--vscode-focusBorder, #3985ce);
+  outline-offset: 2px;
+}
+.scene-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+}
+.scene-search input:focus {
+  outline: none;
+  box-shadow: none;
+}
+.scene-search svg {
+  flex: none;
+}
