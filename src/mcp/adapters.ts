@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access } from 'node:fs/promises';
+import { access, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -71,6 +71,21 @@ export async function detectNodeRuntime(
     } catch {
       // A broken runtime is reported by the adapter without installing software.
     }
+  }
+}
+
+// Never execute arbitrary commands supplied by a client configuration.
+async function compatibleGlobalNode(command: unknown, current: string, env: NodeJS.ProcessEnv) {
+  if (typeof command !== 'string' || !isAbsolute(command)) return false;
+  try {
+    const binary = await realpath(command);
+    if (binary === (await realpath(current))) return true;
+    const root = await realpath(join(env.NVM_DIR || join(homedir(), '.nvm'), 'versions', 'node'));
+    const version = binary.slice(root.length + 1).split('/')[0];
+    if (!/^v\d+\.\d+\.\d+$/.test(version) || binary !== join(root, version, 'bin', 'node')) return false;
+    return (await detectNodeRuntime(binary, env)) === binary;
+  } catch {
+    return false;
   }
 }
 
@@ -374,18 +389,28 @@ export class AgentAdapterManager {
       const entry = servers?.[MCP_SERVER_NAME];
       if (entry !== undefined) {
         state.managed = this.managed(entry);
-        state.configured =
+        const validBridge =
           !!expected &&
           object(entry) &&
-          equal(entry.command, expected.command) &&
           equal(entry.args, expected.args) &&
           !entry.url &&
           entry.enabled !== false &&
           entry.disabled !== true &&
           (!entry.type || entry.type === 'stdio');
+        const commandMatches =
+          equal(entry?.command, expected?.command) ||
+          (scope === 'global' &&
+            validBridge &&
+            (await compatibleGlobalNode(
+              entry.command,
+              expected.command as string,
+              this.options.env ?? process.env,
+            )));
+        state.configured = validBridge && commandMatches;
+        if (state.configured) state.nodePath = entry.command;
         state.status = state.configured ? 'configured' : 'conflict';
         state.difference = {
-          commandMatches: equal(entry?.command, expected?.command),
+          commandMatches,
           argumentsMatch: equal(entry?.args, expected?.args),
         };
         state.message = state.configured

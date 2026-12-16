@@ -28,6 +28,21 @@ describe('MCP Agent configuration adapters', () => {
     await rm(temporary, { recursive: true, force: true });
   });
 
+  it('accepts a global Node alias without rewriting it and rejects a broken runtime', async () => {
+    const fs = await import('node:fs/promises');
+    const state = await manager.adapt('cursor', 'global');
+    const alias = state.path + '.node';
+    await fs.symlink(process.execPath, alias);
+    const config = JSON.parse(await fs.readFile(state.path, 'utf8'));
+    config.mcpServers['flutter-pilot'].command = alias;
+    const content = JSON.stringify(config);
+    await fs.writeFile(state.path, content);
+    expect((await manager.adapt('cursor', 'global')).nodePath).toBe(alias);
+    expect(await fs.readFile(state.path, 'utf8')).toBe(content);
+    await fs.unlink(alias);
+    expect((await manager.inspect('cursor', 'global')).status).toBe('conflict');
+  });
+
   it('defaults to project scope and preserves unrelated Claude settings', async () => {
     const path = manager.configPath('claude');
     await writeFile(
