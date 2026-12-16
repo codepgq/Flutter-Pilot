@@ -556,3 +556,5 @@ VM 连接默认仅采集，用户主动开启运行时 Mock 后才安装拦截�
 ## Flutter Pilot 0.0.42 · 2026-12-16
 
 Web 自动化批次支持托管 Chromium、Web 启动配置、逐例隔离和可选连续存储。类型检查和构建通过，Vitest 82 项、Web HTTP/WS/UI/E2E 157 项、Playwright 工作台与隔离 3 项通过。独立 Web 批次及隔离 VS Code 与 MCP 联调通过，批次 203139f6-0f9e-4a96-8061-360ad3a56764。安装到本机 Cursor，未重载活动窗口。核对 VSIX 与本地构建及安装目录共 15 个文件。安装版验证手册同步、差异备份、Web 示例两例与截图、离线 MCP 工具和 Prompt 发现。仅验证托管 Chromium，未发布扩展商店。VSIX SHA-256 为 ebe36a54385d63a870c17d2b576bbdbe795cf79936943a96c6926e3a9f2a8b2c。
+
+已推送 origin 的 codex/flutter-pilot-independent-test-runner 分支及附注标签 v0.0.42。远端分支与标签解引用均核对到发布提交 21ebc24bfc91adc2f042795ccede5e209bb65f1e。
