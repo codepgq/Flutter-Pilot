@@ -106,10 +106,10 @@ export async function startDebugBatch(
   const center = await findDebugCenter(host.workspace, signal);
   signal?.throwIfAborted();
   if (center) return enqueueDebugBatch(center, selection, signal);
-  const device = await resolveDebugDevice(
-    selection.deviceId ?? process.env.PILOT_E2E_DEVICE ?? config.device,
-    signal,
-  );
+  const device =
+    config.runtime === 'web'
+      ? 'chromium'
+      : await resolveDebugDevice(selection.deviceId ?? process.env.PILOT_E2E_DEVICE ?? config.device, signal);
   signal?.throwIfAborted();
   const batchId = randomUUID();
   const child = await launchDebugProcess(host, [

@@ -186,6 +186,8 @@ describe('Test Case MCP contracts', () => {
       'Flutter Pilot Test',
     );
     const suitePrompt = await client.getPrompt({ name: 'run_debug_suite', arguments: {} });
+    expect(JSON.stringify(suitePrompt)).toContain('runtime=web');
+    expect(tools.find((tool) => tool.name === 'run_debug_suite')?.description).toContain('Chromium');
     expect(JSON.stringify(suitePrompt.messages)).toContain('Flutter Pilot Test');
     const { prompts } = await client.listPrompts();
     for (const name of testToolNames) expect(prompts.some((prompt) => prompt.name === name)).toBe(true);

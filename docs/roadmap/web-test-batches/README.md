@@ -1,6 +1,6 @@
 # Web 业务测试批次实施方案
 
-2026-12-16 · 开发中。目标是让用户从同一测试中心、CLI、IDE 或 MCP 选择普通 Web 项目和套件，一次启动 Chromium，逐例运行，查看每一步的业务证据和清理结果。
+2026-12-16 · 托管 Chromium 首版。目标是让用户从同一测试中心、CLI、IDE 或 MCP 选择普通 Web 项目和套件，一次启动 Chromium，逐例运行，查看每一步的业务证据和清理结果。
 
 ## 现状与决策
 
@@ -12,7 +12,7 @@
 
 ## 数据契约与兼容
 
-以下为拟新增的批次契约，接入前不能作为现有配置使用。
+以下为目标契约，已接入的配置和覆盖范围见文末实施记录。
 
 - 在现有 suites.json 套件启动配置增加显式 Web 分支，建议 launch.runtime 为 web，引用已登记项目启动 profile 和本地入口 URL。旧 Flutter 配置维持原解析路径。合批预检拒绝混合运行时、不同启动配置及空批次，错误定位到套件和用例。
 - tests 目录继续引用 Scene action。唯一持久动作来源为 .flutter-pilot/scenes/，复用 v2 索引、公共 call、参数映射及 secret 传播。Web 使用 source=web、testId 或显式 role/name、frame。拒绝设备专属动作，不隐式回退文字或坐标。
@@ -44,3 +44,25 @@
 每阶段运行 npm run typecheck、相关 Vitest、改动文件 Prettier 检查、npm run build 和 git diff --check。P1 起运行 test:web:http、test:web:ws、test:web:ui、test:web:e2e 并新增独立 CLI 真实浏览器夹具。P2 增加协议和工作台回归。保留 Flutter 独立批次回归，禁止用工作台页面测试代替业务浏览器验收。
 
 按阶段记录命令、环境、通过数及未覆盖项。接入后可禁用 Web 分派并对 Web 套件明确报错，禁止回落到 Flutter，已有 Scene 和历史报告保留。
+
+## 2026-12-16 实施记录
+
+独立 CLI 已接入生产 BrowserController、Worker、TestController。当前使用已有本地服务，在 suites.json 顶层设置 version 为 1、runtime 为 web、webUrl 为本地 HTTP 或 HTTPS 地址。目录测试库对应 tests/index.json 的 launch。执行 npm run pilot-debug -- run --project 项目目录 --suite 套件名。通过 PILOT_BROWSER_STORAGE 指定浏览器依赖缓存。执行 npm run test:web:batch 可复验成功、业务拒绝、再次成功的顺序及启动请求上游计数。
+
+类型和构建检查通过。Vitest 50 项通过。Web HTTP 32、WS 22、UI 74、单例 E2E 29 项通过。动态 Mock 编译时重写规则 ID，声明 ID 不能直接作为运行时命中 ID。
+
+可用 webProfile 引用 .flutter-pilot/launch.json 中与 webUrl 同源的 Web 启动项。省略时复用已有服务。webViewport 接受 width 和 height，webEngine 仅接受 chromium。reportScreenshots 可设为 case_end、failure 或 true。截图隐藏文本并遮盖输入和媒体，冻结的 Scene 中声明秘密参数时整批跳过截图。对包含其他敏感视觉信息的页面保持默认关闭。
+
+本地真实 Chromium 记录位于 artifacts/web-flutter-runtime/web-batch/2026-12-16T08-59-17-408Z。v2 成功、拒绝、成功和 v3 拒绝、重复派发均通过。首请求和订单未到上游，动态规则 ID 与 runId 对应。反序批次逐例核对了 888 × 600 PNG 与 HTML 引用。秘密输入夹具没有写出 PNG 或秘密值。自有服务退出后端口拒绝连接，外部服务仍监听。取消已派发的操作保留 uncertain，下一例跳过。错误定义哈希在启动浏览器前被拒绝。
+
+### 四入口和异常路径
+
+2026-12-16，macOS 上执行 npm run test:ide:web-batch。隔离 VS Code 打开测试中心，真实 SDK 客户端通过 stdio 与扩展 IPC 派发 Web 套件，MCP、中心和 CLI 均确认批次 b632ca95-a2ff-4833-893a-09dddc6e5bd1 通过，两例均执行且清理确认。隔离 IDE 项目由夹具退出时删除。
+
+npm run test:web:batch 的产物位于 artifacts/web-flutter-runtime/web-batch/2026-12-16T09-13-33-772Z。测试覆盖错误参数拦截、哈希冲突、排队取消、派发后关闭中心、执行中取消和进程退出检查。exit-audit.json 记录取消前从 CLI 采样的进程树和结束后残留数。清理异常的并发回收另由 tests/isolated-batch.test.ts 验证。
+
+双路并发核对执行时间重叠、原位置、独立 HTTP ID、控制台计数及逐例 PNG。连续套件中仅第二例读到先前存储，下一套件恢复隔离。错误响应触发失败，允许继续时下一例成功。仅保存脱敏结构事件，原始 Playwright Trace 可能包含 DOM、敏感输入或响应，未开启原始归档。非 Chromium 内核在预检拒绝。
+
+### 最终回归
+
+2026-12-16 本地通过 npm run typecheck、npm run build、改动文件 Prettier 和 git diff --check。Vitest 的 isolated-batch、testcase-protocol、debug-runner、mcp-adapters 共 55 项通过。Playwright 的 isolated-batch 和 debug-center 共 3 项通过。npm run test:web:http、test:web:ws、test:web:ui、test:web:e2e 分别通过 32、22、74、29 项。独立批次取消时采样 9 个进程，退出后残留 0 个。另见[配置与运行指南](../../testing.md#web-业务测试批次)。

@@ -1,6 +1,6 @@
 # Flutter Pilot 宿主项目使用手册
 
-适用于 Flutter Pilot `0.0.40`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+适用于 Flutter Pilot `0.0.42`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 你可以先观察 App 发出的请求，再让指定接口返回可控数据，最后把点击、输入和结果检查保存为可重复运行的测试。
 
@@ -418,3 +418,31 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 离线 UI 模式下，省略 `entry` 会自动使用唯一的 `.vscode/launch.json` Flutter Debug 配置。有多个时使用 `launchConfiguration` 指定名称。找不到配置时使用 Flutter 工作目录的 `lib/main.dart`。严格 Mock 模式需要显式指定已接入启动屏障的 Debug 入口。同 isolate 复用要求宿主声明 `residentReset`，并逐例确认清理和新 Mock 代次。缺少常驻能力的 `auto` 批次保留热重启。显式 `host_reset` 在隔离前提不满足时停止。
 
 用例应能单独运行，参数通过公共动作传递。提交步骤单独命名，使用 v3 `.dispatch` 锚点关联本轮请求和 Mock 命中，再验证最终界面。先验证单例，再交换顺序复验。批次结束后结合逐例报告核对动作、断言、截图、网络证据与清理。
+
+## Web 业务测试批次
+
+在 .flutter-pilot/suites.json 顶层声明启动配置。使用目录测试库时，把除 suites 之外的启动配置放到 tests/index.json 的 launch。测试定义引用 Scene action，选择器显式使用 source=web 和 testId 或 role/name。把示例中的用例 ID 改为项目已有用例。
+
+```json
+{
+  "version": 1,
+  "runtime": "web",
+  "webUrl": "http://127.0.0.1:5173/",
+  "webConcurrency": 1,
+  "reportScreenshots": "failure",
+  "webFailureTrace": true,
+  "suites": [{ "id": "orders", "cases": ["submit", "refusal", "submit"] }]
+}
+```
+
+通过 npm run pilot-debug -- run --project 项目目录 --suite orders 执行。也可以从 IDE 打开测试中心，或经 list_debug_tests、run_debug_suite、get_debug_batch 操作。取消使用 cancel_debug_batch。已派发且结果未确认时先核对业务状态，避免重复操作。
+
+- webUrl 仅接受本地入口。已有服务由调用方管理。需要批次启动服务时，webProfile 指向 .flutter-pilot/launch.json 中同源的 Web 启动项，Mock 由测试接管。
+- webEngine 目前只接受 chromium。webViewport 可指定 width 和 height，每项 240 至 4096。每例新建 Context 和 Page，首次导航前配置规则。浏览器端 Mock 不覆盖服务端渲染请求。
+- webConcurrency 默认为 1，独立用例最多 4 路并行。按输入位置查看重复用例。套件显式设置 webState 为 continuous 时只允许串行，Worker 在同一套件相邻用例间传递 Cookie、localStorage 和 IndexedDB，重新建立页面、sessionStorage、网络观察窗口和 Mock。连续套件失败后停止。
+- webFailureTrace 开启结构化 JSONL 失败记录。控制台仅保留级别计数。reportScreenshots 默认关闭，支持 true、failure、case_end。截图遮盖文本、输入和媒体，包含秘密参数的 Scene 快照禁用附件。页面存在其他敏感图形时保持关闭。
+- 查看报告时核对逐例断言、规则命中、目标代次和清理状态。browser_confirmed 表示运行器已完成浏览器清理。出现 uncertain 或 unconfirmed 时不要自动重放。
+
+仅在本机合成演示数据中，可同时设置 `webMaskedDemoScreenshots: true` 和 `reportScreenshots: "case_end"`，允许含秘密参数声明的用例保留遮盖表单控件的截图。页面其他文本仍可见，涉及真实身份或敏感信息时请关闭截图。
+
+[Web 示例](example/web-batch.json) 中的 scenePackage 用于导入 Scene，tests 和 suites 分别对应测试定义和套件。请在演示项目中使用，已有测试库请合并条目。先在本机 5173 端口提供示例中的 html，再从测试中心选择 web_smoke。每次执行点击按钮并核对结果，重复执行两次验证隔离。

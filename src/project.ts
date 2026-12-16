@@ -140,6 +140,7 @@ export async function ensureProjectDocs(directory: string) {
   const source = join(__dirname, '../resources/testing/docs');
   const files = [
     'example/scene-package.json',
+    'example/web-batch.json',
     'example/tests/cases/help_visible.json',
     'example/tests/cases/help_mocked.json',
     'example/tests/suites/navigation_smoke.json',

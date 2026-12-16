@@ -1,3 +1,5 @@
+import { validateLaunchDocument } from '../project-launch';
+import { executeWebBatch } from './web-batch';
 import { findBootedTestSimulator, requireTestSimulator } from '../../scripts/test-simulator.cjs';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -75,7 +77,33 @@ const spec = z
   .object({
     version: z.literal(1),
     entry: z.string().min(1).default('lib/main.dart'),
-    runtime: z.enum(['offline_ui', 'strict_mock']).default('strict_mock'),
+    runtime: z.enum(['offline_ui', 'strict_mock', 'web']).default('strict_mock'),
+    webMaskedDemoScreenshots: z.boolean().optional(),
+    webFailureTrace: z.boolean().optional(),
+    webConcurrency: z.number().int().min(1).max(4).optional(),
+    webEngine: z.literal('chromium').optional(),
+    webViewport: z
+      .object({ width: z.number().int().min(240).max(4096), height: z.number().int().min(240).max(4096) })
+      .strict()
+      .optional(),
+    webProfile: id.optional(),
+    webUrl: z
+      .string()
+      .url()
+      .refine((value) => {
+        try {
+          const u = new URL(value);
+          return (
+            ['http:', 'https:'].includes(u.protocol) &&
+            ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) &&
+            !u.username &&
+            !u.password
+          );
+        } catch {
+          return false;
+        }
+      })
+      .optional(),
     launchConfiguration: z.string().min(1).max(256).optional(),
     flutterRoot: z.string().min(1).default('.'),
     flavor: id.optional(),
@@ -131,6 +159,7 @@ const spec = z
         z
           .object({
             id,
+            webState: z.enum(['isolated', 'continuous']).optional(),
             betweenCases: z.enum(['auto', 'hot_restart', 'ui_reset', 'host_reset']).default('auto'),
             isolation: suiteIsolation.optional(),
             commonScenes: z.array(id).max(20).default([]),
@@ -369,6 +398,11 @@ export async function readDebugProject(
   if (new Set(config.suites.map(({ id }) => id)).size !== config.suites.length)
     throw new TestError('INVALID_SUITE', '套件 ID 重复。');
   for (const suite of config.suites) {
+    if (
+      suite.webState &&
+      (config.runtime !== 'web' || (suite.webState === 'continuous' && (config.webConcurrency ?? 1) > 1))
+    )
+      throw new TestError('INVALID_SUITE', '连续浏览器状态只支持串行 Web 套件 ' + suite.id);
     if (suite.betweenCases === 'ui_reset' && (config.runtime !== 'offline_ui' || !suite.isolation))
       throw new TestError(
         'ISOLATION_UNSUPPORTED',
@@ -394,8 +428,29 @@ export async function readDebugProject(
     throw new TestError('INVALID_SUITE', 'Flutter 工作目录和测试入口必须位于项目内。');
   const flutterRoot = await realpath(resolve(root, config.flutterRoot));
   if (!inside(root, flutterRoot)) throw new TestError('INVALID_SUITE', 'Flutter 工作目录必须位于项目内。');
-  const entry = await realpath(resolve(flutterRoot, config.entry));
-  if (!inside(flutterRoot, entry) || !entry.endsWith('.dart'))
+  const web = config.runtime === 'web';
+  if (!web && (config.webFailureTrace || config.webConcurrency || config.webEngine || config.webViewport))
+    throw new TestError('INVALID_SUITE', '浏览器配置仅适用于 Web。');
+  let webProfile;
+  if (config.webProfile) {
+    if (!web) throw new TestError('INVALID_SUITE', 'webProfile 仅用于 Web 批次。');
+    const launch = validateLaunchDocument(
+      JSON.parse((await readText(project, 'launch.json', 1024 * 1024)) ?? '{}'),
+    );
+    const selected = launch.profiles.find((p) => p.id === config.webProfile);
+    if (
+      !selected ||
+      selected.type !== 'web' ||
+      selected.mockSceneId ||
+      !config.webUrl ||
+      new URL(selected.url).origin !== new URL(config.webUrl).origin
+    )
+      throw new TestError('INVALID_SUITE', 'Web 启动项必须存在、与入口同源且由测试接管 Mock。');
+    webProfile = selected;
+  }
+  if (web !== !!config.webUrl) throw new TestError('INVALID_SUITE', 'Web 启动配置需要本地 webUrl。');
+  const entry = web ? flutterRoot : await realpath(resolve(flutterRoot, config.entry));
+  if (!web && (!inside(flutterRoot, entry) || !entry.endsWith('.dart')))
     throw new TestError('INVALID_SUITE', '测试入口必须是 Flutter 工作目录内的 Dart 文件。');
   const local = relative(flutterRoot, entry);
   const tests =
@@ -411,11 +466,22 @@ export async function readDebugProject(
           'INVALID_SUITE',
           `套件 ${suite.id} 引用不存在的用例：${typeof item === 'string' ? item : item.testId}。`,
         );
+      if (
+        config.runtime === 'web' &&
+        (suite.betweenCases !== 'auto' ||
+          suite.isolation ||
+          suite.commonScenes.length ||
+          config.commonScenes.length ||
+          config.network ||
+          (typeof item !== 'string' &&
+            (item.systemPermission || Object.keys(item.permissions).length || item.delayMs)))
+      )
+        throw new TestError('INVALID_SUITE', 'Web 套件不支持该夹具 ' + suite.id + '/' + test.id);
       validateSuiteTrigger(item, test);
     }
   if ((directoryMode(project) ? await readText(project, 'tests/index.json') : undefined) !== indexBefore)
     throw new TestError('EDIT_CONFLICT', '读取期间测试库已改变，请刷新。');
-  return { root, project, flutterRoot, config, tests, entry: local };
+  return { root, project, flutterRoot, config, tests, entry: local, webProfile };
 }
 
 function validateSuiteTrigger(
@@ -779,6 +845,9 @@ export interface DebugCaseReport {
   testId: string;
   status: TestRun['status'] | 'skipped';
   generation?: number;
+  consoleSummary?: Record<string, number>;
+  failureTrace?: string;
+  browserTarget?: { runtimeId: string; pageId: string; generation: number };
   occurrence: string;
   caseHash?: string;
   contextHash?: string;
@@ -833,7 +902,7 @@ export interface DebugBatchReport {
   cases: DebugCaseReport[];
   failure?: string;
   cleanupFailures?: string[];
-  cleanup?: 'machine_confirmed' | 'simulator_confirmed' | 'unconfirmed';
+  cleanup?: 'browser_confirmed' | 'machine_confirmed' | 'simulator_confirmed' | 'unconfirmed';
 }
 
 export function debugSelection(
@@ -851,6 +920,7 @@ export function debugSelection(
     commonScenes: suite?.commonScenes ?? [],
     suiteId: suite?.id,
     isolation: suite?.isolation,
+    webState: suite?.webState,
     betweenCases: suite?.betweenCases ?? 'auto',
   });
   if (selection.suiteIds !== undefined) {
@@ -938,7 +1008,7 @@ export async function freezeDebugDefinition(
       selected,
       commonScenes,
       snapshot,
-      configHash: hash(hash(text({ config, tests })) + text(snapshot)),
+      configHash: hash(hash(text({ config, tests, webProfile: definition.webProfile })) + text(snapshot)),
     };
   } finally {
     await rm(cache, { recursive: true, force: true }).catch(() => {});
@@ -988,6 +1058,7 @@ export async function resolveDebugDevice(device?: string, signal?: AbortSignal) 
 }
 
 export async function runDebugSuite(options: {
+  expectedHash?: string;
   continueOnError?: boolean;
   workspace: string;
   suiteIds?: string[];
@@ -1017,8 +1088,10 @@ export async function runDebugSuite(options: {
     contextHashes.set(key, digest);
     return digest;
   };
-  const flutter = options.flutterBin ?? config.flutterBin ?? (await projectFlutter(root));
-  const device = await resolveDebugDevice(options.device ?? config.device, options.signal);
+  const web = config.runtime === 'web';
+  if (options.expectedHash && !web) throw new TestError('EDIT_CONFLICT', '排队期间运行时已改变。');
+  const flutter = web ? '' : (options.flutterBin ?? config.flutterBin ?? (await projectFlutter(root)));
+  const device = web ? 'chromium' : await resolveDebugDevice(options.device ?? config.device, options.signal);
   const batch: DebugBatchReport = {
     id: options.batchId ?? randomUUID(),
     status: 'running',
@@ -1042,6 +1115,75 @@ export async function runDebugSuite(options: {
   const dir = join(options.reportDir, batch.id);
   await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
   await mkdir(dir, { mode: 0o700 });
+  if (web) {
+    const frozen = await freezeDebugDefinition(definition, cases);
+    batch.configHash = frozen.configHash;
+    let pending = Promise.resolve();
+    const persistWeb = () => {
+      const snapshot = structuredClone(batch);
+      pending = pending.then(async () => {
+        await save(join(dir, 'batch.json'), text(snapshot));
+        options.onChange?.(snapshot);
+      });
+      return pending;
+    };
+    try {
+      await save(
+        join(dir, 'definition.json'),
+        text({
+          version: 1,
+          recoveryVersion: 1,
+          configHash: batch.configHash,
+          suiteId: suite?.id,
+          suiteIds: options.suiteIds,
+          testId: options.testId,
+        }),
+      );
+      if (options.expectedHash && options.expectedHash !== frozen.configHash) {
+        batch.failure = '排队期间测试或 Scene 已变化，请重新入队。';
+        throw new TestError('EDIT_CONFLICT', batch.failure);
+      }
+      await executeWebBatch(
+        batch,
+        config.webUrl!,
+        options.resources,
+        root,
+        options.signal,
+        frozen.snapshot,
+        frozen.selected,
+        tests.version,
+        persistWeb,
+        options.continueOnError,
+        definition.webProfile,
+        config.webViewport,
+        dir,
+        config.reportScreenshots,
+        config.webConcurrency,
+        new Set(config.suites.filter((s) => s.webState === 'continuous').map((s) => s.id)),
+        config.webFailureTrace,
+        config.webMaskedDemoScreenshots,
+      );
+    } catch {
+      batch.status =
+        batch.cleanup === 'unconfirmed' || batch.cases.some((item) => item.status === 'uncertain')
+          ? 'uncertain'
+          : options.signal.aborted
+            ? 'cancelled'
+            : 'error';
+      batch.failure ??= 'Web 批次执行中断。';
+    } finally {
+      delete batch.activeIndex;
+      batch.finishedAt = Date.now();
+      for (const [i, item] of batch.cases.entries()) {
+        if (item.status === 'skipped') item.skippedReason = '此前执行中断';
+        await save(join(dir, i + 1 + '.json'), text(item));
+        await save(join(dir, i + 1 + '.html'), renderDebugReport(batch, i));
+      }
+      await save(join(dir, 'report.html'), renderDebugReport(batch));
+      await persistWeb();
+    }
+    return batch;
+  }
   let batchWrites = Promise.resolve();
   const compactReports = cases.length > 100;
   let lastPersist = -Infinity;

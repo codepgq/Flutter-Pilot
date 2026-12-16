@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { runIsolatedBatch } from '../src/testing/isolated-batch';
+import { runBoundedBatch, runIsolatedBatch } from '../src/testing/isolated-batch';
 
 it('isolates repeated cases and publishes business results only after release', async () => {
   const events: string[] = [];
@@ -80,4 +80,40 @@ it.each([true, false])('halts on cleanup failure and retains concurrent failure=
   if (fails) await expect(batch).rejects.toMatchObject({ errors: [execution, cleanup] });
   else await expect(batch).rejects.toBe(cleanup);
   expect(opened).toEqual([1]);
+});
+
+it('drains a concurrent sibling after cleanup failure without opening a third context', async () => {
+  const opened: number[] = [],
+    closed: number[] = [],
+    published: number[] = [];
+  await expect(
+    runBoundedBatch(
+      [1, 2, 3],
+      {
+        async open(item) {
+          opened.push(item);
+          return item;
+        },
+        async execute(item, _, signal) {
+          if (item === 2)
+            await new Promise<void>((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true }),
+            );
+          return item;
+        },
+        async close(item) {
+          closed.push(item);
+          if (item === 1) throw new Error('close failed');
+        },
+      },
+      new AbortController().signal,
+      async (result) => {
+        published.push(result);
+      },
+      2,
+    ),
+  ).rejects.toThrow('close failed');
+  expect(opened).toEqual([1, 2]);
+  expect(closed).toEqual([1, 2]);
+  expect(published).toEqual([]);
 });

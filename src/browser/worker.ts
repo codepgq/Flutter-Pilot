@@ -28,6 +28,11 @@ interface Context {
   states: Map<string, string>;
   dynamic: DynamicHttp;
 }
+const consoleCounts = new WeakMap<Page, Record<string, number>>();
+// Keep browser storage inside the batch worker. Never serialize credentials to the host or disk.
+const scopes = new WeakMap<BrowserContext, string>();
+let previousStorage:
+  { scope: string; state: Awaited<ReturnType<BrowserContext['storageState']>> } | undefined;
 const contexts = new Map<string, Context>();
 const pending = new Map<string, AbortController>();
 let browser: Browser | undefined;
@@ -120,7 +125,15 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
         launching = undefined;
       }
     }
-    const context = await browser!.newContext({ serviceWorkers: 'block' });
+    const storageState =
+      previousStorage && previousStorage.scope === args.storageScope ? previousStorage.state : undefined;
+    previousStorage = undefined;
+    const context = await browser!.newContext({
+      storageState,
+      serviceWorkers: 'block',
+      viewport: args.viewport,
+    });
+    if (args.storageScope) scopes.set(context, args.storageScope);
     const c: Context = {
       sockets: new BrowserSockets(send),
       id: randomUUID(),
@@ -140,6 +153,14 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
     context.on('page', (page) => {
       const id = randomUUID();
       c.pages.set(id, page);
+      const counts: Record<string, number> = {};
+      consoleCounts.set(page, counts);
+      page.on('console', (message) => {
+        const level = ['warning', 'error', 'info', 'debug', 'log'].includes(message.type())
+          ? message.type()
+          : 'other';
+        counts[level] = (counts[level] ?? 0) + 1;
+      });
       const ready = Promise.all([
         c.sockets.install(page, id, c.id, generation),
         installHttp(
@@ -176,7 +197,12 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
   const c = contexts.get(target.runtimeId);
   if (!c) throw new BrowserError('TARGET_DISCONNECTED', 'Browser Context is closed.');
   if (method === 'close') {
-    await c.context.close();
+    const scope = scopes.get(c.context);
+    try {
+      if (scope) previousStorage = { scope, state: await c.context.storageState({ indexedDB: true }) };
+    } finally {
+      await c.context.close();
+    }
     contexts.delete(c.id);
     return { closed: true };
   }
@@ -257,6 +283,7 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
   const page = c.pages.get(target.pageId);
   if (!page || page.isClosed())
     throw new BrowserError('PAGE_STALE', 'Page is closed or does not belong to the selected Context.');
+  if (method === 'console.summary') return consoleCounts.get(page) ?? {};
   if (method === 'ui') return executeWebUi(page, args.tool, args.args, signal);
   if (method === 'navigate')
     await page.goto(browserUrl(args.url), { waitUntil: 'domcontentloaded', timeout: 30000 });

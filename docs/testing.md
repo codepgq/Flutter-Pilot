@@ -2,11 +2,11 @@
 
 Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输入、点击、等待和滚动；同一个 `submit_order` 可以用于成功或余额不足测试。`run_scene_action` 的 `completed` 表示操作完成，`run_test` 的 `passed` 才表示用例全部通过。
 
-| 定义      | 保存位置                    | 职责                                      |
-| --------- | --------------------------- | ----------------------------------------- |
-| Scene     | `.flutter-pilot/scenes/`    | HTTP/WS Mock、共享 targets 和命名 actions |
+| 定义      | 保存位置                          | 职责                                      |
+| --------- | --------------------------------- | ----------------------------------------- |
+| Scene     | `.flutter-pilot/scenes/`          | HTTP/WS Mock、共享 targets 和命名 actions |
 | Test Case | `.flutter-pilot/tests/index.json` | 环境、前置流程、本轮 HTTP/WS/UI 关联断言  |
-| Run       | 当前插件会话                | 步骤、断言、耗时、失败证据及清理结果      |
+| Run       | 当前插件会话                      | 步骤、断言、耗时、失败证据及清理结果      |
 
 ## 在宿主项目创建第一条用例
 
@@ -281,7 +281,6 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 
 一个批次同时产出 `report.html` 和每例独立的 `<位置>.html`；归档时一并保留 PNG。报告可记录已安装 Android APK 组的 SHA-256，以及 iOS 模拟器已安装主程序、App framework 和 Dart kernel 的 SHA-256。这是所列产物的指纹，不是全 App bundle、签名或运行环境的等价证明。
 
-
 ### 验证与接入范围
 
 - `npm run test:ide:center` 用隔离 VS Code 配置验证真正的 Webview、用例编辑和浏览器端共享报告，不修改日常 IDE。
@@ -320,3 +319,29 @@ macOS 未指定设备时，使用唯一已启动的专用 iOS 模拟器「Flutte
 将返回流程保存在公共 Scene。验证动作使用 Flutter ValueKey 的 `wait_for_widget` 检查页面和实际业务基线，例如选中筛选条件。每例独立运行，再验证正序和反序。提交动作单独命名，在 v3 检查点用 `.dispatch` 锚定本轮请求，核对真实请求参数、Mock 规则 ID、业务响应和最终 UI。
 
 批次报告提供平均、P95、最慢单例以及逐例隔离策略。单例计时包含恢复和清理。完整步骤、截图与脱敏证据按例保存在编号文件中。通过批次 HTML 打开对应的逐例报告。超过 100 例时，批次 JSON 保存摘要及活动用例索引，Web 时间线分页显示。
+
+## Web 业务测试批次
+
+在 .flutter-pilot/suites.json 顶层声明启动配置。使用目录测试库时，把除 suites 之外的启动配置放到 tests/index.json 的 launch。测试定义引用 Scene action，选择器显式使用 source=web 和 testId 或 role/name。把示例中的用例 ID 改为项目已有用例。
+
+```json
+{
+  "version": 1,
+  "runtime": "web",
+  "webUrl": "http://127.0.0.1:5173/",
+  "webConcurrency": 1,
+  "reportScreenshots": "failure",
+  "webFailureTrace": true,
+  "suites": [{ "id": "orders", "cases": ["submit", "refusal", "submit"] }]
+}
+```
+
+通过 npm run pilot-debug -- run --project 项目目录 --suite orders 执行。也可以从 IDE 打开测试中心，或经 list_debug_tests、run_debug_suite、get_debug_batch 操作。取消使用 cancel_debug_batch。已派发且结果未确认时先核对业务状态，避免重复操作。
+
+- webUrl 仅接受本地入口。已有服务由调用方管理。需要批次启动服务时，webProfile 指向 .flutter-pilot/launch.json 中同源的 Web 启动项，Mock 由测试接管。
+- webEngine 目前只接受 chromium。webViewport 可指定 width 和 height，每项 240 至 4096。每例新建 Context 和 Page，首次导航前配置规则。浏览器端 Mock 不覆盖服务端渲染请求。
+- webConcurrency 默认为 1，独立用例最多 4 路并行。按输入位置查看重复用例。套件显式设置 webState 为 continuous 时只允许串行，Worker 在同一套件相邻用例间传递 Cookie、localStorage 和 IndexedDB，重新建立页面、sessionStorage、网络观察窗口和 Mock。连续套件失败后停止。
+- webFailureTrace 开启结构化 JSONL 失败记录。控制台仅保留级别计数。reportScreenshots 默认关闭，支持 true、failure、case_end。截图遮盖文本、输入和媒体，包含秘密参数的 Scene 快照禁用附件。页面存在其他敏感图形时保持关闭。
+- 查看报告时核对逐例断言、规则命中、目标代次和清理状态。browser_confirmed 表示运行器已完成浏览器清理。出现 uncertain 或 unconfirmed 时不要自动重放。
+
+仅在本机合成演示数据中，可同时设置 `webMaskedDemoScreenshots: true` 和 `reportScreenshots: "case_end"`，允许含秘密参数声明的用例保留遮盖表单控件的截图。页面其他文本仍可见，涉及真实身份或敏感信息时请关闭截图。

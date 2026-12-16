@@ -24,6 +24,7 @@ const { positionals, values } = parseArgs({
     'batch-id': { type: 'string' },
     'continue-on-error': { type: 'boolean' },
     'queue-worker': { type: 'boolean' },
+    'definition-hash': { type: 'string' },
     position: { type: 'string' },
     reports: { type: 'string' },
     suites: { type: 'string' },
@@ -35,6 +36,12 @@ const { positionals, values } = parseArgs({
 });
 const [command, batchId] = positionals;
 const workspace = resolve(values.project ?? process.cwd());
+async function queuedWebHash(selection) {
+  const definition = await api().readDebugProject(workspace);
+  if (definition.config.runtime !== 'web') return undefined;
+  const { cases } = api().debugSelection(definition.config, definition.tests, selection);
+  return (await api().freezeDebugDefinition(definition, cases)).configHash;
+}
 const reportDir = resolve(values.reports ?? join(workspace, '.flutter-pilot', 'reports'));
 const json = (res, status, data) =>
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(data));
@@ -98,6 +105,7 @@ const launch = (
   onControl,
 ) =>
   api().runDebugSuite({
+    expectedHash: values['definition-hash'],
     workspace,
     ...selection,
     continueOnError: values['continue-on-error'],
@@ -385,7 +393,7 @@ async function main() {
     const observedRuns = new Set();
     const safeEnd = (last) =>
       ['passed', 'failed'].includes(last.status) &&
-      ['machine_confirmed', 'simulator_confirmed'].includes(last.cleanup);
+      ['browser_confirmed', 'machine_confirmed', 'simulator_confirmed'].includes(last.cleanup);
     const drain = async () => {
       if (dispatching || stopping || !queue.length) return;
       dispatching = true;
@@ -416,6 +424,7 @@ async function main() {
               fileURLToPath(import.meta.url),
               'run',
               '--queue-worker',
+              ...(selection.expectedHash ? ['--definition-hash', selection.expectedHash] : []),
               '--project',
               workspace,
               '--reports',
@@ -624,9 +633,12 @@ async function main() {
           const { config, tests } = await api().readDebugProject(workspace);
           let deviceId;
           try {
-            deviceId = await api().resolveDebugDevice(
-              values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device,
-            );
+            deviceId =
+              config.runtime === 'web'
+                ? 'chromium'
+                : await api().resolveDebugDevice(
+                    values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device,
+                  );
           } catch (error) {
             return json(res, 400, { error: error.message });
           }
@@ -640,6 +652,7 @@ async function main() {
               return json(res, 400, { error: '无效测试选择。' });
             const selection = { testId, suite, deviceId };
             api().debugSelection(config, tests, selection);
+            selection.expectedHash = await queuedWebHash(selection);
             pending.push({ id: randomUUID(), selection, queuedAt: Date.now() });
           }
           if (pending.length + queue.length > 20) return json(res, 429, { error: '批次队列已满。' });
@@ -737,9 +750,13 @@ async function main() {
             }
             const { config, tests } = await api().readDebugProject(workspace);
             api().debugSelection(config, tests, selection);
-            selection.deviceId = await api().resolveDebugDevice(
-              selection.deviceId ?? values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device,
-            );
+            selection.expectedHash = await queuedWebHash(selection);
+            selection.deviceId =
+              config.runtime === 'web'
+                ? 'chromium'
+                : await api().resolveDebugDevice(
+                    selection.deviceId ?? values.device ?? process.env.PILOT_E2E_DEVICE ?? config.device,
+                  );
           } catch (error) {
             return json(res, 400, {
               error:

@@ -100,6 +100,18 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
     )
       throw new BrowserError('SCREENSHOT_LIMIT', 'Screenshot exceeds 16384px or 32 million pixels.');
     const png = await page.screenshot({
+      ...(args.batchMask
+        ? {
+            mask: [
+              page.locator(
+                'input,textarea,select,[contenteditable],iframe,canvas,video,img,svg,object,embed,[data-pilot-private]',
+              ),
+            ],
+            style: args.maskedDemo
+              ? 'input,textarea,select,[contenteditable]{visibility:hidden!important}'
+              : '*,*::before,*::after{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;background-image:none!important;caret-color:transparent!important}',
+          }
+        : {}),
       type: 'png',
       fullPage: args.mode === 'full_page',
       timeout,

@@ -22,7 +22,7 @@ export const capabilityRoutes = [
     prompt: 'run_debug_suite',
     topics: ['workflow', 'overview'],
     workflow:
-      'CLI、测试中心和 MCP 共用独立 runner。每批一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。用 get_debug_batch 查报告，取消不重放。',
+      'CLI、测试中心和 MCP 共用独立 runner。Web 套件按 runtime=web 和本地 webUrl 启动 Chromium，逐例隔离 Context。每批一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。用 get_debug_batch 查报告，取消不重放。',
   },
   {
     id: 'browser',

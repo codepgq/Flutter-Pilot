@@ -41,6 +41,14 @@ interface ManagedContext {
   environments: Map<string, { http: boolean; ws: boolean; needsWs: boolean }>;
 }
 export interface BrowserControllerOptions {
+  batchUrl?: string;
+  batchScreenshot?: (
+    target: BrowserTarget,
+    run: import('../testing/controller').TestRun,
+    assertionId: string | undefined,
+    capture: (maskedDemo?: boolean) => Promise<{ image: { data: string }; width: number; height: number }>,
+  ) => Promise<void>;
+  batchViewport?: { width: number; height: number };
   project: RuntimeProjectRef;
   rulesDirectory: string;
   storage: string;
@@ -177,7 +185,12 @@ export class BrowserController extends EventEmitter {
       await this.worker.start(this.dependencies.root, status.executable);
       const state = await this.worker.request<BrowserContextState>(
         'create',
-        { headless: args.headless, trustedCertificates: args.trustedCertificates },
+        {
+          headless: args.headless,
+          trustedCertificates: args.trustedCertificates,
+          viewport: this.options.batchViewport,
+          storageScope: this.options.batchUrl ? args.storageScope : undefined,
+        },
         signal,
       );
       await mkdir(join(this.options.storage, 'browser-targets'), { recursive: true, mode: 0o700 });
@@ -459,6 +472,14 @@ export class BrowserController extends EventEmitter {
       return result;
     });
   }
+  async batchConsoleSummary(target: BrowserTarget, signal: AbortSignal) {
+    this.context(target);
+    return this.worker.request<Record<string, number>>(
+      'console.summary',
+      { target: browserPageSchema.parse(target) },
+      signal,
+    );
+  }
   async dispose() {
     await this.dependencies.dispose();
     for (const c of this.contexts.values()) c.scenes.dispose();
@@ -516,6 +537,22 @@ export class BrowserController extends EventEmitter {
     });
     c.tests = new TestController(new TestStore(this.options.rulesDirectory), {
       uiSource: 'web',
+      screenshotEvidence: this.options.batchScreenshot
+        ? async (run, assertion, signal) => {
+            const page = browserPageSchema.parse(target());
+            await this.options.batchScreenshot!(page, run, assertion?.id, (maskedDemo = false) =>
+              this.worker.request(
+                'ui',
+                {
+                  target: page,
+                  tool: 'take_screenshot',
+                  args: { mode: 'screen', timeoutMs: 4000, batchMask: true, maskedDemo },
+                },
+                signal,
+              ),
+            );
+          }
+        : undefined,
       mockSceneId: () => c.scenes.activeSceneId,
       preflight: (compiled) => {
         for (const step of compiled.steps)
@@ -554,21 +591,26 @@ export class BrowserController extends EventEmitter {
           (doc) => resolve?.(doc) ?? c.scenes.activeSceneId,
         );
       },
-      prepare: async (runId, sceneId, mock, requirements, snapshot) => {
+      prepare: async (runId, sceneId, mock, requirements, snapshot, signal) => {
         const source = snapshot?.scenes.find((scene) => scene.id === (sceneId ?? snapshot.activeSceneId));
         c.environments.set(runId, {
           http: c.capture,
           ws: c.wsCapture,
           needsWs: requirements.ws || !!source?.wsRules.some((rule) => rule.enabled),
         });
+        if (this.options.batchUrl) c.wsCapture = true;
         if (requirements.http) c.capture = true;
         await this.sync(c);
         await c.scenes.beginRun(runId, sceneId, mock ? compileTestMock(mock, runId) : [], {
-          deferWs: true,
+          deferWs: !this.options.batchUrl,
           snapshot,
         });
         if (c.scenes.runtime.http.status === 'error')
           throw new BrowserError('TEST_MOCK_NOT_READY', 'HTTP test rules failed.');
+        if (this.options.batchUrl) {
+          signal?.throwIfAborted();
+          await this.worker.request('navigate', { target: target(), url: this.options.batchUrl }, signal);
+        }
       },
       ready: async (runId, signal) => {
         if (!c.environments.get(runId)?.needsWs) return;
