@@ -87,6 +87,8 @@ export class McpSessionServer {
   private descriptor?: SessionDescriptor;
   private generation = 0;
   private running = false;
+  // Keep only bounded, non-payload diagnostics for this IDE session.
+  private readonly recentIssues: { at: string; tool: string; code: string }[] = [];
   private readonly sockets = new Set<Socket>();
   private readonly clients = new Map<string, { client: McpClientInfo; at: number }>();
   private timer?: ReturnType<typeof setInterval>;
@@ -232,6 +234,7 @@ export class McpSessionServer {
     if (request.kind === 'describe')
       return {
         ...this.options.describe(),
+        ...(this.recentIssues.length ? { recentIssues: this.recentIssues.slice() } : {}),
         sessionId: this.options.sessionId,
         workspace: this.descriptor.workspace,
         name: this.options.name,
@@ -269,14 +272,36 @@ export class McpSessionServer {
     const generation = this.generation;
     if (signal.aborted) throw new McpToolError('CANCELLED', '操作已取消。');
     onCall(request.tool);
-    const result = await this.options.call(request.tool, args, { signal, generation });
+    let result: unknown;
+    try {
+      result = await this.options.call(request.tool, args, { signal, generation });
+    } catch (error) {
+      if (generation === this.generation && !signal.aborted)
+        this.recordIssue(request.tool, toolError(error).code);
+      throw error;
+    }
     if (!this.running || generation !== this.generation || signal.aborted)
       throw new McpToolError('CANCELLED', '服务已关闭或连接中断，操作结果未确认；不要自动重试。');
+    if (result && typeof result === 'object') {
+      const response = result as { ok?: boolean; code?: unknown; error?: { code?: unknown } };
+      if (response.ok === false || response.error !== undefined)
+        this.recordIssue(request.tool, response.code ?? response.error?.code);
+    }
     return result;
+  }
+
+  private recordIssue(tool: string, code: unknown) {
+    this.recentIssues.push({
+      at: new Date().toISOString(),
+      tool,
+      code: typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'OPERATION_FAILED',
+    });
+    if (this.recentIssues.length > 20) this.recentIssues.shift();
   }
 
   async stop(): Promise<void> {
     this.running = false;
+    this.recentIssues.length = 0;
     ++this.generation;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;

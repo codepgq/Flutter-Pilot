@@ -5,6 +5,7 @@ import { VmUiController } from '../src/vm/ui';
 class UiRpc extends EventEmitter {
   calls: { method: string; params: Record<string, any> }[] = [];
   events: { session: string; operationId: string }[] = [];
+  rejectedLaunches = 0;
   autoComplete = true;
   failEvaluate = false;
   noFlutter = false;
@@ -30,6 +31,10 @@ class UiRpc extends EventEmitter {
         this.session = /'session':\s*"([^"]+)"/.exec(params.expression)?.[1] ?? '';
       }
       if (params.expression.startsWith("state['launch'](")) {
+        if (this.rejectedLaunches > 0) {
+          this.rejectedLaunches--;
+          return { type: 'Sentinel', kind: 'Expired' } as T;
+        }
         const operationId = /state\['launch'\]\("([^"]+)"/.exec(params.expression)![1];
         const event = { session: this.session, operationId };
         this.events.push(event);
@@ -59,6 +64,38 @@ describe('Flutter VM UI controller', () => {
     expect(rpc.calls.filter((call) => call.params.idZoneId)).toHaveLength(1);
     await ui.dispose();
     expect(rpc.listenerCount('notification')).toBe(0);
+  });
+  it.each([
+    ['get_ui_snapshot', {}],
+    ['take_screenshot', { mode: 'screen' }],
+  ] as const)('recovers a rejected cached %s once and retires stale snapshot refs', async (tool, args) => {
+    const rpc = new UiRpc();
+    const ui = new VmUiController(rpc);
+    await ui.probe();
+    rpc.rejectedLaunches = 1;
+    expect(await ui.execute(tool, args)).toMatchObject({ ok: true });
+    const templates = rpc.calls
+      .filter((c) => c.method === 'evaluate' && c.params.idZoneId)
+      .map((c) => c.params.expression);
+    expect(templates).toHaveLength(2);
+    expect(templates[0]).not.toBe(templates[1]);
+    rpc.rejectedLaunches = 3;
+    expect(await ui.execute(tool, args)).toMatchObject({ code: 'UI_UNAVAILABLE' });
+    expect(rpc.rejectedLaunches).toBe(1);
+    await ui.dispose();
+  });
+  it.each([
+    ['tap', { key }],
+    ['take_screenshot', { mode: 'long', targetId: 'region' }],
+  ] as const)('does not replay a rejected %s with side effects', async (tool, args) => {
+    const rpc = new UiRpc();
+    const ui = new VmUiController(rpc);
+    await ui.probe();
+    rpc.rejectedLaunches = 1;
+    expect(await ui.execute(tool, args)).toMatchObject({ code: 'UI_UNAVAILABLE' });
+    expect(rpc.events).toHaveLength(1);
+    expect((await ui.execute('get_ui_snapshot')).ok).toBe(true);
+    await ui.dispose();
   });
   it('does not claim support for a non-Flutter isolate and redacts VM failures', async () => {
     const rpc = new UiRpc();

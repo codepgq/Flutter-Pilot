@@ -10,7 +10,38 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想用浏览器或 Agent 联调：[Web 运行时](#web-运行时) · [MCP 与编码 Agent](#mcp-与编码-agent)。
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.45`。Flutter Debug 支持[内部路由导航](docs/workflows.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.45` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.46`。Flutter Debug 支持[内部路由导航](docs/workflows.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.46` 对应的源码。
+
+调试时如果 Flutter 快照或截图失败，Agent 可通过 `list_sessions` 的 `recentIssues` 回看异常，继续核对网络等独立项目。MCP 独立批次默认在可恢复错误且清理完成后继续下一例。[查看调试策略](docs/mcp.md)。
+
+## 核心功能
+
+Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. Its built-in MCP server lets AI agents inspect network traffic, interact with running apps, and verify fixes with screenshots and regression tests.
+
+| 功能            | 你可以用它做什么                                                                        |
+| --------------- | --------------------------------------------------------------------------------------- |
+| AI Agent 集成   | 通过 MCP 连接 Cursor、Codex 或 Claude Code，用自然语言查看页面、排查接口和执行测试。    |
+| 网络分析        | 查看 HTTP 请求参数、请求头、状态码和响应正文，按连接追踪 WebSocket 收发消息。           |
+| API Mock        | 模拟空列表、异常响应和网络延迟，验证页面在不同数据下的表现。                            |
+| HTTP/HTTPS 代理 | 对经过代理的流量设置断点，检查、修改并放行请求或响应。                                  |
+| UI 自动化       | 用稳定的 Flutter Key 定位控件，执行点击、输入、滚动和拖拽；通过设备自动化执行多指手势。 |
+| 截图与界面分析  | 获取 Flutter 页面截图或滚动长图，检查控件结构和 Key；绑定设备后可查看键盘和系统弹窗。   |
+| Scene 场景管理  | 将 Mock 规则、控件目标和操作步骤保存为可复用场景，按相同路径复现问题。                  |
+| 自动化测试      | 在测试中心或 CLI 运行用例和套件，检查 HTTP、WebSocket 和 UI 断言，查看 HTML 报告。      |
+| 应用调试        | 复用已有 Flutter Debug 会话，或按已保存的配置启动应用，修改代码后热重载或热重启。       |
+| AI 项目记忆     | 用初始化提示词让 Cursor Agent 记录项目启动方式、常用场景和验证经验，供后续对话复用。    |
+
+### 可以直接对 Agent 说什么？
+
+连接 [MCP 与编码 Agent](#mcp-与编码-agent) 后，按项目已有的运行环境、场景和测试选择示例：
+
+- 「帮我看看首页为什么没有数据。先截图，再检查最近一次列表请求的响应和 Mock 命中情况。」
+- 「查看登录接口实际返回了什么，指出哪些字段影响了页面跳转。」
+- 「用 Mock 模拟账户余额为零，截图确认页面显示。」
+- 「复用已有操作进入个人中心，核对页面数据和接口响应。」
+- 「调整按钮间距，热重载后对比修改前后的截图。」
+- 「用已有场景复现这个 Bug，修复后运行相关回归测试。」
+- 「运行登录测试套件，给我 HTML 报告路径和失败步骤。」
 
 ## 初始化 Cursor 项目记忆
 
@@ -51,8 +82,8 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.45.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.45.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.46.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.46.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -67,7 +98,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.45.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.46.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 
@@ -250,16 +281,16 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 
 ## 项目文件与升级
 
-| 文件                                                  | 用途                                                                     |
-| ----------------------------------------------------- | ------------------------------------------------------------------------ |
-| `.flutter-pilot/project.json`                         | 项目标识和工作台接入配置。                                               |
-| `.flutter-pilot/launch.json`                          | IDE 中 Web/Flutter 的命名启动项。                                        |
-| `.flutter-pilot/scenes/index.json`                    | Scene v2 根清单，引用规则、正文、targets 和 actions。                    |
-| `.flutter-pilot/docs/README.md`                    | [使用手册](resources/testing/docs/README.md)，工作台「测试 → 单条调试」可直接打开。 |
-| `.flutter-pilot/tests/index.json`                    | [测试目录清单](docs/testing.md#流程图和用例迁移)，按 cases 和 suites 映射定位资源，launch 保存启动配置。 |
-| `.flutter-pilot/tests.json`                           | 旧版测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。 |
-| `.flutter-pilot/suites.json`                          | 旧版独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                    |
-| `.flutter-pilot/test-center.local.json` 与 `reports/` | 本机发现信息和运行产物，不进版本库。                                     |
+| 文件                                                  | 用途                                                                                                     |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `.flutter-pilot/project.json`                         | 项目标识和工作台接入配置。                                                                               |
+| `.flutter-pilot/launch.json`                          | IDE 中 Web/Flutter 的命名启动项。                                                                        |
+| `.flutter-pilot/scenes/index.json`                    | Scene v2 根清单，引用规则、正文、targets 和 actions。                                                    |
+| `.flutter-pilot/docs/README.md`                       | [使用手册](resources/testing/docs/README.md)，工作台「测试 → 单条调试」可直接打开。                      |
+| `.flutter-pilot/tests/index.json`                     | [测试目录清单](docs/testing.md#流程图和用例迁移)，按 cases 和 suites 映射定位资源，launch 保存启动配置。 |
+| `.flutter-pilot/tests.json`                           | 旧版测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。                             |
+| `.flutter-pilot/suites.json`                          | 旧版独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                                                |
+| `.flutter-pilot/test-center.local.json` 与 `reports/` | 本机发现信息和运行产物，不进版本库。                                                                     |
 
 ### 升级现有项目
 

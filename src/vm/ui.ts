@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { VmRpc } from './client';
+import { VmRpcError, type VmRpc } from './client';
 import { dartLiteral } from './injection';
 import { routePath, routeFramework, uiSelectorSchema, jumpFields, validJump } from '../automation/tools';
 import { validateTracks } from '../automation/gestures';
@@ -50,6 +50,10 @@ const tools = new Set([
   'take_screenshot',
 ]);
 const failure = (code: string, message: string): UiResult => ({ ok: false, code, message });
+
+// Only a rejected launch (not a timeout, transport loss or Dart operation result) can be retried.
+class EvaluateRejected extends Error {}
+const rejectedLaunch = failure('UI_UNAVAILABLE', 'Flutter UI 调用失败，请重新检查当前界面。');
 
 /** Trusted, bounded Flutter UI operations over the existing Debug VM connection. */
 export class VmUiController {
@@ -106,15 +110,30 @@ export class VmUiController {
         return failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');
       const invalid = this.validate(tool, args);
       if (invalid) return invalid;
+      const cached = this.anchor;
+      const readOnly = tool === 'get_ui_snapshot' || (tool === 'take_screenshot' && args.mode === 'screen');
+      const invalidated = () => failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');
+      let current = generation;
       try {
-        await this.ensureAnchor(generation);
-        if (generation !== this.generation || this.disposed)
-          return failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');
+        await this.ensureAnchor(current);
+        if (current !== this.generation || this.disposed) return invalidated();
         if (captureSignal?.aborted) return cancelled();
-        return await this.dispatch(tool, args, generation, captureSignal);
+        const result = await this.dispatch(tool, args, current, captureSignal);
+        if (result !== rejectedLaunch || current !== this.generation) return result;
+        // Retire stale refs and queued input. Never replay writes or a scrolling capture.
+        this.invalidate();
+        if (!cached || !readOnly || captureSignal?.aborted) return result;
+        current = this.generation;
+        await this.ensureAnchor(current, cached.isolateId);
+        if (current !== this.generation || this.disposed) return invalidated();
+        if (captureSignal?.aborted) return cancelled();
+        const retry = await this.dispatch(tool, args, current, captureSignal);
+        if (retry === rejectedLaunch && current === this.generation) this.invalidate();
+        return retry;
       } catch {
+        if (current !== this.generation || this.disposed) return invalidated();
         // VM exceptions may contain expressions, authentication URLs or input text.
-        return failure('UI_UNAVAILABLE', '无法执行 Flutter UI 操作，请检查 Debug VM 连接及 Flutter 兼容性。');
+        return failure('UI_UNAVAILABLE', '无法建立 Flutter UI 通道，请检查 Debug VM 和 Flutter 兼容性。');
       }
     });
     this.queue = operation.catch(() => undefined);
@@ -254,11 +273,11 @@ export class VmUiController {
       ...(zoneId ? { idZoneId: zoneId } : {}),
     });
     if (result.type === 'Error' || result.type === '@Error' || result.type === 'Sentinel')
-      throw new Error('Flutter UI evaluate failed');
+      throw new EvaluateRejected();
     return result;
   }
 
-  private async ensureAnchor(generation: number) {
+  private async ensureAnchor(generation: number, expectedIsolate?: string) {
     if (this.anchor && this.options.observeIsolateExit) return;
     const vm = await this.rpc.call<any>('getVM');
     const isolates = (vm.isolates ?? []).filter((item: any) => !item.isSystemIsolate);
@@ -266,6 +285,7 @@ export class VmUiController {
     if (this.anchor) this.invalidate();
     if (generation !== this.generation) throw new Error('generation changed');
     for (const isolate of isolates) {
+      if (expectedIsolate && isolate.id !== expectedIsolate) continue;
       const info = await this.rpc.call<any>('getIsolate', { isolateId: isolate.id });
       const library = info.libraries?.find(
         (item: any) => item.uri === 'package:flutter/src/widgets/editable_text.dart',
@@ -373,7 +393,13 @@ export class VmUiController {
       anchor.libraryId,
       `state['launch'](${dartLiteral(operationId)}, ${dartLiteral(tool)}, ${dartLiteral(JSON.stringify(args))})`,
       { state: anchor.stateId },
-    ).catch(() => complete(failure('UI_UNAVAILABLE', 'Flutter UI 操作未能确认完成。')));
+    ).catch((error) =>
+      complete(
+        error instanceof EvaluateRejected || error instanceof VmRpcError
+          ? rejectedLaunch
+          : failure('UI_UNAVAILABLE', 'Flutter UI 操作未能确认完成。'),
+      ),
+    );
     if (!signal) await evaluation;
     const value = await result.finally(() => signal?.removeEventListener('abort', abort));
     return generation === this.generation || value.code === 'TIMEOUT'

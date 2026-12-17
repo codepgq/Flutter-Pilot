@@ -90,6 +90,12 @@ MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务
 
 `domain` 可选 `http`、`ws` 或 `all`。HTTP 代理目标只支持清理 HTTP；WS 历史清理不关闭在线连接，并保留 API 目录、规则、Scene 和配置。清理结果会列出成功域与失败域，不应将部分成功报告为全部完成。
 
+多项调试遇到异常，记录步骤和错误码，跳过依赖该结果的检查，继续独立任务，最后汇总失败和未验收项。仅确认 App 崩溃或进程退出才中止本轮运行时调试。UI_UNAVAILABLE 不代表崩溃；不要反复截图、自动 setup_automation、重启或切换设备。结果未知先核实，不重放。list_sessions 的 recentIssues 仅是本会话最近 20 条工具异常，不代表当前状态。
+
+记录仅保存在当前项目 MCP 服务内存中，包含时间 `at`、工具名 `tool` 和错误码 `code`，服务停止即清空。Flutter 快照和普通截图复用的 UI 对象被 VM 拒绝时，仅在同一 isolate 自动重建并重试一次；长截图、输入、点击和超时不自动重试。普通 Flutter 截图或快照返回 UI_UNAVAILABLE、TIMEOUT 或 VM_DISCONNECTED 时保留 isError 并附带 continuation.action=continue_independent_checks。例如行情页截图失败，可继续查看本轮行情请求；视觉布局标为未验收。
+
+单个 Scene 操作和测试仍失败即停，释放设备锁后再推进独立任务。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。通过 `run_debug_suite` 传 `continueOnError:false` 可关闭用例环境错误后继续；不改变 CLI 默认值。
+
 例如用户在当前 Flutter App 上说“截图”，Agent 应选择对应项目并直接调用 `take_screenshot({sessionId,source:"flutter",mode:"screen"})`。普通截图无需先找 Key、读 Scene、激活 Mock 或安装 Appium。桌面、浏览器网页和其他目标使用对应工具；缺少目标上下文时先确认对象。仅截图不重启 App、不导航或切换 Mock；仅启动任务确认启动结果即可，后续按任务继续。
 
 完整 Prompt 正文仍需 `prompts/get` 按需读取；`prompts/list` 只返回目录，启动时不会全量加载模板或执行运行时工具。客户端决定如何将初始化说明和工具提供给模型，服务端的指引不能保证 Agent 必然遵循，也不替代用户任务范围和客户端审批。

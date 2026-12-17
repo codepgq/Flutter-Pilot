@@ -51,7 +51,7 @@ export const mcpTools = {
   },
   list_sessions: {
     description:
-      '列出项目并选择任务对应 sessionId 和 runtimeTargets 中的运行目标；网络工具可传 target:{runtimeId,generation}，多连接目标必须明确选择，不能用工作台焦点猜测。检查 vmConnected、capabilities.appLaunch 的已有会话/设备和命名配置，优先复用已运行 App。VM 离线也能发现 Scene；启动超时先查询此处，不重复启动或操作无关项目。',
+      '列出项目并选择任务对应 sessionId 和 runtimeTargets 中的运行目标；网络工具可传 target:{runtimeId,generation}，多连接目标必须明确选择，不能用工作台焦点猜测。检查 vmConnected、capabilities.appLaunch 的已有会话/设备和命名配置，优先复用已运行 App。VM 离线也能发现 Scene；启动超时先查询此处，不重复启动或操作无关项目。recentIssues 为本会话最近 20 条工具异常（时间、工具、错误码），非当前故障状态。',
     schema: z.object({}).strict(),
   },
   start_app: {

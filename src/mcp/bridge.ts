@@ -25,6 +25,22 @@ export interface BridgeOptions {
   workspace?: string;
 }
 
+function readFailureHint(name: string, args: Record<string, unknown>, code: unknown) {
+  if (
+    args.source === 'web' ||
+    args.source === 'device' ||
+    !(name === 'get_ui_snapshot' || (name === 'take_screenshot' && args.mode === 'screen')) ||
+    !['UI_UNAVAILABLE', 'TIMEOUT', 'VM_DISCONNECTED'].includes(String(code))
+  )
+    return {};
+  return {
+    continuation: {
+      action: 'continue_independent_checks',
+      message: '本项未验收。记录异常并继续独立检查；不能据此判定崩溃，不重复调用、不自动安装 Appium 或重启。',
+    },
+  };
+}
+
 /** MCP remains usable while the IDE is offline, so agents receive a useful diagnostic. */
 export function createMcpBridge(options: BridgeOptions): { server: Server; close: () => Promise<void> } {
   const connectionId = randomUUID();
@@ -175,13 +191,27 @@ export function createMcpBridge(options: BridgeOptions): { server: Server; close
           structuredContent: metadata,
         };
       }
+      const output = isError
+        ? {
+            ...result,
+            ...readFailureHint(
+              request.params.name,
+              args,
+              result.code ?? (result.error as { code?: string } | undefined)?.code,
+            ),
+          }
+        : result;
       return {
         ...(isError ? { isError: true } : {}),
-        content: [{ type: 'text' as const, text: JSON.stringify(result) }],
-        structuredContent: result,
+        content: [{ type: 'text' as const, text: JSON.stringify(output) }],
+        structuredContent: output,
       };
     } catch (error) {
-      const result = { error: toolError(error) };
+      const failure = toolError(error);
+      const result = {
+        error: failure,
+        ...readFailureHint(request.params.name, request.params.arguments ?? {}, failure.code),
+      };
       return {
         isError: true,
         content: [{ type: 'text' as const, text: JSON.stringify(result) }],

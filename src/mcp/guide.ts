@@ -1,4 +1,9 @@
-import { automationGuide, instantPositionGuide } from '../automation/prompts';
+import {
+  automationGuide,
+  instantPositionGuide,
+  debugProgressGuide,
+  readRecoveryGuide,
+} from '../automation/prompts';
 import { capabilityRoutes, describeCapabilityRoutes } from './capabilities';
 import savedScenesExample from '../../resources/example.scenes.json';
 import testExample from '../../resources/example.tests.json';
@@ -16,7 +21,7 @@ ${describeCapabilityRoutes()}
 重复操作先 list_scenes → list_scene_actions；targets 别名自动按当前挂载真实 Key 重新匹配，无需 Agent 每步 find_widget 或截图。缺少操作或定位失效时才 get_ui_snapshot / find_widget 探索，优先真实稳定 ValueKey；不得绕过禁用、遮挡或直接调用业务回调。输入影响布局时 hide_keyboard 确认稳定隐藏，再等待 actionable。等待失败读取 diagnostics / failure.diagnostics 的 selector、condition、timeoutMs、attempts、lastObservation，不用固定延时掩盖问题。
 Mock/targets/actions 唯一持久来源为 files.scenes 指向的 scenes/ 目录 v2；由 Agent 增量编辑并保留已有内容，修改后 reload_rules，需要 Mock 时才 activate_scene。公共操作放纯操作 Scene，call 显式映射 inputs，秘密参数逐层 secret:true；不保存临时 ref/坐标，不维护第二份运行配置。run_scene_action 不切换 Mock；激活、reload、重连或 IDE 恢复不执行 UI。
 HTTP/WS 按本任务所需域和 Dio 接入检查，无需等待无关域；触发前记录请求/消息基线，结束独立核验最终 UI 和本轮实际 Mock 命中。applied/completed/dispatched 不等于业务通过；测试只有 passed 表示通过。启动和惰性 Dio 首请求可能早于注入；401/refresh 循环先停止触发，补齐实际漏接口，区分预期失败 Mock 与漏 Mock，不伪造恢复或资金验收。
-动作和测试共享设备锁，运行期间不改环境、不插入 UI；失败即停。超时、取消、断线或 uncertain 先查终态与业务结果，不自动重放提交、消息或整个流程。hot_reload 保留状态，hot_restart 重跑入口，仅控制当前 VM 对应 IDE 会话，不代替 reload_rules。仅需原生/系统界面时按需准备设备通道；backend=flutter 无需 Appium。
+动作和测试共享设备锁，运行期间不改环境、不插入 UI；单个动作或测试内部失败即停，释放锁后继续独立任务。超时、取消、断线或 uncertain 先查终态与业务结果，不自动重放提交、消息或整个流程。hot_reload 保留状态，hot_restart 重跑入口，仅控制当前 VM 对应 IDE 会话，不代替 reload_rules。仅需原生/系统界面时按需准备设备通道；backend=flutter 无需 Appium。
 只在用户任务范围内操作；说明由 MCP 客户端决定如何提供给模型，不能替代用户授权、客户端审批或保证 Agent 一定遵循。`;
 
 export const httpExample = {
@@ -216,6 +221,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     intent:
       '用户说截图、截屏、screenshot、长截图或要求布局对比，且目标是当前 Flutter App 时，优先 take_screenshot。桌面、浏览器网页或其他对象使用对应工具；没有对象上下文时先确认目标。',
     prompt: 'app_screenshot',
+    recovery: [readRecoveryGuide, debugProgressGuide],
     preparation: [
       step('list_sessions'),
       '按 workspace 和设备选择用户任务对应 sessionId，复用当前 App。source=flutter 需要 Debug VM；普通截图无需 Key、Scene、Mock 或 Appium，不需要先 get_ui_snapshot/find_widget。仅截图不自动启动、重启或导航；App 未运行时说明前提，任务明确需要启动时再按保存的命名配置 start_app。',
@@ -386,6 +392,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
   },
   ui: {
     ...automationGuide(),
+    recovery: [readRecoveryGuide, debugProgressGuide],
     instantPosition: instantPositionGuide,
     screenshots:
       '仅截图直接按 screenshot 指南 / app_screenshot Prompt 调用 take_screenshot，无需先查 Key、Scene 或网络；普通 Flutter App 截图无需 Appium，系统 UI 截图才需要设备通道。',
@@ -503,7 +510,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     testing: {
       title: '复用 Scene 操作的 Test Case 与本轮关联断言',
       independentFlutterRuntime:
-        'Web 套件使用 runtime=web 和本地 webUrl，托管 Chromium 在首次导航前应用 Mock，逐例创建独立 Context。Flutter 独立批次默认严格 Mock 并验证宿主启动屏障。显式 offline_ui 可以直接运行普通 Debug 入口，自动捕获 VM。严格 Mock 套件 betweenCases=reuse 需要宿主 residentReuse 和 isolation 中的恢复、只读起点校验，例内显式刷新并核对本轮命中。ui_reset 使用 Scene 恢复动作和只读起点验证，host_reset 使用经宿主声明的同 isolate 清理能力。批次索引提供摘要，完整证据见逐例报告。run_debug_suite 的 suiteIds 以显式顺序合批。',
+        'Web 套件使用 runtime=web 和本地 webUrl，托管 Chromium 在首次导航前应用 Mock，逐例创建独立 Context。Flutter 独立批次默认严格 Mock 并验证宿主启动屏障。显式 offline_ui 可以直接运行普通 Debug 入口，自动捕获 VM。严格 Mock 套件 betweenCases=reuse 需要宿主 residentReuse 和 isolation 中的恢复、只读起点校验，例内显式刷新并核对本轮命中。ui_reset 使用 Scene 恢复动作和只读起点验证，host_reset 使用经宿主声明的同 isolate 清理能力。批次索引提供摘要，完整证据见逐例报告。run_debug_suite 的 suiteIds 以显式顺序合批。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。可传 continueOnError:false 关闭环境错误后继续。',
       independentFlutter:
         'list_tests 和 list_debug_tests 支持 offset 和 limit（1–200），返回 totalTests，独立批次列表还返回 totalSuites。CLI list 可用 --offset 和 --limit。关闭 IDE 使用 pilot-debug list/run/center。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。已有运行目标使用 run_test。',
       independentFlutterLaunch:

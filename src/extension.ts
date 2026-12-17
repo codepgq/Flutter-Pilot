@@ -2409,6 +2409,7 @@ class Workbench {
           { workspace, node, entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs') },
           {
             suiteIds: args.suiteIds as string[] | undefined,
+            continueOnError: args.continueOnError === true,
             suiteId: args.suiteId as string | undefined,
             testId: args.testId as string | undefined,
             deviceId: args.deviceId as string | undefined,

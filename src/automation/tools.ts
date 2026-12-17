@@ -187,7 +187,8 @@ export const automationMcpTools = {
     schema: z.object(session).strict(),
   },
   get_ui_snapshot: {
-    description: '读取 Flutter 或设备原生界面结构。source=device 包含键盘、系统弹窗；引用随界面变化失效。',
+    description:
+      '读取 Flutter 或设备原生界面结构。source=device 包含键盘、系统弹窗；引用随界面变化失效。Flutter 缓存失效时尝试重建一次；UI_UNAVAILABLE 记录后继续独立检查。',
     schema: z
       .object({
         ...session,
@@ -440,7 +441,7 @@ export const automationMcpTools = {
   },
   take_screenshot: {
     description:
-      '用户要求当前 Flutter App 截图/截屏/screenshot/布局对比时优先调用。source=flutter、mode=screen 获取 App PNG，无需 Key、Scene、Mock 或 Appium；长图 mode=long 前 list_screenshot_targets。source=device、mode=screen 包含键盘/系统 UI，需绑定设备；不截桌面或浏览器网页。',
+      '用户要求当前 Flutter App 截图/截屏/screenshot/布局对比时优先调用。source=flutter、mode=screen 获取 App PNG，无需 Key、Scene、Mock 或 Appium；长图 mode=long 前 list_screenshot_targets。source=device、mode=screen 包含键盘/系统 UI，需绑定设备；不截桌面或浏览器网页。Flutter 普通截图缓存失效时尝试重建一次；UI_UNAVAILABLE 记录后继续独立检查。',
     schema: z
       .object({
         ...session,

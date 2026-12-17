@@ -1,4 +1,4 @@
-import { instantPositionGuide } from '../automation/prompts';
+import { instantPositionGuide, debugProgressGuide } from '../automation/prompts';
 import type { GuideTopic } from './guide';
 import type { McpToolName } from './tools';
 
@@ -32,7 +32,7 @@ export const capabilityRoutes = [
     prompt: 'run_debug_suite',
     topics: ['workflow', 'overview'],
     workflow:
-      'CLI、测试中心和 MCP 共用独立 runner。Web 套件按 runtime=web 和本地 webUrl 启动 Chromium，逐例隔离 Context。每批一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。用 get_debug_batch 查报告，取消不重放。',
+      'CLI、测试中心和 MCP 共用独立 runner。Web 套件按 runtime=web 和本地 webUrl 启动 Chromium，逐例隔离 Context。每批一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。用 get_debug_batch 查报告，取消不重放。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。',
   },
   {
     id: 'browser',
@@ -83,7 +83,8 @@ export const capabilityRoutes = [
     prompt: 'app_screenshot',
     topics: ['screenshot'],
     workflow:
-      '目标是当前 Flutter App 时，优先使用 Flutter Pilot 的 take_screenshot。普通截图 mode=screen、source=flutter；长图 mode=long，先 list_screenshot_targets 明确滚动区域。无需 Key、Scene、Mock 或 Appium。包含键盘/系统 UI 的设备整屏使用 source=device、mode=screen，需已绑定设备。',
+      '目标是当前 Flutter App 时，优先使用 Flutter Pilot 的 take_screenshot。普通截图 mode=screen、source=flutter；长图 mode=long，先 list_screenshot_targets 明确滚动区域。无需 Key、Scene、Mock 或 Appium。包含键盘/系统 UI 的设备整屏使用 source=device、mode=screen，需已绑定设备。' +
+      debugProgressGuide,
   },
   {
     id: 'app',

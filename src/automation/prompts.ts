@@ -4,9 +4,16 @@ import { webUiTools } from '../browser/ui-schema';
 export const instantPositionGuide =
   'Flutter 无动画定位用 scroll，稳定 Key 指向唯一列表时传 offset（绝对逻辑像素、min 或 max），指向 TabBarView/PageView 时传 pageIndex（从 0 开始）。二者互斥，省略手势和查找参数。按夹具确认页序，随后验证目标 Key 和业务结果。需要验证点击、拖动或过渡时保留真实手势。';
 
+export const debugProgressGuide =
+  '多项调试遇到异常，记录步骤和错误码，跳过依赖该结果的检查，继续独立任务，最后汇总失败和未验收项。仅确认 App 崩溃或进程退出才中止本轮运行时调试。UI_UNAVAILABLE 不代表崩溃；不要反复截图、自动 setup_automation、重启或切换设备。结果未知先核实，不重放。list_sessions 的 recentIssues 仅是本会话最近 20 条工具异常，不代表当前状态。';
+export const readRecoveryGuide =
+  'Flutter 快照和普通截图复用的 UI 对象被 VM 拒绝时，仅在同一 isolate 自动重建并重试一次；长截图、输入、点击和超时不自动重试。';
+
 export const screenshotPromptSteps = [
   '用户要求当前 Flutter App 截图、截屏、screenshot、长截图或布局对比时，优先使用 Flutter Pilot 的 take_screenshot；先 list_sessions 选择正确项目和当前设备，已有 App 直接复用。桌面、浏览器网页或其他目标使用对应工具，无目标上下文时先确认对象。',
   '普通截图直接 take_screenshot({sessionId,source:"flutter",mode:"screen"})，无需 Key、Scene、Mock 或 Appium，不需要先 get_ui_snapshot/find_widget，也不传 backend、key 或 selector。只截图不重启、不导航、不切换 Mock；缺少 VM 时说明前提，只有任务需要启动 App 时才按已有命名配置 start_app。',
+  readRecoveryGuide,
+  debugProgressGuide,
   '长截图先 list_screenshot_targets；多个滚动区域必须明确 targetId，只有唯一候选时可省略。再 take_screenshot({sessionId,source:"flutter",mode:"long",targetId})；会实际滚动，结束时尝试恢复原位置，失败或超限不能把局部图片宣称为完整长图。',
   '包含键盘、权限弹窗或系统 UI 时使用 take_screenshot({sessionId,source:"device",mode:"screen"})；先 get_automation_status 检查绑定，按需准备和连接准确设备。source=device 只支持 screen，Flutter 截图不保证包含系统 UI；不自动换通道或改截无关设备。',
   'Flutter 长图最多32屏、30000像素高、2400万像素。MCP 传输上限32 MiB（含 Base64/JSON），客户端调用超时建议至少90 秒。截图应返回 image/png 图片内容及结构化尺寸信息，并向用户展示；失败报告真实诊断，不使用旧图或占位图，不自动重试。',
@@ -51,7 +58,9 @@ function preparation(name: string): readonly string[] {
       ];
     case 'get_ui_snapshot':
       return [
-        '只读取当前界面结构，不点击、不改 Mock。source=flutter 需要 VM，无需 Appium；source=device 的原生结构需要已绑定设备。仅后续任务要求交互时才继续，不自动重试或改通道。',
+        readRecoveryGuide,
+        debugProgressGuide,
+        '只读取当前界面结构，不点击、不改 Mock。source=flutter 需要 VM，无需 Appium；source=device 的原生结构需要已绑定设备。仅后续任务要求交互时才继续，Agent 不额外重试或改通道。',
       ];
     case 'find_widget':
       return [

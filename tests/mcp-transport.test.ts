@@ -430,6 +430,54 @@ describe('MCP local session transport', () => {
     expect(calls).toEqual(['list_screenshot_targets', 'take_screenshot']);
   });
 
+  it('keeps network checks available after Flutter reads fail and records only safe diagnostics', async () => {
+    const sessionId = 'read-errors';
+    const f = await fixture(sessionId, async (tool) =>
+      tool === 'get_requests'
+        ? { ok: true, total: 3 }
+        : { ok: false, code: 'UI_UNAVAILABLE', message: 'private details' },
+    );
+    const client = await connect(f.registryRoot, f.workspace);
+    for (const name of ['get_ui_snapshot', 'take_screenshot']) {
+      const result = await client.callTool({
+        name,
+        arguments: {
+          sessionId,
+          source: 'flutter',
+          ...(name === 'take_screenshot' ? { mode: 'screen' } : {}),
+        },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        code: 'UI_UNAVAILABLE',
+        continuation: { action: 'continue_independent_checks' },
+      });
+    }
+    const network = await client.callTool({ name: 'get_requests', arguments: { sessionId } });
+    expect(network.structuredContent).toEqual({ ok: true, total: 3 });
+    const list = await client.callTool({ name: 'list_sessions', arguments: {} });
+    expect((list.structuredContent as any).sessions[0].recentIssues).toEqual(
+      ['get_ui_snapshot', 'take_screenshot'].map((tool) => ({
+        tool,
+        at: expect.any(String),
+        code: 'UI_UNAVAILABLE',
+      })),
+    );
+    const long = await client.callTool({ name: 'take_screenshot', arguments: { sessionId, mode: 'long' } });
+    expect(long.structuredContent).not.toHaveProperty('continuation');
+  });
+  it('forwards the default and explicit opt-out for continuing independent debug cases', async () => {
+    const sessionId = 'batch';
+    const f = await fixture(sessionId, async (_tool, args) => ({ continueOnError: args.continueOnError }));
+    const client = await connect(f.registryRoot, f.workspace);
+    for (const override of [{}, { continueOnError: false }]) {
+      const result = await client.callTool({
+        name: 'run_debug_suite',
+        arguments: { sessionId, suiteId: 'test', ...override },
+      });
+      expect(result.structuredContent).toEqual({ continueOnError: true, ...override });
+    }
+  });
   it('preserves screenshot errors and rejects malformed successful images', async () => {
     const f = await fixture('screenshot-errors', async (_tool, args) =>
       args.mode === 'long' ? { ok: false, code: 'NO_TARGET', message: '没有可用区域' } : { ok: true },

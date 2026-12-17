@@ -20,6 +20,24 @@ import { readFile } from 'node:fs/promises';
 import { validateScenePackage } from '../src/scenes';
 
 describe('Agent usage guide contracts', () => {
+  it('routes partial UI failures to independent checks without promoting them to a pass', () => {
+    for (const text of [
+      agentInstructions,
+      ...(['overview', 'screenshot', 'ui'] as const).map((t) => JSON.stringify(getUsageGuide(t))),
+      ...[
+        'capabilities',
+        'app_screenshot',
+        'flutter_ui',
+        'get_ui_snapshot',
+        'take_screenshot',
+        'list_sessions',
+      ].map((n) => getMcpPrompt(n).messages[0].content.text),
+    ]) {
+      expect(text).toContain('UI_UNAVAILABLE');
+      expect(text).toContain('继续独立任务');
+      expect(text).toContain('recentIssues');
+    }
+  });
   it('publishes the same runtime target contract in offline guides and prompts', () => {
     for (const topic of ['overview', 'http', 'ws', 'workflow'] as const)
       expect(getUsageGuide(topic).runtimeTargets).toEqual(runtimeTargetGuide);

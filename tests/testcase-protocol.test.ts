@@ -238,11 +238,16 @@ describe('Test Case MCP contracts', () => {
       { tool: 'list_debug_tests', args: { sessionId: 'project', offset: 50, limit: 50 } },
       {
         tool: 'run_debug_suite',
-        args: { sessionId: 'project', suiteId: 'trading', deviceId: 'emulator-5562' },
+        args: { continueOnError: true, sessionId: 'project', suiteId: 'trading', deviceId: 'emulator-5562' },
       },
       {
         tool: 'run_debug_suite',
-        args: { sessionId: 'project', suiteIds: ['trading', 'assets'], deviceId: 'emulator-5562' },
+        args: {
+          continueOnError: true,
+          sessionId: 'project',
+          suiteIds: ['trading', 'assets'],
+          deviceId: 'emulator-5562',
+        },
       },
       { tool: 'get_debug_batch', args: { sessionId: 'project', batchId } },
       { tool: 'cancel_debug_batch', args: { sessionId: 'project', batchId } },

@@ -2,7 +2,7 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { capabilityPromptTemplates, type PromptTemplate } from './capability-prompts';
 import { mcpTools, type McpToolName } from './tools';
 import { z } from 'zod';
-import { automationPromptPlans, instantPositionGuide } from '../automation/prompts';
+import { automationPromptPlans, instantPositionGuide, debugProgressGuide } from '../automation/prompts';
 import { sceneActionPromptPlans } from '../workflows/prompts';
 import { testPromptPlans } from '../testing/prompts';
 import { browserMcpTools } from '../browser/protocol';
@@ -49,6 +49,7 @@ const templates = {
       '优先复用 Scene 操作；缺少操作时探索真实 Widget Key、修复定位、输入后稳定收键盘，支持精确交互和截图验证。',
     topics: ['ui'],
     steps: [
+      debugProgressGuide,
       '先按任务分流：仅截图直接读取 app_screenshot / screenshot 指南并使用 take_screenshot；需要重复交互时先 list_scenes / list_scene_actions 检查已有操作，满足需求时直接按说明运行。首次探索、选择器失效或结果异常时才 get_ui_snapshot，读取 key、ancestorKeys、type、bounds、enabled/actionable 与 source，保留 Key 类型且不猜测。',
       '开发联调与多状态测试优先使用结构化快照和 Key 操作；用户要求当前 App 截图、截屏或视觉样式/布局验收时优先 take_screenshot 获取 PNG。普通截图无需 Key/Scene/Mock/Appium，只有长图先 list_screenshot_targets；系统 UI 截图显式 source=device。',
       '手动探索时用 find_widget 确认唯一，重复 Key 用祖先范围限定。已保存操作的 target 自动解析为 targets 中的真实 Key 并逐步匹配，无需每步额外查找。Key 优先，也可显式用文字、语义或类型；失败不静默回退，不直接执行按钮回调。',
@@ -105,6 +106,7 @@ export const toolPromptPlans = {
   list_sessions: {
     topics: ['overview'],
     steps: [
+      debugProgressGuide,
       '调用 list_sessions，按 workspace 与用户任务选择唯一项目，检查 runtimeTargets 的身份、generation、连接及能力；网络调用选择 target:{runtimeId,generation}，多连接目标必须显式指定。再检查 vmConnected、capabilities.appLaunch 的设备/已有会话和保存配置，优先复用已运行 App；不要把调试会话 ID 当作工具 sessionId。没有候选或无法确定时报告阻碍。',
     ],
   },
