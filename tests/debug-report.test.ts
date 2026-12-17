@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { recoverDebugReport, summarizeDebugBatch } from '../src/testing/debug-report';
+import { recoverDebugReport, renderDebugReport, summarizeDebugBatch } from '../src/testing/debug-report';
 import type { DebugBatchReport } from '../src/testing/debug-runner';
 
 it('reads persisted cases after a crash without relying on position alone or inferring completion', async () => {
@@ -71,4 +71,31 @@ it('keeps a 2000-case batch index within the reader budget while retaining the a
   });
   expect(compact.cases[1999]).toBe(batch.cases[1999]);
   expect(batch.cases[0].run?.steps).toHaveLength(40);
+});
+
+it('shows Web results and only links to captured failure logs', () => {
+  const batch = {
+    id: randomUUID(),
+    status: 'failed',
+    startedAt: 1,
+    projectKey: 'demo',
+    configHash: 'demo',
+    device: 'browser',
+    coldStarts: 0,
+    cleanup: 'browser_confirmed',
+    cases: (['failed', 'error', 'uncertain'] as const).map((status, i) => ({
+      testId: 'web-' + i,
+      status,
+      occurrence: randomUUID(),
+      skippedReason: 'test',
+      ...(i === 0 ? { failureTrace: '1.jsonl' } : {}),
+    })),
+  } satisfies DebugBatchReport;
+  const html = renderDebugReport(batch);
+  expect(html).toContain('WEB / 批次报告');
+  expect(html).toContain('2 / 1');
+  expect(html).not.toContain('批次 App 冷启动');
+  expect(html).toContain('href="1.jsonl"');
+  expect(html).not.toContain('href="2.jsonl"');
+  expect(renderDebugReport(batch, 2)).toContain('0 / 1');
 });

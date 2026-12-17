@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.44 — Web 测试报告与截图（2026-12-17）
+
+- Web 批次报告展示失败和待确认数量、用例 ID 和截图预览。仅在生成日志时显示对应链接。
+- Web 批次默认在用例结束时保存页面截图。需要关闭时将 reportScreenshots 设为 false，仅保存失败现场时设为 failure。升级后请核对敏感页面的截图配置。
+
 ## 0.0.43 — Flutter 路由导航与同页回归（2026-12-17）
 
 - 在 MCP 使用 get_router_info、list_routes、navigate 发现并调用 GoRouter 或 Navigator 命名路由。Scene 支持带动态参数的 navigate 步骤，拒绝把秘密输入传入路由。

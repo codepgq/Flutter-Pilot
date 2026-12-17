@@ -155,7 +155,7 @@ const spec = z
       .strict()
       .optional(),
     reportAssertionValues: z.boolean().default(false),
-    reportScreenshots: z.union([z.boolean(), z.enum(['case_end', 'failure'])]).default(false),
+    reportScreenshots: z.union([z.boolean(), z.enum(['case_end', 'failure'])]).optional(),
     suites: z
       .array(
         z
@@ -1164,7 +1164,7 @@ export async function runDebugSuite(options: {
         definition.webProfile,
         config.webViewport,
         dir,
-        config.reportScreenshots,
+        config.reportScreenshots ?? 'case_end',
         config.webConcurrency,
         new Set(config.suites.filter((s) => s.webState === 'continuous').map((s) => s.id)),
         config.webFailureTrace,

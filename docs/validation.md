@@ -564,3 +564,7 @@ Web 自动化批次支持托管 Chromium、Web 启动配置、逐例隔离和可
 子代理审查后修复复用握手失败继续派发、嵌套参数泄露、GoRouter push 顶层位置及旧代次清理问题。严格 Mock 同页复用需要宿主接入 residentReuse。测试使用独立 Flutter 测试进程，未在专用模拟器或 EXIO 上测量性能。
 
 Vitest 1056 项、工作台 32 项、Flutter 示例 7 项通过。类型、格式、Dart 分析与构建通过。Cursor CLI 已安装，核对 62 个构建和资源文件、手册同步和差异备份，离线发现 70 个工具和 78 个 Prompt。发布目标为 origin/main 和附注标签 v0.0.43。VSIX SHA-256 为 09144da7c66616e42d1b78523d0f0d198889a9e5776b495d1e18216ce2f9bc12。
+
+## Flutter Pilot 0.0.44 · 2026-12-17
+
+合入 main 工作区的 Web 批次默认截图、HTML 报告和说明。默认 case_end，显式 false 关闭，Flutter 沿用原截图设置。补充报告统计、逐例视图及失败日志链接回归。类型、格式、构建、207 项 Vitest、3 项工作台与浏览器隔离测试及托管 Chromium 批次联调通过。安装与推送核对记录见本地 artifacts/remote-0.0.44.json。

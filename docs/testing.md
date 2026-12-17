@@ -351,7 +351,11 @@ macOS 未指定设备时，使用唯一已启动的专用 iOS 模拟器「Flutte
 - webUrl 仅接受本地入口。已有服务由调用方管理。需要批次启动服务时，webProfile 指向 .flutter-pilot/launch.json 中同源的 Web 启动项，Mock 由测试接管。
 - webEngine 目前只接受 chromium。webViewport 可指定 width 和 height，每项 240 至 4096。每例新建 Context 和 Page，首次导航前配置规则。浏览器端 Mock 不覆盖服务端渲染请求。
 - webConcurrency 默认为 1，独立用例最多 4 路并行。按输入位置查看重复用例。套件显式设置 webState 为 continuous 时只允许串行，Worker 在同一套件相邻用例间传递 Cookie、localStorage 和 IndexedDB，重新建立页面、sessionStorage、网络观察窗口和 Mock。连续套件失败后停止。
-- webFailureTrace 开启结构化 JSONL 失败记录。控制台仅保留级别计数。reportScreenshots 默认关闭，支持 true、failure、case_end。截图遮盖文本、输入和媒体，包含秘密参数的 Scene 快照禁用附件。页面存在其他敏感图形时保持关闭。
+- webFailureTrace 开启结构化 JSONL 失败记录。控制台仅保留级别计数。从 0.0.44 起，Web 批次的 reportScreenshots 默认为 case_end，支持 true、failure、case_end 和 false。升级后如需禁用截图，请显式设置 false。截图遮盖文本、输入和媒体，包含秘密参数的 Scene 快照禁用附件。页面存在其他敏感图形时请显式关闭截图。
 - 查看报告时核对逐例断言、规则命中、目标代次和清理状态。browser_confirmed 表示运行器已完成浏览器清理。出现 uncertain 或 unconfirmed 时不要自动重放。
 
 仅在本机合成演示数据中，可同时设置 `webMaskedDemoScreenshots: true` 和 `reportScreenshots: "case_end"`，允许含秘密参数声明的用例保留遮盖表单控件的截图。页面其他文本仍可见，涉及真实身份或敏感信息时请关闭截图。
+
+## Web HTML 报告
+
+Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用例卡片、步骤耗时、截图预览和 JSON。交付时保留完整批次目录。单独调用 run_test 后需先汇总 get_test_run 的最终记录再导出，关闭页面前逐例采集截图并关联 runId。Web 批次默认按 case_end 保存成功页或失败现场，显式设置 reportScreenshots 为 false 可禁用。敏感输入保护仍生效。

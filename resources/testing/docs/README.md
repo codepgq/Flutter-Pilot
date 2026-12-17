@@ -1,6 +1,6 @@
 # Flutter Pilot 宿主项目使用手册
 
-适用于 Flutter Pilot `0.0.43`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+适用于 Flutter Pilot `0.0.44`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 你可以先观察 App 发出的请求，再让指定接口返回可控数据，最后把点击、输入和结果检查保存为可重复运行的测试。
 
@@ -440,12 +440,14 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 - webUrl 仅接受本地入口。已有服务由调用方管理。需要批次启动服务时，webProfile 指向 .flutter-pilot/launch.json 中同源的 Web 启动项，Mock 由测试接管。
 - webEngine 目前只接受 chromium。webViewport 可指定 width 和 height，每项 240 至 4096。每例新建 Context 和 Page，首次导航前配置规则。浏览器端 Mock 不覆盖服务端渲染请求。
 - webConcurrency 默认为 1，独立用例最多 4 路并行。按输入位置查看重复用例。套件显式设置 webState 为 continuous 时只允许串行，Worker 在同一套件相邻用例间传递 Cookie、localStorage 和 IndexedDB，重新建立页面、sessionStorage、网络观察窗口和 Mock。连续套件失败后停止。
-- webFailureTrace 开启结构化 JSONL 失败记录。控制台仅保留级别计数。reportScreenshots 默认关闭，支持 true、failure、case_end。截图遮盖文本、输入和媒体，包含秘密参数的 Scene 快照禁用附件。页面存在其他敏感图形时保持关闭。
+- webFailureTrace 开启结构化 JSONL 失败记录。控制台仅保留级别计数。从 0.0.44 起，Web 批次的 reportScreenshots 默认为 case_end，支持 true、failure、case_end 和 false。升级后如需禁用截图，请显式设置 false。截图遮盖文本、输入和媒体，包含秘密参数的 Scene 快照禁用附件。页面存在其他敏感图形时请显式关闭截图。
 - 查看报告时核对逐例断言、规则命中、目标代次和清理状态。browser_confirmed 表示运行器已完成浏览器清理。出现 uncertain 或 unconfirmed 时不要自动重放。
 
 仅在本机合成演示数据中，可同时设置 `webMaskedDemoScreenshots: true` 和 `reportScreenshots: "case_end"`，允许含秘密参数声明的用例保留遮盖表单控件的截图。页面其他文本仍可见，涉及真实身份或敏感信息时请关闭截图。
 
 [Web 示例](example/web-batch.json) 中的 scenePackage 用于导入 Scene，tests 和 suites 分别对应测试定义和套件。请在演示项目中使用，已有测试库请合并条目。先在本机 5173 端口提供示例中的 html，再从测试中心选择 web_smoke。每次执行点击按钮并核对结果，重复执行两次验证隔离。
+
+Web 批次报告在 report.html 标明 WEB，汇总通过、失败、待确认和截图数量。逐例报告展示用例 ID，生成失败日志时提供日志链接。分享报告时保留完整批次目录。
 
 ### Flutter 内部路由（0.0.43）
 
