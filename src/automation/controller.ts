@@ -233,6 +233,11 @@ export class AutomationController {
     signal?: AbortSignal,
     workflow?: WorkflowOwnership,
   ): Promise<UiResult> {
+    if (['get_router_info', 'list_routes', 'navigate'].includes(tool)) {
+      if (args.backend === 'device')
+        return Promise.resolve(fail('INVALID_ARGUMENT', '内部导航需要 Flutter VM。'));
+      args = { ...args, backend: 'flutter' };
+    }
     if (tool === 'scroll' && (args.offset !== undefined || args.pageIndex !== undefined)) {
       if (args.backend === 'device')
         return Promise.resolve(fail('INVALID_ARGUMENT', '无动画定位需要 Flutter 通道。'));
@@ -261,7 +266,7 @@ export class AutomationController {
       ].includes(tool)
         ? setTimeout(
             () => controller.abort(),
-            ['wait_for_widget', 'hide_keyboard'].includes(tool) ||
+            ['wait_for_widget', 'hide_keyboard', 'navigate'].includes(tool) ||
               (tool === 'tap' && args.waitForActionable === true)
               ? (args.timeoutMs ?? 5000) + 2000
               : (args.timeoutMs ?? (tool === 'take_screenshot' ? 65000 : 30000)),
@@ -306,9 +311,15 @@ export class AutomationController {
           ((tool === 'take_screenshot' && args.source !== 'device' && args.mode === 'long') ||
             (this.backend(args) === 'flutter' &&
               (gestureNames.has(tool) ||
-                ['scroll', 'enter_text', 'edit_text', 'press_key', 'editor_action', 'hide_keyboard'].includes(
-                  tool,
-                ))))
+                [
+                  'navigate',
+                  'scroll',
+                  'enter_text',
+                  'edit_text',
+                  'press_key',
+                  'editor_action',
+                  'hide_keyboard',
+                ].includes(tool))))
         ) {
           vmLease = new DeviceLease(this.leaseRoot);
           await vmLease.acquire(vmDevice);
@@ -1253,6 +1264,12 @@ export class AutomationController {
         widgets: snapshot.widgets.slice(0, args.maxNodes ?? 200).map(({ xpath: _, ...node }) => node),
         truncated: snapshot.widgets.length > (args.maxNodes ?? 200),
       });
+    }
+    if (['get_router_info', 'list_routes', 'navigate'].includes(tool)) {
+      const result = await this.vm(tool, args);
+      if (tool === 'navigate' && !result.ok && result.dispatched !== false)
+        return { ...result, uncertain: true };
+      return result;
     }
     if (tool === 'find_widget') return this.find(args, signal);
     if (tool === 'wait_for_widget') return this.waitFor(args, signal);

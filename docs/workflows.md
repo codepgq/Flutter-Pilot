@@ -165,3 +165,9 @@ MCP 启动调用返回或连接结束后，后台运行继续。单设备串行�
 等待失败会保留 `failure.diagnostics`：`selector` 为本轮实际选择器，`condition`、`timeoutMs` 为等待要求，`attempts` 和 `lastObservation` 为最后观测。`NOT_FOUND` 表示定位未找到目标；`FOUND` 表示已找到，但可见、启用、可操作或文字条件未满足。文字条件只保留匹配布尔值，不保存控件文字或期望文字。工作台显示失败步骤、真实 Key、定位来源、条件及观测；调用路径可展开，耗时按整数毫秒显示。旧记录缺少诊断时不会用当前配置补造运行证据。
 
 例如“已有登录会话返回主页”等待 App shell 超时，应先检查是否已经退回登录页。Mock 激活不等于 App 已登录；若本轮资料或刷新请求未命中 Mock 并返回 401，先核对接入，再按实际起始页显式选择已保存登录入口，完成后复验导航。重启首请求仍可能早于 VM 注入；延长等待或重复执行导航不能恢复登录态。
+
+## Flutter Debug 内部路由
+
+用 `get_router_info` 查当前路径、框架与能力，`list_routes` 列出 GoRouter 嵌套路径及参数或 Navigator 静态名称。动态生成的名称无法穷举。两个工具只读，传 `sessionId` 和可选运行目标。通过 `navigate` 传应用内绝对 `path`、可选 `router`（`auto`、`go_router`、`navigator`）和 `timeoutMs`。只调用当前框架的正式接口。实例歧义、守卫重定向、未匹配或未确认时停止，保留现场。路径返回省略查询参数。无支持时另行编写公共 UI 操作。
+
+Scene 中可保存 `{"id":"open","type":"navigate","path":"/orders/${inputs.orderId}","router":"auto","timeoutMs":10000}`。先声明非敏感字符串参数，按路径片段编码。调用后用 `wait_for_widget` 验证目标页的 Flutter Key 和业务状态。相同路径不触发刷新。要验证本轮首请求时在网络观察开始后执行跳转，用 `open.dispatch` 关联 v3 主操作的请求，核对实际命中。测试入口点击本身时保留指针动作。

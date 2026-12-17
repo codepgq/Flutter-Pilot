@@ -15,6 +15,16 @@ interface CapabilityRoute {
 /** Task vocabulary shared by initialization, offline discovery and capability prompts. */
 export const capabilityRoutes = [
   {
+    id: 'flutterRouter',
+    title: 'Flutter 内部路由',
+    requests: ['发现路由', '页面跳转', 'GoRouter', '命名路由'],
+    tools: ['get_router_info', 'list_routes', 'navigate'],
+    prompt: 'navigate',
+    topics: ['ui', 'workflow'],
+    workflow:
+      '先只读识别框架与路径，明确跳转才 navigate。遵循守卫，随后验证页面 Key 和本轮网络。重复路径需显式刷新，未确认不重放。',
+  },
+  {
     id: 'debugTests',
     title: '独立 Flutter Debug 测试批次',
     requests: ['独立测试', 'Flutter 批量回归', '宿主项目测试中心', '逐例热重启', '离线 UI 测试与恢复'],

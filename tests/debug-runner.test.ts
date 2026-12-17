@@ -379,6 +379,24 @@ describe('host project definition edits', () => {
     const read = (overrides: object = {}) =>
       readDebugProject(root, { file: 'suites.json', raw: JSON.stringify({ ...config, ...overrides }) });
 
+    const isolation = {
+      entryAction: { sceneId: 'login', actionId: 'enter' },
+      resetAction: { sceneId: 'ops', actionId: 'restore' },
+      verifyAction: { sceneId: 'ops', actionId: 'check' },
+    };
+    const suite = { id: 'assets', betweenCases: 'reuse', cases: ['buy', 'buy'] };
+    const strict = { entry: 'lib/main.dart', runtime: 'strict_mock', suites: [{ ...suite, isolation }] };
+    await expect(read({ ...strict, suites: [suite] })).rejects.toMatchObject({
+      code: 'ISOLATION_UNSUPPORTED',
+    });
+    await expect(read({ ...strict, runtime: 'offline_ui' })).rejects.toMatchObject({
+      code: 'ISOLATION_UNSUPPORTED',
+    });
+    const { debugSelection, debugSceneDependencies } = await import('../src/testing/debug-runner');
+    const definition = await read(strict);
+    const one = debugSelection(definition.config, definition.tests, { suite: 'assets', testId: 'buy' }).cases;
+    expect(one).toMatchObject([{ betweenCases: 'reuse', isolation }]);
+    expect(debugSceneDependencies(definition, one).ids).toEqual(expect.arrayContaining(['login', 'ops']));
     await setProfiles([profile]);
     expect((await read({ dartDefines: { API: 'test' } })).config).toMatchObject({
       launchConfiguration: 'demo',

@@ -11,6 +11,12 @@
       },
       "actions": [
         {
+          "id": "navigate_help",
+          "name": "通过路由打开帮助页",
+          "description": "Flutter Debug 已注册 /help 时使用。完成后核验帮助页 Key 和本轮请求。",
+          "steps": [{ "id": "open", "type": "navigate", "path": "/help", "router": "auto", "timeoutMs": 10000 }]
+        },
+        {
           "id": "open_help",
           "name": "从首页打开帮助页",
           "description": "从首页开始，点击帮助按钮，进入帮助页。无需 Mock 和输入参数。",

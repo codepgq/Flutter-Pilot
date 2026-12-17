@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { VmRpc } from './client';
 import { dartLiteral } from './injection';
-import { uiSelectorSchema, jumpFields, validJump } from '../automation/tools';
+import { routePath, routeFramework, uiSelectorSchema, jumpFields, validJump } from '../automation/tools';
 import { validateTracks } from '../automation/gestures';
 
 export interface UiResult {
@@ -36,6 +36,9 @@ const tools = new Set([
   'get_keyboard_state',
   'hide_keyboard',
   'editor_action',
+  'get_router_info',
+  'list_routes',
+  'navigate',
   'get_ui_snapshot',
   'find_widget',
   'tap',
@@ -135,6 +138,11 @@ export class VmUiController {
         (args.mode === 'long' && typeof args.targetId !== 'string'))
     )
       return failure('INVALID_ARGUMENT', '请选择截图模式和长图滚动区域。');
+    if (
+      tool === 'navigate' &&
+      (!routePath.safeParse(args.path).success || !routeFramework.safeParse(args.router ?? 'auto').success)
+    )
+      return failure('INVALID_ARGUMENT', '请指定有效的 Flutter 路由和应用内路径。');
     const validKey = (key: unknown): key is UiKey => {
       if (!key || typeof key !== 'object') return false;
       const item = key as UiKey;

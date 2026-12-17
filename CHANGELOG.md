@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.43 — Flutter 路由导航与同页回归（2026-12-17）
+
+- 在 MCP 使用 get_router_info、list_routes、navigate 发现并调用 GoRouter 或 Navigator 命名路由。Scene 支持带动态参数的 navigate 步骤，拒绝把秘密输入传入路由。
+- 严格 Mock 套件可以显式启用 reuse，逐例切换凭据、验证页面和身份。恢复失败会停止批次。升级后按宿主手册接入 residentReuse，原有套件继续沿用当前隔离方式。
+
 ## 0.0.42 — Web 自动化测试批次（2026-12-16）
 
 - 通过测试中心、独立 CLI、IDE 和 MCP 运行托管 Chromium 套件。首次导航前应用 Scene Mock，逐例隔离，支持取消、定义变更检查和自有服务清理。

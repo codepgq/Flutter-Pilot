@@ -72,7 +72,9 @@ export { debugReportScriptHash, recoverDebugReport, offlineReportNote } from './
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
 const actionRef = z.object({ sceneId: id, actionId: id }).strict();
-const suiteIsolation = z.object({ resetAction: actionRef, verifyAction: actionRef }).strict();
+const suiteIsolation = z
+  .object({ entryAction: actionRef.optional(), resetAction: actionRef, verifyAction: actionRef })
+  .strict();
 const spec = z
   .object({
     version: z.literal(1),
@@ -160,7 +162,7 @@ const spec = z
           .object({
             id,
             webState: z.enum(['isolated', 'continuous']).optional(),
-            betweenCases: z.enum(['auto', 'hot_restart', 'ui_reset', 'host_reset']).default('auto'),
+            betweenCases: z.enum(['auto', 'hot_restart', 'ui_reset', 'host_reset', 'reuse']).default('auto'),
             isolation: suiteIsolation.optional(),
             commonScenes: z.array(id).max(20).default([]),
             cases: z
@@ -403,6 +405,10 @@ export async function readDebugProject(
       (config.runtime !== 'web' || (suite.webState === 'continuous' && (config.webConcurrency ?? 1) > 1))
     )
       throw new TestError('INVALID_SUITE', '连续浏览器状态只支持串行 Web 套件 ' + suite.id);
+    if (suite.betweenCases === 'reuse' && (config.runtime !== 'strict_mock' || !suite.isolation))
+      throw new TestError('ISOLATION_UNSUPPORTED', 'reuse 需要严格 Mock、恢复动作和只读起点验证。');
+    if (suite.isolation?.entryAction && suite.betweenCases !== 'reuse')
+      throw new TestError('ISOLATION_UNSUPPORTED', '首次进入动作仅用于 reuse 套件。');
     if (suite.betweenCases === 'ui_reset' && (config.runtime !== 'offline_ui' || !suite.isolation))
       throw new TestError(
         'ISOLATION_UNSUPPORTED',
@@ -656,7 +662,8 @@ export async function updateDebugDefinitions(workspace: string, request: unknown
     const checked = new Set<string>();
     for (const suite of parsed.config.suites) {
       if (suite.isolation)
-        for (const ref of [suite.isolation.resetAction, suite.isolation.verifyAction]) {
+        for (const ref of Object.values(suite.isolation)) {
+          if (!ref) continue;
           const key = JSON.stringify(ref);
           if (!checked.has(key)) {
             await scenes.getAction(ref.sceneId, ref.actionId);
@@ -840,7 +847,7 @@ export interface DebugCaseReport {
     restoreMs?: number;
     verifyMs?: number;
   };
-  isolationMode?: 'cold_start' | 'hot_restart' | 'ui_reset' | 'host_reset';
+  isolationMode?: 'cold_start' | 'hot_restart' | 'ui_reset' | 'host_reset' | 'reuse';
   suiteId?: string;
   testId: string;
   status: TestRun['status'] | 'skipped';
@@ -976,7 +983,7 @@ export function debugSceneDependencies(
     ...new Set([
       ...commonScenes,
       ...cases.flatMap(({ isolation }) =>
-        isolation ? [isolation.resetAction.sceneId, isolation.verifyAction.sceneId] : [],
+        isolation ? Object.values(isolation).flatMap((ref) => (ref ? [ref.sceneId] : [])) : [],
       ),
       ...selected.flatMap((test) => [
         ...testActionReferences(test).map(({ sceneId }) => sceneId),
@@ -1233,6 +1240,8 @@ export async function runDebugSuite(options: {
     readyRun: string | undefined,
     activeRun: string | undefined;
   let supportsHostReset = false;
+  let supportsReuse = false;
+  let suspended: { runId: string; generation: string } | undefined;
   let hostCaseClosed = false;
   let locksSafe = true,
     blocked = false,
@@ -1307,6 +1316,7 @@ export async function runDebugSuite(options: {
       channels?: string[];
       blockedEgress?: number;
       residentReset?: boolean;
+      residentReuse?: boolean;
       permissionState?: PermissionState;
       locale?: string;
     }>(bootstrap, { isolateId: isolate, op, ...extra });
@@ -1413,8 +1423,15 @@ export async function runDebugSuite(options: {
       token: http.token!,
       permissions: JSON.stringify(currentCase().permissions),
       wsEnabled: String(requiresWs),
+      ...(suspended ? { resume: 'true' } : {}),
     });
     supportsHostReset = result.residentReset === true;
+    supportsReuse = result.residentReuse === true;
+    if (currentCase().betweenCases === 'reuse' && !supportsReuse) {
+      blocked = true;
+      throw new TestError('ISOLATION_UNSUPPORTED', '宿主未注册 residentReuse，不能保留业务页面。');
+    }
+    suspended = undefined;
     if (!['preparing', 'adapter_ready'].includes(result.state))
       throw new TestError('BOOTSTRAP_REFUSED', '测试入口未接受本轮环境。');
     while (!until.aborted) {
@@ -1505,17 +1522,18 @@ export async function runDebugSuite(options: {
   const isolationKey = (ref: z.infer<typeof actionRef>) => `${ref.sceneId}/${ref.actionId}`;
   const validateIsolation = (isolation: Isolation) => {
     for (const [field, ref] of Object.entries(isolation)) {
+      if (!ref) continue;
       const key = isolationKey(ref);
       const compiled =
         isolationPlans.get(key) ?? compileSceneAction(snapshot, ref.sceneId, ref.actionId, {}, 'flutter');
       if (
         compiled.steps.some(({ tool, args }) => {
-          if (tool === 'hide_keyboard' && field === 'resetAction') return false;
+          if ((tool === 'hide_keyboard' || tool === 'navigate') && field !== 'verifyAction') return false;
           const selector = args.selector as { source?: string; key?: unknown } | undefined;
           return (
             !selector ||
             selector.source !== 'flutter' ||
-            !selector.key ||
+            selector.key === undefined ||
             (field === 'verifyAction' && tool !== 'wait_for_widget')
           );
         })
@@ -1621,6 +1639,17 @@ export async function runDebugSuite(options: {
       }
       return;
     }
+    const item = currentCase();
+    const next = cases[index + 1];
+    const retain =
+      readyRun === runId &&
+      !signal.aborted &&
+      !blocked &&
+      (status === 'passed' || status === 'failed') &&
+      item.betweenCases === 'reuse' &&
+      supportsReuse &&
+      next?.betweenCases === 'reuse' &&
+      next.suiteId === item.suiteId;
     readyRun = undefined;
     const records = http.records();
     const wsRecords = http.ws.records();
@@ -1683,11 +1712,19 @@ export async function runDebugSuite(options: {
     );
     void evidence.catch(() => {});
     if (!isolate) return evidence;
-    const result = await bootstrapCall('finish').catch(() => undefined);
+    const result = await bootstrapCall(retain ? 'suspend' : 'finish', {
+      runId,
+      generation: String(generation),
+    }).catch(() => undefined);
     await evidence;
-    if (result?.state !== 'closed' || result.runId !== runId || result.generation !== String(generation))
+    if (
+      result?.state !== (retain ? 'suspended' : 'closed') ||
+      result.runId !== runId ||
+      result.generation !== String(generation)
+    )
       throw new TestError('TEARDOWN_UNCONFIRMED', '宿主数据空间清理未确认。', true);
-    hostCaseClosed = true;
+    suspended = retain ? { runId, generation: String(generation) } : undefined;
+    hostCaseClosed = !retain;
     const coverage = currentReport().network;
     if (coverage) coverage.blockedEgress = result.blockedEgress;
     if (typeof result.blockedEgress === 'number' && result.blockedEgress > 0) {
@@ -1873,6 +1910,21 @@ export async function runDebugSuite(options: {
         current.systemPermission ||
         Object.keys(current.permissions).length ||
         casesById.get(current.testId)?.steps?.some((step) => 'runtime' in step);
+      const reuse = current.betweenCases === 'reuse';
+      const resume =
+        reuse &&
+        !!isolate &&
+        supportsReuse &&
+        !!suspended &&
+        !freshIsolate &&
+        cases[index - 1]?.suiteId === current.suiteId;
+      if (
+        !!suspended !== resume ||
+        (reuse && index > 0 && cases[index - 1]?.suiteId === current.suiteId && !resume)
+      ) {
+        blocked = true;
+        throw new TestError('ISOLATION_UNCONFIRMED', '未确认同套件上轮已停止，禁止继续复用。', true);
+      }
       const useHostReset =
         !!isolate &&
         supportsHostReset &&
@@ -1881,24 +1933,51 @@ export async function runDebugSuite(options: {
         ['auto', 'host_reset'].includes(current.betweenCases);
       if (isolate && current.betweenCases === 'host_reset' && !useHostReset)
         throw new TestError('ISOLATION_UNSUPPORTED', '当前宿主或用例不满足同 isolate 的完整清理契约。');
-      currentReport().isolationMode = useHostReset ? 'host_reset' : isolate ? 'hot_restart' : 'cold_start';
-      if (!isolate || useHostReset) {
-        await initialize(runId, until, undefined, useHostReset);
-        if (current.betweenCases === 'host_reset' && !supportsHostReset)
-          throw new TestError('ISOLATION_UNSUPPORTED', '宿主未声明支持同 isolate 的完整清理。');
-      } else {
-        const previous = isolate;
-        ui.invalidate();
-        try {
-          await machine.restart(true, until);
-          metrics.restartMs = Math.round(performance.now() - start);
-          await initialize(runId, until, previous);
-        } catch (error) {
-          if (caseSignal?.aborted) throw caseSignal.reason;
-          throw new TestError('RESTART_UNCONFIRMED', '例间热重启或新代次握手未确认，不运行后续用例。', true);
+      currentReport().isolationMode = resume
+        ? 'reuse'
+        : useHostReset
+          ? 'host_reset'
+          : isolate
+            ? 'hot_restart'
+            : 'cold_start';
+      try {
+        if (!isolate || useHostReset || resume) {
+          await initialize(runId, until, undefined, useHostReset || resume);
+          if (current.betweenCases === 'host_reset' && !supportsHostReset)
+            throw new TestError('ISOLATION_UNSUPPORTED', '宿主未声明支持同 isolate 的完整清理。');
+        } else {
+          const previous = isolate;
+          ui.invalidate();
+          try {
+            await machine.restart(true, until);
+            metrics.restartMs = Math.round(performance.now() - start);
+            await initialize(runId, until, previous);
+          } catch (error) {
+            if (caseSignal?.aborted) throw caseSignal.reason;
+            throw new TestError(
+              'RESTART_UNCONFIRMED',
+              '例间热重启或新代次握手未确认，不运行后续用例。',
+              true,
+            );
+          }
         }
+        metrics.initializeMs = Math.round(performance.now() - start) - (metrics.restartMs ?? 0);
+        if (reuse) {
+          const plan = current.isolation!;
+          const restore = resume ? plan.resetAction : plan.entryAction;
+          if (restore) {
+            const before = performance.now();
+            await runIsolation(restore, until);
+            metrics.restoreMs = Math.round(performance.now() - before);
+          }
+          const before = performance.now();
+          await runIsolation(plan.verifyAction, until);
+          metrics.verifyMs = Math.round(performance.now() - before);
+        }
+      } catch (error) {
+        if (reuse) blocked = true;
+        throw error;
       }
-      metrics.initializeMs = Math.round(performance.now() - start) - (metrics.restartMs ?? 0);
     },
     runtime: async (action, actionSignal, timeoutMs) => {
       await assertOwnership();
@@ -1908,7 +1987,7 @@ export async function runDebugSuite(options: {
       let acknowledged: number;
       if (action === 'hot_restart') {
         readyRun = undefined;
-        const state = await bootstrapCall('quiesce');
+        const state = await bootstrapCall('quiesce', { runId: activeRun!, generation: String(generation) });
         if (state.state !== 'quiesced')
           throw new TestError('RESTART_UNCONFIRMED', '旧代次宿主后台任务未确认结束。', true);
         if (state.blockedEgress) {
@@ -2001,7 +2080,7 @@ export async function runDebugSuite(options: {
       const activeScenes = snapshot.scenes.filter(({ id }) => layers.includes(id));
       const wsRules = activeScenes.flatMap(({ wsRules }) => wsRules).filter(({ enabled }) => enabled);
       if (
-        used.betweenCases === 'host_reset' &&
+        ['host_reset', 'reuse'].includes(used.betweenCases) &&
         (offline ||
           used.systemPermission ||
           Object.keys(used.permissions).length ||
@@ -2009,7 +2088,7 @@ export async function runDebugSuite(options: {
       )
         throw new TestError(
           'ISOLATION_UNSUPPORTED',
-          'host_reset 需要严格 Mock，权限及重启专项用例使用 hot_restart。',
+          'host_reset 和 reuse 需要严格 Mock，权限及重启专项用例使用 hot_restart。',
         );
       if (
         offline &&
@@ -2027,7 +2106,8 @@ export async function runDebugSuite(options: {
           activeScenes.some(({ httpRules }) => httpRules.some(({ enabled }) => enabled)))
       )
         throw new TestError('OFFLINE_UI_REQUIRED', `用例 ${item.id} 需要严格 Mock 或宿主运行能力。`);
-      if (offline && used.isolation && used.betweenCases !== 'hot_restart') validateIsolation(used.isolation);
+      if ((offline || used.betweenCases === 'reuse') && used.isolation && used.betweenCases !== 'hot_restart')
+        validateIsolation(used.isolation);
 
       if (
         (wsRules.length ||
@@ -2281,7 +2361,7 @@ export async function runDebugSuite(options: {
           signal.aborted ||
           batch.status !== 'running' ||
           !Number.isInteger(position) ||
-          (offline && cases.some(({ isolation }) => isolation)) ||
+          cases.some(({ isolation, betweenCases }) => (offline && isolation) || betweenCases === 'reuse') ||
           position <= index ||
           position >= cases.length ||
           (occurrence !== undefined && batch.cases[position]?.occurrence !== occurrence)
@@ -2360,6 +2440,13 @@ export async function runDebugSuite(options: {
     // not release the leases until both the App and the environment are safe.
     await close('用例控制器', () => controller.dispose());
     await writes;
+    if (suspended)
+      await close('保留的业务会话', async () => {
+        const state = await bootstrapCall('finish', suspended);
+        if (!suspended || state.runId !== suspended.runId || state.generation !== suspended.generation)
+          throw new Error('清理代次不匹配');
+        if (state.state !== 'closed' || state.blockedEgress) throw new Error();
+      });
     await close('原生权限会话', () => permissionSession?.disconnect());
     await close('设备自动化', () => automation.dispose());
     await close('Flutter UI', () => ui.dispose());

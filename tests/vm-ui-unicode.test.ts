@@ -35,6 +35,7 @@ it('executes editing and keyed gesture regressions against the actual Dart runti
 environment:
   sdk: '>=3.0.0 <4.0.0'
 dependencies:
+  go_router: ^17.5.0
   flutter:
     sdk: flutter
 dev_dependencies:
@@ -74,6 +75,10 @@ Map<String, dynamic> createUi(void Function(String, Map<String, dynamic>) emitEv
     await writeFile(
       join(root, 'test/keyed_gestures_test.dart'),
       await readFile(resolve('tests/fixtures/vm_ui_unicode/test/keyed_gestures_test.dart'), 'utf8'),
+    );
+    await writeFile(
+      join(root, 'test/routing_test.dart'),
+      await readFile(resolve('tests/fixtures/vm_ui_unicode/test/routing_test.dart'), 'utf8'),
     );
     for (const args of [
       ['pub', 'get', '--offline'],

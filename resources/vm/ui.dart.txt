@@ -449,6 +449,106 @@
     });
     return yes;
   }
+  // Keep framework-specific types out of editable_text.dart's evaluation scope.
+  Future<Map<String, dynamic>> routing(String tool, dynamic args) async {
+    final clock = Stopwatch()..start();
+    final nodes = tree();
+    final routers = <dynamic>{};
+    final navigators = <dynamic>{};
+    final names = <String>{};
+    bool dynamicNames = false;
+    for (final element in nodes) {
+      final dynamic widget = element.widget;
+      final type = widget.runtimeType.toString();
+      if (type == 'InheritedGoRouter') routers.add(widget.goRouter);
+      if (type == 'Navigator' && element is StatefulElement) navigators.add(element.state);
+      if (type == 'WidgetsApp') {
+        if (widget.home != null) names.add('/');
+        if(widget.routes is Map) names.addAll((widget.routes as Map).keys.whereType<String>());
+        dynamicNames = widget.onGenerateRoute != null;
+      }
+    }
+    Map<String,dynamic> reject(String code, String message) => {...fail(code,message), 'dispatched':false};
+    if (nodes.length >= 10000 || routers.length > 1 || (routers.isEmpty && navigators.length > 1)) {
+      return reject('ROUTER_AMBIGUOUS','路由实例不唯一或控件树超过探测上限。');
+    }
+    final go = routers.isNotEmpty;
+    if (!go && (navigators.isEmpty || navigators.single.widget.onGenerateRoute == null)) {
+      return reject('ROUTER_UNSUPPORTED','未找到可用 GoRouter 或命名 Navigator。');
+    }
+    final dynamic router = go ? routers.single : navigators.single;
+    final framework = go ? 'go_router' : 'navigator';
+    dynamic modal() {
+      for (final e in tree()) {
+        if (!e.widget.runtimeType.toString().startsWith('_ModalScope<')) continue;
+        final dynamic route = (e.widget as dynamic).route;
+        if (route.isCurrent == true && identical(route.navigator,router)) return route;
+      }
+      return null;
+    }
+    String? current() => go ? router.state.uri.toString() : modal()?.settings.name as String?;
+    String? show(String? path) => path?.split('?').first.split('#').first;
+    final before = current();
+    final info = <String,dynamic>{'ok':true,'router':framework,'currentPath':show(before),'canNavigate':true,'canListRoutes':go || names.isNotEmpty};
+    if (tool == 'get_router_info') return info;
+    if (tool == 'list_routes') {
+      final routes = <Map<String,dynamic>>[];
+      var truncated = false;
+      void add(String path, String? name) {
+        if (routes.length >= 500) {truncated=true;return;}
+        routes.add({'path':show(path),if(name!=null)'name':name,'parameters':RegExp(r':([A-Za-z_]\w*)').allMatches(path).map((m)=>m[1]).toList()});
+      }
+      var visited = 0;
+      void walk(dynamic children, String prefix, int depth) {
+        for (final dynamic child in children) {
+          if (++visited > 1000 || depth>32) {truncated=true; return;}
+          var next = prefix;
+          if (child.runtimeType.toString() == 'GoRoute') {
+            final part = child.path as String;
+            next = ('/' + prefix + '/' + part).replaceAll(RegExp('/+'),'/');
+            add(next,child.name);
+          }
+          walk(child.routes,next,depth+1);
+        }
+      }
+      if (go) {
+        walk(router.configuration.routes,'',0);
+      } else {
+        for(final name in names) {add(name,null);}
+      }
+      return {...info,'routes':routes,'truncated':truncated,'dynamicNames':!go && dynamicNames};
+    }
+    final path = args['path'] as String;
+    final wanted = args['router'] ?? 'auto';
+    if (wanted != 'auto' && wanted != framework) return reject('ROUTER_MISMATCH','挂载路由框架与配置不符。');
+    if (go) {
+      if (router.configuration.findMatch(Uri.parse(path)).isError == true) return reject('ROUTE_NOT_FOUND','路径未匹配已注册 GoRouter 路由。');
+    } else if (!names.contains(path) && !dynamicNames && names.isNotEmpty) {
+      return reject('ROUTE_NOT_FOUND','名称未在 Navigator 中注册。');
+    }
+    if (before == path) return {...info,'dispatched':false,'unchanged':true};
+    if (state['active'] != true) return reject('SESSION_INVALIDATED','会话失效。');
+    final budget = (args['timeoutMs'] ?? 5000) as int;
+    String? actual = before;
+    try {
+      if (go) {router.go(path);} else {router.pushNamed(path);}
+      var stableFrames = 0;
+      while (await waitForFrame(budget-clock.elapsedMilliseconds)) {
+        if (state['active']!=true) break;
+        final dynamic top = go ? null : modal();
+        final String? observed = go ? current() : top?.settings.name as String?;
+        final settled = go ? router.routerDelegate.currentConfiguration.isError != true : top?.animation?.isCompleted != false;
+        stableFrames = settled && observed!=null && observed!=before ? (observed==actual ? stableFrames+1 : 1) : 0;
+        actual = observed;
+        if (stableFrames < 2) continue;
+        if (actual==path) return {...info,'currentPath':show(actual),'dispatched':true,'unchanged':false};
+        return {...fail('ROUTE_REDIRECTED','路由到达其他页面，请核对登录状态和守卫。'),'currentPath':show(actual),'dispatched':true};
+      }
+    } catch (_) {
+      return {...fail('NAVIGATION_UNCONFIRMED','导航调用或读取失败，先检查当前页面。'),'dispatched':true,'uncertain':true};
+    }
+    return {...fail('NAVIGATION_UNCONFIRMED','未在时限内确认导航结果，请检查路由守卫和页面。'),'currentPath':show(actual),'dispatched':true,'uncertain':true};
+  }
   __SCREENSHOT__
   Future<Map<String, dynamic>> perform(String tool, dynamic args, Map<String, dynamic> timings) async {
     List<Element> locate(dynamic selectorArgs) {
@@ -465,6 +565,7 @@
     final waitForTap = tool == 'tap' && args['waitForActionable'] == true;
     if (binding.rootElement == null && !waitForTap) return fail('APP_NOT_READY', 'Flutter 尚未挂载根 Widget。');
     if (tool == 'probe') return {'ok': true, 'experimental': true, 'keyTypes': ['string', 'int']};
+    if (tool == 'navigate' || tool == 'get_router_info' || tool == 'list_routes') return routing(tool,args);
     if (tool == 'get_ui_geometry') return geometry();
     if (tool == 'perform_gesture') return gesture(args['tracks']);
     if (tool == 'press_key') return keyInput(args['keys']);

@@ -1,0 +1,7 @@
+{
+  "id": "desk_ready",
+  "name": "确认交易页已就绪",
+  "steps": [
+    { "id": "ready", "type": "wait_for_widget", "target": "submit", "state": "actionable" }
+  ]
+}

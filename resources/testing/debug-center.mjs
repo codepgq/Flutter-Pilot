@@ -766,8 +766,9 @@ function render(sync = true) {
           item.betweenCases ?? 'auto',
           (value) => {
             item.betweenCases = value;
-            if (value === 'ui_reset')
+            if (value === 'ui_reset' || value === 'reuse')
               item.isolation ??= { resetAction: firstAction(), verifyAction: firstAction() };
+            if (value !== 'reuse' && item.isolation) delete item.isolation.entryAction;
             if (value === 'hot_restart' || value === 'host_reset') delete item.isolation;
             render();
           },
@@ -776,10 +777,31 @@ function render(sync = true) {
             { id: 'hot_restart', name: '热重启' },
             { id: 'ui_reset', name: 'UI 恢复' },
             { id: 'host_reset', name: '宿主清理' },
+            { id: 'reuse', name: '保留页面和登录态（严格 Mock）' },
           ],
         ),
       ),
     );
+    if (item.betweenCases === 'reuse' && item.isolation) {
+      fields.append(
+        make('p', '首次进入或单例运行时可使用公共登录或导航动作。每例验证账号和页面，刷新放在用例主步骤。'),
+      );
+      if (item.isolation.entryAction)
+        fields.append(
+          actionEditor(item.isolation.entryAction, render),
+          button('移除首次进入动作', () => {
+            delete item.isolation.entryAction;
+            render();
+          }),
+        );
+      else
+        fields.append(
+          button('添加首次进入动作', () => {
+            item.isolation.entryAction = firstAction();
+            render();
+          }),
+        );
+    }
     if (item.isolation)
       fields.append(
         make('p', '恢复动作'),

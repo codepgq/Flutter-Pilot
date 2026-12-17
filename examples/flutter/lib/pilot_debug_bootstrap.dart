@@ -173,7 +173,14 @@ final class PilotFixtures {
 /// Register a Debug-only startup barrier. [install] attaches host channels
 /// without starting business work. [start] runs only after runner verification.
 /// [finish] cleans the current data namespace and must report cleanup errors.
+/// [suspend] stops the previous session's timers and subscriptions, keeps
+/// only the approved page/session, and releases the previous case storage.
+/// [resume] attaches new case resources to that page after channel probes.
 void registerPilotBootstrap({
+  void Function(String, developer.ServiceExtensionHandler) register =
+      developer.registerExtension,
+  Future<void> Function(PilotFixtures)? suspend,
+  Future<void> Function(PilotFixtures)? resume,
   bool residentReset = false,
   Future<Set<String>> Function(PilotFixtures)? install,
   Future<String> Function(String)? readPermission,
@@ -182,12 +189,17 @@ void registerPilotBootstrap({
   required Future<void> Function(PilotFixtures) finish,
 }) {
   if (!kDebugMode) throw StateError('Pilot bootstrap requires Debug mode');
+  if ((suspend == null) != (resume == null)) {
+    throw ArgumentError('Supply both suspend and resume for resident reuse');
+  }
+  final reusable = suspend != null && resume != null;
+  var resuming = false;
   PilotFixtures? fixtures;
   var state = 'waiting';
   Future<void>? work;
   _FixtureNetwork? network;
   final channels = <String>{};
-  developer.registerExtension('ext.flutterPilot.bootstrap', (_, args) async {
+  register('ext.flutterPilot.bootstrap', (_, args) async {
     String? permissionState;
     switch (args['op']) {
       case 'permission':
@@ -198,7 +210,21 @@ void registerPilotBootstrap({
           permissionState = 'unsupported';
         }
       case 'prepare':
-        if (state != 'waiting' && !(residentReset && state == 'closed')) break;
+        final reuse = args['resume'] == 'true';
+        if (reuse) {
+          if (!reusable ||
+              state != 'suspended' ||
+              fixtures?.runId == args['runId'] ||
+              args['generation'] !=
+                  (int.parse(fixtures!.generation) + 1).toString() ||
+              fixtures!._token == args['token']) {
+            break;
+          }
+        } else if (state != 'waiting' &&
+            !(residentReset && state == 'closed')) {
+          break;
+        }
+        resuming = reuse;
         if ((network?.blocked ?? 0) > 0) {
           state = 'error';
           break;
@@ -245,15 +271,47 @@ void registerPilotBootstrap({
         state = 'starting';
         work = Future<void>(() async {
           try {
-            await start(fixtures!);
+            if (resuming) {
+              await resume!(fixtures!);
+            } else {
+              await start(fixtures!);
+            }
             if (state == 'starting') state = 'ready';
           } catch (_) {
             if (state == 'starting') state = 'error';
           }
         });
+      case 'suspend':
+        final old = fixtures;
+        if (!reusable ||
+            state != 'ready' ||
+            old == null ||
+            args['runId'] != old.runId ||
+            args['generation'] != old.generation) {
+          break;
+        }
+        state = 'suspending';
+        try {
+          await old._close();
+          await work;
+          await Future.wait(old._work.toList());
+          await suspend(old);
+          channels.clear();
+          state = 'suspended';
+        } catch (_) {
+          state = 'error';
+        }
       case 'quiesce':
       case 'finish':
-        if (state == 'closed' || state == 'closing') break;
+        // Older runners may omit both fields. Never accept a partial or stale identity.
+        if ((args.containsKey('runId') || args.containsKey('generation')) &&
+            (args['runId'] != fixtures?.runId ||
+                args['generation'] != fixtures?.generation)) {
+          break;
+        }
+        if (state == 'closed' || state == 'closing' || state == 'suspending') {
+          break;
+        }
         final previous = state;
         final retainStorage = args['op'] == 'quiesce';
         state = 'closing';
@@ -279,6 +337,7 @@ void registerPilotBootstrap({
       'generation': fixtures?.generation,
       'channels': channels.toList(),
       if (residentReset) 'residentReset': true,
+      if (reusable) 'residentReuse': true,
       'locale': Platform.localeName,
       if (permissionState != null) 'permissionState': permissionState,
       'blockedEgress': network?.blocked ?? 0,

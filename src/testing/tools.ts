@@ -86,7 +86,7 @@ export const debugTestMcpTools = {
   },
   run_debug_suite: {
     description:
-      '显式在当前本机项目启动独立 Debug 批次。Web 套件在 launch 声明 runtime=web 和本地 webUrl，托管 Chromium 首次导航前安装 Mock，逐例使用独立 Context，无需 Flutter 设备。可选择单个 suiteId、按序合批的 suiteIds 或单条 testId。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。运行器自动捕获 VM，每批最多冷启动一次。严格 Mock 默认走宿主握手，显式离线 UI 可直接运行普通入口并使用 Scene 恢复和验证。关闭 IDE 或 MCP 不停止已派发批次；使用 batchId 查询，不自动重试。',
+      '严格 Mock 同页换场景与登录态复用须在套件启用 betweenCases=reuse 并接入 residentReuse。显式在当前本机项目启动独立 Debug 批次。Web 套件在 launch 声明 runtime=web 和本地 webUrl，托管 Chromium 首次导航前安装 Mock，逐例使用独立 Context，无需 Flutter 设备。可选择单个 suiteId、按序合批的 suiteIds 或单条 testId。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。运行器自动捕获 VM，每批最多冷启动一次。严格 Mock 默认走宿主握手，显式离线 UI 可直接运行普通入口并使用 Scene 恢复和验证。关闭 IDE 或 MCP 不停止已派发批次；使用 batchId 查询，不自动重试。',
     schema: z
       .object({
         ...debugSession,

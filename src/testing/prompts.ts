@@ -11,7 +11,7 @@ export const testPromptPlans = {
     topics: ['workflow'],
     steps: [
       '先 list_debug_tests。Web 套件在 launch 声明 runtime=web 和本地 webUrl，托管 Chromium 首次导航前安装 Mock，逐例使用独立 Context，无需 Flutter 设备。使用已保存的套件或用例，合批使用有序 suiteIds。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。不按用例创建或克隆设备。查询 get_debug_batch 直到终态，区分环境错误、业务失败和未确认。',
-      '需要覆盖启动首请求的测试使用默认 strict_mock 和已接入启动屏障的宿主。纯离线 UI 套件在 launch 声明 offline_ui，省略 entry 时自动读取 Flutter Debug 启动项或使用 lib/main.dart。多个启动项用 launchConfiguration 指定。VM 地址自动捕获。ui_reset 需引用公共恢复动作与只读起点验证动作。核对逐例验收、截图、实际 Mock 命中与清理。',
+      '需要覆盖启动首请求的测试使用默认 strict_mock 和已接入启动屏障的宿主。纯离线 UI 套件在 launch 声明 offline_ui，省略 entry 时自动读取 Flutter Debug 启动项或使用 lib/main.dart。多个启动项用 launchConfiguration 指定。VM 地址自动捕获。严格 Mock 同页换 Mock 或登录态复用使用 betweenCases=reuse、宿主 residentReuse 和 isolation。每例检查身份，在主步骤显式刷新并断言本轮命中。ui_reset 需引用公共恢复动作与只读起点验证动作。核对逐例验收、截图、实际 Mock 命中与清理。',
       '套件可用 commonScenes 冻结公共启动 Mock。需要同连接模拟 WebSocket 回包时，在 network.wsReplyRules 引用明确的 outbound replace 规则；单帧可按 textEquals 精确匹配。',
     ],
   },

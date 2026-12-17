@@ -23,53 +23,77 @@ void main() {
     return client;
   }
 
+  final page = GlobalKey<_DeskState>();
+  Future<void> mount(PilotFixtures scope, {required bool initial}) async {
+    final trading = clientFor(scope);
+    if (initial) {
+      final session = await trading
+          .getUri<Object?>(Uri.https('api.example.test', '/v1/session'));
+      if (session.statusCode != 200) {
+        throw StateError('Startup fixture rejected');
+      }
+    } else if (page.currentState == null) {
+      throw StateError('Resident desk is no longer mounted');
+    }
+    final storage = namespace(scope);
+    await storage.create();
+    final file = File('${storage.path}/order.json');
+    final order = await file.exists()
+        ? (jsonDecode(await file.readAsString()) as Map).cast<String, String>()
+        : null;
+    final updates = scope.wsEnabled
+        ? await scope
+            .connectWebSocket(Uri.parse('wss://api.example.test/orders'))
+        : null;
+    Dio? deposits;
+    runApp(MaterialApp(
+        home: Desk(
+      key: page,
+      scope: scope,
+      order: order,
+      file: file,
+      updates: updates,
+      trading: trading,
+      depositClient: () => deposits ??= clientFor(scope),
+    )));
+    await WidgetsBinding.instance.endOfFrame;
+  }
+
+  void closeClients() {
+    for (final client in clients) {
+      client.close(force: true);
+    }
+    clients.clear();
+  }
+
+  Future<void> removeStorage(PilotFixtures scope) async {
+    final storage = namespace(scope);
+    if (await storage.exists()) await storage.delete(recursive: true);
+  }
+
   registerPilotBootstrap(
       residentReset: true,
       readPermission: (id) async {
         return await permissions.invokeMethod<String>('status', id) ??
             'unsupported';
       },
-      start: (scope) async {
-        final trading = clientFor(scope);
-        final session = await trading
-            .getUri<Object?>(Uri.https('api.example.test', '/v1/session'));
-        if (session.statusCode != 200)
-          throw StateError('Startup fixture rejected');
-        final storage = namespace(scope);
-        await storage.create();
-        final file = File('${storage.path}/order.json');
-        final order = await file.exists()
-            ? (jsonDecode(await file.readAsString()) as Map)
-                .cast<String, String>()
-            : null;
-        final updates = scope.wsEnabled
-            ? await scope
-                .connectWebSocket(Uri.parse('wss://api.example.test/orders'))
-            : null;
-        Dio? deposits;
-        runApp(MaterialApp(
-            home: Desk(
-          scope: scope,
-          order: order,
-          file: file,
-          updates: updates,
-          trading: trading,
-          depositClient: () => deposits ??= clientFor(scope),
-        )));
-        await WidgetsBinding.instance.endOfFrame;
+      start: (scope) => mount(scope, initial: true),
+      suspend: (scope) async {
+        final desk = page.currentState;
+        if (desk == null || desk.widget.scope != scope) {
+          throw StateError('Unexpected desk');
+        }
+        await desk.pauseCase();
+        closeClients();
+        await removeStorage(scope);
       },
+      resume: (scope) => mount(scope, initial: false),
       quiesce: (_) async {
         runApp(const SizedBox.shrink());
         await WidgetsBinding.instance.endOfFrame;
-        for (final client in clients) {
-          client.close(force: true);
-        }
-        clients.clear();
+        closeClients();
       },
-      finish: (scope) async {
-        final storage = namespace(scope);
-        if (await storage.exists()) await storage.delete(recursive: true);
-      });
+      finish: removeStorage);
 }
 
 class Desk extends StatefulWidget {
@@ -112,6 +136,36 @@ class _DeskState extends State<Desk> {
   @override
   void initState() {
     super.initState();
+    listenForUpdates();
+  }
+
+  Future<void> pauseCase() async {
+    await subscription?.cancel();
+    subscription = null;
+    if (!mounted || busy) throw StateError('Desk not idle');
+    FocusScope.of(context).unfocus();
+    qty.clear();
+    price.clear();
+    setState(() {
+      order = null;
+      depositId = null;
+      failed = false;
+      depositDenied = false;
+      notificationState = null;
+    });
+    await WidgetsBinding.instance.endOfFrame;
+  }
+
+  @override
+  void didUpdateWidget(Desk oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope) {
+      order = widget.order;
+      listenForUpdates();
+    }
+  }
+
+  void listenForUpdates() {
     subscription = widget.updates?.listen((message) {
       unawaited(update(() async {
         final event = jsonDecode(message as String) as Map<String, dynamic>;

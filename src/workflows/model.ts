@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { automationMcpTools, jumpFields, uiSelectorSchema, validJump } from '../automation/tools';
+import {
+  automationMcpTools,
+  routeFramework,
+  routePath,
+  jumpFields,
+  uiSelectorSchema,
+  validJump,
+} from '../automation/tools';
 import type { Backend, Selector } from '../automation/model';
 import type { Scene, SceneDocument } from '../scene-model';
 import { webUiTools } from '../browser/ui-schema';
@@ -19,6 +26,15 @@ const input = z
   .object({ required: z.boolean().optional(), default: text.optional(), secret: z.boolean().optional() })
   .strict();
 const step = z.discriminatedUnion('type', [
+  z
+    .object({
+      id: name,
+      type: z.literal('navigate'),
+      path: routePath,
+      router: routeFramework.optional(),
+      timeoutMs: timeout,
+    })
+    .strict(),
   z.object({ id: name, type: z.literal('tap'), target: name, timeoutMs: timeout }).strict(),
   z.object({ id: name, type: z.literal('enter_text'), target: name, text, timeoutMs: timeout }).strict(),
   z.object({ id: name, type: z.literal('hide_keyboard'), timeoutMs: timeout }).strict(),
@@ -93,7 +109,7 @@ export interface ActionReference {
 export type SceneAction = z.infer<typeof sceneActionSchema>;
 export type WorkflowStep = z.infer<typeof step>;
 export type WorkflowInput = z.infer<typeof input>;
-export type WorkflowTool = 'tap' | 'enter_text' | 'hide_keyboard' | 'wait_for_widget' | 'scroll';
+export type WorkflowTool = 'navigate' | 'tap' | 'enter_text' | 'hide_keyboard' | 'wait_for_widget' | 'scroll';
 export interface CompiledWorkflowStep {
   id: string;
   path: string;
@@ -232,6 +248,11 @@ export function validateSceneActions(doc: SceneDocument): SceneDocument {
           if (item.type === 'wait_for_widget' && item.state?.startsWith('text_') && item.text === undefined)
             invalid(`文字等待条件缺少 text：${scene.id}/${value.id}/${item.id}`);
         }
+        if (item.type === 'navigate') {
+          validateTemplates(item.path, value.inputs ?? {});
+          for (const match of item.path.matchAll(/\$\{inputs\.(\w+)\}/g))
+            if (value.inputs?.[match[1]]?.secret) invalid('导航路径不能引用秘密参数。');
+        }
         validateTemplates(
           item.type === 'call' ? item.inputs : 'text' in item ? item.text : undefined,
           value.inputs ?? {},
@@ -318,7 +339,9 @@ export function compileSceneAction(
     inputs: Record<string, string>,
     prefix: string,
     depth: number,
+    inheritedSecrets: ReadonlySet<string> = new Set(),
   ) => {
+    const sensitive = (key: string) => inheritedSecrets.has(key) || value.inputs?.[key]?.secret === true;
     if (depth > 16) invalid('子操作嵌套最多 16 层。');
     for (const item of value.steps) {
       const path = `${prefix}/${item.id}`;
@@ -331,12 +354,20 @@ export function compileSceneAction(
             interpolate(inputValue, inputs),
           ]),
         );
+        const childSecrets = new Set<string>();
+        for (const [key, template] of Object.entries(item.inputs ?? {})) {
+          if ([...template.matchAll(/\$\{inputs\.(\w+)\}/g)].some((match) => sensitive(match[1]))) {
+            childSecrets.add(key);
+            if (values[key]) secrets.add(values[key]);
+          }
+        }
         expand(
           childScene,
           child,
           bind(child, values),
           `${path}/${actionPath(childScene.id, child.id)}`,
           depth + 1,
+          childSecrets,
         );
         continue;
       }
@@ -351,6 +382,16 @@ export function compileSceneAction(
         ...rest,
       };
       delete args.target;
+      if (item.type === 'navigate') {
+        if (backend === 'device') invalid('内部导航需要 Flutter VM。');
+        args.backend = 'flutter';
+        args.path = item.path.replace(/\$\{inputs\.(\w+)\}/g, (_, key: string) => {
+          const part = inputs[key];
+          if (!part || sensitive(key) || secrets.has(part) || part === '.' || part === '..')
+            invalid('导航参数缺失、敏感或无效。');
+          return encodeURIComponent(part);
+        });
+      }
       if ('text' in args && typeof args.text === 'string') args.text = interpolate(args.text, inputs);
       if (item.type === 'scroll') {
         delete args.untilTarget;

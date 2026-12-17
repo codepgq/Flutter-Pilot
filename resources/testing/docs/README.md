@@ -1,6 +1,6 @@
 # Flutter Pilot 宿主项目使用手册
 
-适用于 Flutter Pilot `0.0.42`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+适用于 Flutter Pilot `0.0.43`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 你可以先观察 App 发出的请求，再让指定接口返回可控数据，最后把点击、输入和结果检查保存为可重复运行的测试。
 
@@ -446,3 +446,17 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 仅在本机合成演示数据中，可同时设置 `webMaskedDemoScreenshots: true` 和 `reportScreenshots: "case_end"`，允许含秘密参数声明的用例保留遮盖表单控件的截图。页面其他文本仍可见，涉及真实身份或敏感信息时请关闭截图。
 
 [Web 示例](example/web-batch.json) 中的 scenePackage 用于导入 Scene，tests 和 suites 分别对应测试定义和套件。请在演示项目中使用，已有测试库请合并条目。先在本机 5173 端口提供示例中的 html，再从测试中心选择 web_smoke。每次执行点击按钮并核对结果，重复执行两次验证隔离。
+
+### Flutter 内部路由（0.0.43）
+
+在 Flutter Debug 会话中用 get_router_info 查看顶层路径，用 list_routes 查看可枚举的路由。确认项目支持 /help 后，可以调用 example_navigation 的 navigate_help。示例在 example/scene-package.json 中。登录守卫仍然生效，同路径需要显式刷新。导航后验证页面 Key 与本轮 Mock 命中。路由歧义或结果未确认时停止。升级时保留现有的点击入口，按用例目的选择操作。
+
+### 严格 Mock 下保留页面和登录态
+
+同一账号、同一页面的响应分支可在测试中心选择“保留页面和登录态”，或在套件中设置 `betweenCases: "reuse"`。仓库中的 examples/flutter 提供 resident_desk 套件和宿主回调示例。升级后先同步 Debug 入口，再选择复用模式。默认 `auto` 仍使用原有清理策略。
+
+1. 在 Debug 入口的 `registerPilotBootstrap` 同时实现 `suspend` 和 `resume`，宿主才会声明 `residentReuse`。首例通过 `start` 正常启动。单例与首例可以用 `isolation.entryAction` 引用公共登录或导航操作。
+2. 每例完成后撤销旧 HTTP 和 WS 通道，等待 `PilotFixtures.track` 登记的工作结束。宿主在 `suspend` 取消订阅和定时器，清理本例存储、表单与业务缓存，仅保留已验证可共享的身份和页面。无法保证隔离时抛错停批。
+3. 下一例用新 runId、代次和凭据重新探测通道，确认后调用 `resume` 接入新客户端。同套件复用时执行 `isolation.resetAction` 恢复起点。每例都执行 `isolation.verifyAction`，仅允许等待 Flutter Key。用真实页面、账号标识和筛选条件检查起点。起点已满足时恢复动作可以是只读等待。
+4. 在用例主步骤显式刷新或导航。在 v3 使用 `.dispatch` 绑定触发点，校验当前请求、Mock 规则、响应及最终页面。要验证首个页面请求时，不要把跳转放在入口动作、恢复动作或 setup。
+5. 跨套件完整清理。换账号使用不同套件。权限、热重载和热重启专项保留 `hot_restart`。宿主不支持、恢复失败、结果未确认或断连时停止，不自动重放。报告中查看 `reuse`、恢复耗时、验证耗时及逐例证据。

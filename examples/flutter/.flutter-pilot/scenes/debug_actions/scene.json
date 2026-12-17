@@ -4,6 +4,7 @@
   "http": [],
   "ws": [],
   "actions": [
+    { "id": "desk_ready", "file": "desk_ready.json" },
     {
       "id": "fill",
       "file": "fill.json"

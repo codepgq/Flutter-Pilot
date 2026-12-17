@@ -558,3 +558,9 @@ VM 连接默认仅采集，用户主动开启运行时 Mock 后才安装拦截�
 Web 自动化批次支持托管 Chromium、Web 启动配置、逐例隔离和可选连续存储。类型检查和构建通过，Vitest 82 项、Web HTTP/WS/UI/E2E 157 项、Playwright 工作台与隔离 3 项通过。独立 Web 批次及隔离 VS Code 与 MCP 联调通过，批次 203139f6-0f9e-4a96-8061-360ad3a56764。安装到本机 Cursor，未重载活动窗口。核对 VSIX 与本地构建及安装目录共 15 个文件。安装版验证手册同步、差异备份、Web 示例两例与截图、离线 MCP 工具和 Prompt 发现。仅验证托管 Chromium，未发布扩展商店。VSIX SHA-256 为 ebe36a54385d63a870c17d2b576bbdbe795cf79936943a96c6926e3a9f2a8b2c。
 
 已推送 origin 的 codex/flutter-pilot-independent-test-runner 分支及附注标签 v0.0.42。远端分支与标签解引用均核对到发布提交 21ebc24bfc91adc2f042795ccede5e209bb65f1e。
+
+## Flutter Pilot 0.0.43 · 2026-12-17
+
+子代理审查后修复复用握手失败继续派发、嵌套参数泄露、GoRouter push 顶层位置及旧代次清理问题。严格 Mock 同页复用需要宿主接入 residentReuse。测试使用独立 Flutter 测试进程，未在专用模拟器或 EXIO 上测量性能。
+
+Vitest 1056 项、工作台 32 项、Flutter 示例 7 项通过。类型、格式、Dart 分析与构建通过。Cursor CLI 已安装，核对 62 个构建和资源文件、手册同步和差异备份，离线发现 70 个工具和 78 个 Prompt。发布目标为 origin/main 和附注标签 v0.0.43。VSIX SHA-256 为 09144da7c66616e42d1b78523d0f0d198889a9e5776b495d1e18216ce2f9bc12。

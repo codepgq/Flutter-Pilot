@@ -448,7 +448,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
         targets:
           '目标名称到稳定组合 Selector 的字典，如 {priceInput:{source:"flutter",key:"order.price"},confirm:{key:"confirm",ancestor:{key:"dialog"}}}；steps[].target 引用字典名称，编译后自动按真实 Key 精确匹配当前挂载控件，无需额外 find_widget。每步重新定位，重复、禁用或遮挡不绕过。每个操作只绑定实际使用的 targets，互不要求对方输入。原生目标可显式 source=device。禁用 ref 与 point。示例 Key 必须替换为源码中已验证的真实 Key。',
         steps:
-          '每步必须有唯一 id 和 type。type 仅允许 tap、enter_text、hide_keyboard、wait_for_widget、scroll、call；需要控件的步骤通过 target 引用 targets 中的名称。hide_keyboard 不需要 target，沿用运行输入通道，用于输入后显式收起键盘再等待并点击按钮。显式 source:flutter 的 tap、enter_text、scroll 在操作前通过 endOfFrame 连续检查目标位置、尺寸和可交互状态，异步业务结果用 wait_for_widget 等待具体状态。',
+          '每步必须有唯一 id 和 type。type 仅允许 tap、enter_text、hide_keyboard、wait_for_widget、scroll、navigate、call；需要控件的步骤通过 target 引用 targets 中的名称。hide_keyboard 不需要 target，沿用运行输入通道，用于输入后显式收起键盘再等待并点击按钮。显式 source:flutter 的 tap、enter_text、scroll 在操作前通过 endOfFrame 连续检查目标位置、尺寸和可交互状态，异步业务结果用 wait_for_widget 等待具体状态。',
         tap: '{id,type:"tap",target,timeoutMs?}；点击一次，不自动重试。',
         enter_text:
           '{id,type:"enter_text",target,text,timeoutMs?}；text 可为 ${inputs.price}，替换输入内容。',
@@ -503,7 +503,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     testing: {
       title: '复用 Scene 操作的 Test Case 与本轮关联断言',
       independentFlutterRuntime:
-        'Web 套件使用 runtime=web 和本地 webUrl，托管 Chromium 在首次导航前应用 Mock，逐例创建独立 Context。Flutter 独立批次默认严格 Mock 并验证宿主启动屏障。显式 offline_ui 可以直接运行普通 Debug 入口，自动捕获 VM。ui_reset 使用 Scene 恢复动作和只读起点验证，host_reset 使用经宿主声明的同 isolate 清理能力。批次索引提供摘要，完整证据见逐例报告。run_debug_suite 的 suiteIds 以显式顺序合批。',
+        'Web 套件使用 runtime=web 和本地 webUrl，托管 Chromium 在首次导航前应用 Mock，逐例创建独立 Context。Flutter 独立批次默认严格 Mock 并验证宿主启动屏障。显式 offline_ui 可以直接运行普通 Debug 入口，自动捕获 VM。严格 Mock 套件 betweenCases=reuse 需要宿主 residentReuse 和 isolation 中的恢复、只读起点校验，例内显式刷新并核对本轮命中。ui_reset 使用 Scene 恢复动作和只读起点验证，host_reset 使用经宿主声明的同 isolate 清理能力。批次索引提供摘要，完整证据见逐例报告。run_debug_suite 的 suiteIds 以显式顺序合批。',
       independentFlutter:
         'list_tests 和 list_debug_tests 支持 offset 和 limit（1–200），返回 totalTests，独立批次列表还返回 totalSuites。CLI list 可用 --offset 和 --limit。关闭 IDE 使用 pilot-debug list/run/center。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。已有运行目标使用 run_test。',
       independentFlutterLaunch:

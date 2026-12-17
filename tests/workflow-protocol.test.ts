@@ -20,6 +20,82 @@ afterEach(async () => {
 });
 
 describe('Workflow MCP contracts', () => {
+  it('discovers Flutter routing offline and compiles encoded navigation with no device fallback', () => {
+    for (const name of ['get_router_info', 'list_routes', 'navigate'] as const) {
+      expect(getMcpPrompt(name, {}).messages[0].content.text).toContain('get_router_info');
+      expect(JSON.stringify(getUsageGuide('overview'))).toContain(name);
+      expect(JSON.stringify(getUsageGuide('ui'))).toContain(name);
+      expect(() =>
+        parseTool(name, { sessionId: 'demo', ...(name === 'navigate' ? { path: '/orders/1' } : {}) }),
+      ).not.toThrow();
+    }
+    for (const path of ['https://example.com', '//example.com', '/../page', '/%2e%2e/page', '/broken%']) {
+      expect(() => parseTool('navigate', { sessionId: 'demo', path })).toThrow();
+    }
+    const doc = validateSceneDocument({
+      version: 1,
+      activeSceneId: null,
+      scenes: [
+        {
+          id: 'ops',
+          name: 'ops',
+          httpRules: [],
+          wsRules: [],
+          actions: [
+            {
+              id: 'open',
+              name: 'open',
+              inputs: { id: { required: true } },
+              steps: [{ id: 'go', type: 'navigate', path: '/orders/${inputs.id}', router: 'go_router' }],
+            },
+          ],
+        },
+      ],
+    });
+    const compile = (id: string, backend: 'device' | 'auto' = 'auto') =>
+      compileSceneAction(doc, 'ops', 'open', { id }, backend);
+    expect(compile('a/b?').steps[0]).toMatchObject({
+      tool: 'navigate',
+      args: { backend: 'flutter', path: '/orders/a%2Fb%3F', router: 'go_router' },
+    });
+    expect(() => compile('42', 'device')).toThrow();
+    expect(() => compile('..')).toThrow();
+  });
+  it('rejects a route derived from a secret across nested calls and concatenation', () => {
+    const scene = (id: string, action: object) => ({
+      id,
+      name: id,
+      httpRules: [],
+      wsRules: [],
+      actions: [{ id: 'open', name: id, ...action }],
+    });
+    const call = (sceneId: string, id: string) => ({
+      id: 'call',
+      type: 'call',
+      sceneId,
+      actionId: 'open',
+      inputs: { id },
+    });
+    const doc = validateSceneDocument({
+      version: 1,
+      activeSceneId: null,
+      scenes: [
+        scene('login', {
+          inputs: { password: { secret: true } },
+          steps: [call('relay', 'prefix-${inputs.password}')],
+        }),
+        scene('relay', { inputs: { id: {} }, steps: [call('detail', '${inputs.id}-suffix')] }),
+        scene('detail', {
+          inputs: { id: {} },
+          steps: [{ id: 'nav', type: 'navigate', path: '/orders/${inputs.id}' }],
+        }),
+      ],
+    });
+    expect(() => compileSceneAction(doc, 'login', 'open', { password: 'sample' })).toThrow('敏感');
+    expect(compileSceneAction(doc, 'relay', 'open', { id: 'public' }).steps[0].args.path).toBe(
+      '/orders/public-suffix',
+    );
+  });
   it('reports invalid Scene entries before reading their ids', () => {
     expect(() => validateScenePackage({ version: 2, scenes: [null] })).toThrow('场景');
   });

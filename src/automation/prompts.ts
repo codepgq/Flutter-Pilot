@@ -21,6 +21,12 @@ const common = [
 
 function preparation(name: string): readonly string[] {
   switch (name) {
+    case 'get_router_info':
+    case 'list_routes':
+    case 'navigate':
+      return [
+        '仅 Flutter Debug VM。先用 get_router_info 和 list_routes 只读识别已挂载框架和路由，实例歧义时停止。仅明确要求跳转时调用 navigate，传应用内 path，可选 router=auto/go_router/navigator。守卫重定向或未确认时检查页面，禁止重放。同路径不刷新。先建网络基线，再跳转或显式刷新，随后用 wait_for_widget 验证真实 Key、身份和本轮 Mock 命中。',
+      ];
     case 'take_screenshot':
       return screenshotPromptSteps;
     case 'list_screenshot_targets':
@@ -132,6 +138,10 @@ export function automationGuide() {
       '首次准备才下载；私有 Appium 与驱动固定版本，状态查询不安装。iOS 真机需已签名 WDA。',
     ],
     discovery: [
+      { tool: 'get_router_info', arguments: { sessionId } },
+      { tool: 'list_routes', arguments: { sessionId } },
+      { tool: 'navigate', arguments: { sessionId, path: '/orders/42', router: 'auto' } },
+
       { tool: 'get_ui_snapshot', arguments: { sessionId, source: 'flutter', maxNodes: 200 } },
       { tool: 'get_ui_snapshot', arguments: { sessionId, source: 'device', maxNodes: 200 } },
       {

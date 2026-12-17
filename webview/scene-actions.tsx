@@ -23,6 +23,7 @@ const toolLabels: Record<string, string> = {
   tap: '点击',
   enter_text: '输入文本',
   hide_keyboard: '收起键盘',
+  navigate: '内部导航',
   wait_for_widget: '等待控件',
   scroll: '滚动',
 };
@@ -100,6 +101,7 @@ function sceneName(state: WorkbenchState, id: string | null | undefined) {
 }
 
 function stepSummary(step: WorkflowStep, scene: Scene, state: WorkbenchState) {
+  if (step.type === 'navigate') return '内部导航 · ' + step.path.split('?')[0];
   if (step.type === 'hide_keyboard') return '收起键盘';
   if (step.type === 'call') {
     const source = state.scenes?.scenes.find((item) => item.id === (step.sceneId ?? scene.id));

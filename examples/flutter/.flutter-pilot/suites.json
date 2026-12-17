@@ -107,6 +107,15 @@
           }
         }
       ]
+    },
+    {
+      "id": "resident_desk",
+      "betweenCases": "reuse",
+      "isolation": {
+        "resetAction": { "sceneId": "debug_actions", "actionId": "desk_ready" },
+        "verifyAction": { "sceneId": "debug_actions", "actionId": "desk_ready" }
+      },
+      "cases": ["deposit", "btc_pending", "deposit"]
     }
   ],
   "androidAppId": "dev.flutterpilot.flutter_pilot_example",

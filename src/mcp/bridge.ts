@@ -75,6 +75,8 @@ export function createMcpBridge(options: BridgeOptions): { server: Server; close
           'get_automation_status',
           'get_keyboard_state',
           'list_sessions',
+          'get_router_info',
+          'list_routes',
           'get_ui_snapshot',
           'list_screenshot_targets',
           'get_browser_ws_message',

@@ -42,6 +42,27 @@ const session = {
     .optional(),
 };
 const backend = { backend: z.enum(['auto', 'flutter', 'device']).optional() };
+export const routePath = z
+  .string()
+  .min(1)
+  .max(2048)
+  .refine((path) => {
+    if (!/^\/(?!\/)/.test(path) || /[\\\s#\x00-\x1f\x7f]/.test(path)) return false;
+    try {
+      return (
+        path
+          .split('?')[0]
+          .split('/')
+          .every((part) => {
+            const value = decodeURIComponent(part);
+            return value !== '.' && value !== '..' && !/[\\\x00-\x1f\x7f]/.test(value);
+          }) && !!decodeURIComponent(path)
+      );
+    } catch {
+      return false;
+    }
+  }, '仅允许应用内绝对路径。');
+export const routeFramework = z.enum(['auto', 'go_router', 'navigator']);
 const timeout = { timeoutMs: z.number().int().min(100).max(30000).optional() };
 const target = { key: key.optional(), ancestorKey: key.optional(), selector: uiSelectorSchema.optional() };
 const duration = { durationMs: z.number().int().min(40).max(10000).optional() };
@@ -325,6 +346,28 @@ export const automationMcpTools = {
         .refine((a) => new Set(a).size === a.length)
         .optional(),
     }),
+  },
+  get_router_info: {
+    description: '只读识别 Flutter Debug 当前路由框架、路径和导航能力。多实例不猜测，路径省略查询参数。',
+    schema: z.object({ ...session }).strict(),
+  },
+  list_routes: {
+    description:
+      '只读列出当前 Flutter GoRouter 嵌套路由和参数或 Navigator 静态命名路由。动态生成的名称无法枚举。',
+    schema: z.object({ ...session }).strict(),
+  },
+  navigate: {
+    description:
+      '通过 Flutter VM 调用已挂载 GoRouter.go 或 Navigator.pushNamed。遵循守卫，核对实际路径与页面 Key。相同路径不刷新，未确认不得重放。',
+    schema: z
+      .object({
+        ...session,
+        backend: z.enum(['flutter', 'auto']).optional(),
+        ...timeout,
+        router: routeFramework.optional(),
+        path: routePath,
+      })
+      .strict(),
   },
   get_keyboard_state: {
     description: '查询当前键盘可见状态；Flutter 通道同时返回输入焦点信息。',
