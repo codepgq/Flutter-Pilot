@@ -14,6 +14,15 @@ Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输�
 
 在 Flutter Pilot 仓库构建后执行 `node dist/pilot-debug.mjs save-test --project DIR --file FILE`。FILE 指向完整单条用例副本。首次创建默认 v2，v3 新库加 `--test-version 3`。修改已有用例须附 `--revision HASH`，指纹从 CLI list、MCP list_tests 或上次保存结果取得。对应 MCP 工具为 `save_test`。独立测试中心表单、CLI 和 MCP 更新同 ID 的单条用例时共用项目写锁、版本校验和文件原子替换。遇到 EDIT_CONFLICT 先重读合并。
 
+## 示例：把空列表复现变成回归用例
+
+复用[首页刷新操作](scene-authoring.md#示例排查首页空列表)，在测试用例中引用已有操作，并配置本轮空列表 Mock。将以下两项分别作为验收条件：
+
+- HTTP：本轮列表请求命中指定规则，生效响应中的业务列表为空。使用项目实际的字段路径，不能只检查 HTTP 200。
+- UI：刷新结束后，空状态控件的稳定 Key 可见。若缺少可靠的定位依据，标记 UI 待验证。
+
+已连接的应用可用 `list_tests` 找到用例，`run_test` 启动后通过 `get_test_run` 核对断言和清理结果。独立批次使用 `list_debug_tests`、`run_debug_suite` 和 `get_debug_batch`，从批次结果查看报告。不要用操作的 `completed` 代替测试的 `passed`。
+
 ## 流程图和用例迁移
 
 [性能矩阵、端到端测试与设备验收](test-flow-validation.md)

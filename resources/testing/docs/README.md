@@ -1,6 +1,6 @@
 # Flutter Pilot 宿主项目使用手册
 
-适用于 Flutter Pilot `0.0.46`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+适用于 Flutter Pilot `0.0.47`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 **从 0.0.45 升级：** 无需修改 Scene 或用例。重连 MCP 后，通过 `list_sessions` 查看当前项目会话最近 20 条工具异常（`recentIssues`），服务停止后清空。例如截图报 `UI_UNAVAILABLE` 时，将布局标为未验收，继续检查本轮网络记录。快照和普通截图的缓存调用被 VM 拒绝时，插件只在同一 isolate 重建并重试一次。不要重复点击或提交。
 
@@ -394,6 +394,12 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 > 读取当前项目的 .flutter-pilot/docs/README.md，先找已有的帮助页操作和实际 Flutter Key。按本项目的接口协议新增一条帮助页测试，验证本轮 HTTP Mock、标题字段和页面文字。登记到已有清单，保留其他用例，先校验引用并列出改动。
 
 > 在当前 Debug 会话从首页运行一次 help_mocked。记录运行 ID，等待终态，给出本轮请求、Mock 命中、页面标题和清理结果。若结果未确认，先核对业务状态。
+
+### 在新对话中验证项目记忆
+
+工作台的「复制初始化提示词」只写入剪贴板。发送给 Cursor Agent 后，在业务项目检查 `.cursor/rules/flutter-pilot.mdc`（工具调用规则）和 `.flutter-pilot/MEMORY.md`（本项目调试经验）。这两个文件由 Agent 维护，不在手册同步目录内。离线初始化时，未确认的运行信息应保留为待验证。
+
+连接 MCP 和 Flutter Debug 后，新建对话发送「请截取当前 Flutter 页面」，核对项目和截图。再试「检查首页列表最近一次请求，说明实际响应是否被 Mock 改写」。如果没有记录，先确认采集状态和客户端接入。需要回归时，复用刷新操作，分别核对本轮 HTTP 命中与页面空状态。
 
 ## 项目文件速查
 

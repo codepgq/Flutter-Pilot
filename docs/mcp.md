@@ -20,6 +20,17 @@ MCP 让 Claude Code CLI、Codex CLI、Codex App 和 Cursor 复用插件已经连
 
 **已配置，待客户端连接** 表示配置文件已就绪，不能证明 Agent 已加载。一键适配还会进行桥接自检，但自检不会使客户端被标记为已连接。只有实际 MCP 客户端握手后才显示连接信息。客户端信任、批准及组织策略无法仅从配置文件确认；状态未知时明确提示，不会静默改成全局配置。
 
+## 在 Cursor 中初始化项目记忆
+
+打开工作台 → MCP → Cursor 项目记忆，展开预览后点击「复制初始化提示词」，在目标业务项目的 Cursor Agent 中粘贴并发送。按钮只复制[提示词和模板](../resources/memory/init.md)，由 Agent 根据项目证据写入两个文件：
+
+- `.cursor/rules/flutter-pilot.mdc`：说明何时优先调用 Flutter Pilot，以及如何选择运行目标。
+- `.flutter-pilot/MEMORY.md`：记录启动配置、稳定 Key、场景和测试 ID、已验证经验及待验证项。不要写入凭证、响应正文或临时会话 ID。
+
+无需启动 App 即可初始化。再次发送时核对变更是否保留了人工记录。要验证新对话能否主动调用工具，先确认 MCP 已连接并打开 Flutter Debug 页面，在新对话发送「请截取当前 Flutter 页面」。检查 Agent 是否通过 `list_sessions` 选中正确项目，并用 `take_screenshot` 返回实际画面。若没有调用，分别检查项目规则是否生效、客户端是否启用工具和 VM 是否在线。
+
+要排查「首页为什么没有数据」，从[场景联调示例](scene-authoring.md#示例排查首页空列表)开始。
+
 ## 项目与全局范围
 
 | 客户端          | 当前项目                    | 全局                                                  |
