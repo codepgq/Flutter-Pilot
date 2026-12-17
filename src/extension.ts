@@ -95,6 +95,16 @@ function updateStatus() {
   launcherView?.refresh();
 }
 export async function activate(context: vscode.ExtensionContext) {
+  context.subscriptions.push(
+    vscode.commands.registerCommand('flutterPilot.copyMemoryPrompt', async () => {
+      const uri = vscode.Uri.joinPath(context.extensionUri, 'resources', 'memory', 'init.md');
+      const prompt = await vscode.workspace.fs.readFile(uri);
+      await vscode.env.clipboard.writeText(Buffer.from(prompt).toString('utf8'));
+      void vscode.window.showInformationMessage(
+        '已复制初始化提示词和模板，请粘贴到业务项目的 Cursor Agent。',
+      );
+    }),
+  );
   shuttingDown = false;
   const epoch = ++lifecycle;
   const manifestVersion: unknown = context.extension?.packageJSON?.version;
@@ -3439,6 +3449,9 @@ class Workbench {
           if (!result.ok) throw new Error(result.message);
           break;
         }
+        case 'memory.copyPrompt':
+          await vscode.commands.executeCommand('flutterPilot.copyMemoryPrompt');
+          break;
         case 'mcp.enable':
           await this.setMcpEnabled(payload.enabled === true);
           break;

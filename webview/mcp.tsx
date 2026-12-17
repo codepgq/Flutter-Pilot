@@ -3,6 +3,8 @@ import type { WorkbenchState } from '../src/model';
 import { AutomationPanel } from './automation';
 import type { McpAgentId, McpScope } from '../src/mcp/model';
 
+import memoryPrompt from '../resources/memory/init.md';
+
 const agents: { id: McpAgentId; label: string }[] = [
   { id: 'claude', label: 'Claude Code CLI' },
   { id: 'codex-cli', label: 'Codex CLI' },
@@ -31,6 +33,28 @@ export function McpPanel({
   }, [scope]);
   return (
     <div className="mcp-page">
+      <section className="card" aria-label="Cursor 项目记忆">
+        <div className="mcp-heading">
+          <h2>Cursor 项目记忆</h2>
+          <button disabled={state.busy} onClick={() => send('memory.copyPrompt')}>
+            复制初始化提示词
+          </button>
+        </div>
+        <p>
+          复制后，在当前业务项目的 Cursor Agent 对话框中粘贴并发送。Agent
+          会生成或更新项目规则和调试记忆，让后续对话主动使用 Flutter Pilot 截图、排查接口和验证页面。
+        </p>
+        <details>
+          <summary>预览完整提示词与模板</summary>
+          <textarea
+            aria-label="初始化提示词全文"
+            readOnly
+            rows={9}
+            value={memoryPrompt}
+            style={{ width: '100%', boxSizing: 'border-box' }}
+          />
+        </details>
+      </section>
       <section className="card" aria-label="MCP 服务">
         <div className="mcp-heading">
           <div>

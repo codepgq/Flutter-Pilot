@@ -36,6 +36,7 @@ const options = [
   },
   {
     entryPoints: ['webview/main.tsx'],
+    loader: { '.md': 'text' },
     outfile: 'dist/webview.js',
     bundle: true,
     platform: 'browser',

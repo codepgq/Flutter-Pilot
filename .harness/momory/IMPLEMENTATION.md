@@ -749,3 +749,7 @@ Vitest 1056 项、工作台 32 项、Flutter 示例 7 项通过。类型、格�
 ## Flutter Pilot 0.0.44 · 2026-12-17
 
 合入 main 工作区的 Web 批次默认截图、HTML 报告和说明。默认 case_end，显式 false 关闭，Flutter 沿用原截图设置。补充报告统计、逐例视图及失败日志链接回归。类型、格式、构建、207 项 Vitest、3 项工作台与浏览器隔离测试及托管 Chromium 批次联调通过。安装与推送核对记录见本地 artifacts/remote-0.0.44.json。
+
+## 0.0.45 · 2026-12-17
+
+main 工作台 MCP 新增 Cursor 项目记忆预览、复制与随包指南。类型检查、扩展和 MCP 传输测试、项目文档同步测试、MCP 工作台测试通过。Cursor CLI 安装并比对 VSIX、构建、模板及随包文档。未重载 IDE；真实剪贴板和新对话调用未验收。
