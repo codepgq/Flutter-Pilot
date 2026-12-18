@@ -248,3 +248,101 @@ test('migration diagnostics survive a broken legacy document and recover after A
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test('standalone report filters repeated cases and retains failure diagnostics after compaction', async ({
+  page,
+}) => {
+  const { summarizeDebugCaseForHtml, debugReportScriptHash } = await import('../../src/testing/debug-report');
+  const batch = {
+    status: 'failed',
+    startedAt: 1,
+    coldStarts: 1,
+    suiteId: 'Trade',
+    cases: [
+      {
+        testId: 'OTC-001',
+        status: 'passed',
+        run: { name: '首次进入', status: 'passed', durationMs: 2100, steps: [], assertions: [] },
+      },
+      {
+        testId: 'OTC-001',
+        status: 'failed',
+        performance: { initializeMs: 824, probeMs: 145 },
+        run: {
+          name: '再次进入',
+          status: 'failed',
+          startedAt: 100,
+          finishedAt: 6500,
+          durationMs: 6400,
+          inputs: { password: 'omit-input' },
+          failure: { code: 'WAIT_TIMEOUT', message: '控件等待超时' },
+          steps: [
+            {
+              startedAt: 120,
+              path: 'home/list',
+              tool: 'wait_for_widget',
+              status: 'failed',
+              failure: {
+                code: 'TIMEOUT',
+                message: '<img src=x onerror=alert(1)>',
+                diagnostics: {
+                  selector: { key: 'holdings.list' },
+                  condition: 'visible',
+                  timeoutMs: 5000,
+                  attempts: 4,
+                  lastObservation: { code: 'NOT_FOUND', visible: false },
+                },
+              },
+            },
+          ],
+          assertions: [
+            {
+              id: 'asset-check',
+              kind: 'ui',
+              status: 'failed',
+              finishedAt: 5300,
+              message: '列表不可见',
+              observation: { actual: 'omit-value' },
+            },
+          ],
+        },
+      },
+      { testId: 'OTC-003', status: 'skipped', skippedReason: '执行中断' },
+    ],
+  } as unknown as DebugBatchReport;
+  batch.cases = batch.cases.map(summarizeDebugCaseForHtml).map(summarizeDebugCaseForHtml);
+  const html = renderDebugReport(batch);
+  expect(html).not.toMatch(/omit-input|omit-value/);
+  await page.setContent(
+    html.replace(
+      '<head>',
+      "<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src " +
+        debugReportScriptHash +
+        '">',
+    ),
+  );
+  const detail = page.locator('article:visible');
+  await expect(detail).toContainText('再次进入');
+  await expect(detail.locator('.reason')).toContainText('visible=false');
+  await expect(detail.locator('img')).toHaveCount(0);
+  const search = page.getByRole('searchbox');
+  await search.fill('HOLDINGS.LIST');
+  await expect(detail.locator('mark')).toHaveText('holdings.list');
+  await search.fill('asset-check');
+  await expect(detail.locator('.timeline mark')).toHaveText('asset-check');
+  await page.getByLabel('用例状态').selectOption('passed');
+  await expect(page.locator('#empty')).toBeVisible();
+  await page.getByRole('button', { name: '清除筛选' }).click();
+  await expect(detail).toContainText('首次进入');
+  await page.getByLabel('排序').selectOption('desc');
+  await expect(page.locator('.case-nav button').first()).toContainText('再次进入');
+  await page.getByLabel('耗时筛选').selectOption('5000');
+  await expect(page.locator('.case-nav button:visible')).toHaveCount(1);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.getByText('耗时明细').click();
+  await expect(detail.getByText('824 ms')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.getByRole('button', { name: '清除筛选' }).click();
+  await page.locator('.case-nav button').last().click();
+  await expect(detail).toContainText('执行中断');
+});

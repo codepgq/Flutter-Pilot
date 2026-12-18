@@ -82,6 +82,7 @@ export interface TestHost extends WorkflowHost {
   ): Promise<void | { commandMs: number; readyMs: number }>;
 }
 export interface TestAssertionResult {
+  finishedAt?: number;
   id: string;
   kind: 'http' | 'ws' | 'ui' | 'uiGroup';
   status: 'pending' | 'passed' | 'failed';
@@ -112,6 +113,7 @@ export interface TestRun {
   steps: WorkflowStepResult[];
   assertions: TestAssertionResult[];
   events: Array<{
+    finishedAt?: number;
     id: string;
     status: 'pending' | 'dispatching' | 'sent' | 'failed' | 'uncertain' | 'skipped';
     connectionId?: string;
@@ -888,6 +890,7 @@ export class TestController {
         result.status = 'uncertain';
         throw new TestError('WS_INJECTION_UNCONFIRMED', 'WS 事件投递结果未确认，不自动重试。', true);
       } finally {
+        result.finishedAt = Date.now();
         this.changed();
       }
     }
@@ -946,6 +949,7 @@ export class TestController {
           ) {
             active.countStarted.set(raw.id, performance.now());
             record.status = 'passed';
+            record.finishedAt = Date.now();
             continue;
           }
           const entry = matches[0];
@@ -1025,6 +1029,7 @@ export class TestController {
             ]),
           );
           record.status = 'passed';
+          record.finishedAt = Date.now();
           record.evidence = {
             httpId: active.clean(entry.id),
             ruleId: active.clean(entry.requestRuleId ?? entry.responseRuleId ?? ''),
@@ -1037,6 +1042,7 @@ export class TestController {
           this.changed();
         } catch (error) {
           record.status = 'failed';
+          record.finishedAt = Date.now();
           record.message = active.clean(errorMessage(error)).slice(0, 1024);
           throw error;
         }
@@ -1062,11 +1068,13 @@ export class TestController {
           );
           if (matches.length > 1) {
             record.status = 'failed';
+            record.finishedAt = Date.now();
             throw new TestError('AMBIGUOUS_WS', '本轮有多条 WS 消息符合条件，请关联唯一订单标识。');
           }
           if (record.status === 'passed') continue;
           if (matches[0]) {
             record.status = 'passed';
+            record.finishedAt = Date.now();
             record.evidence = {
               wsId: active.clean(matches[0].id),
               connectionId: active.clean(matches[0].connectionId),
@@ -1076,6 +1084,7 @@ export class TestController {
             performance.now() >= (active.assertionDeadlines.get(raw.id) ?? started + (raw.timeoutMs ?? 30000))
           ) {
             record.status = 'failed';
+            record.finishedAt = Date.now();
             throw new TestError('ASSERTION_TIMEOUT', '未观察到本轮关联的 WS 消息。');
           }
         }
@@ -1110,6 +1119,7 @@ export class TestController {
           record.evidence = { ...record.evidence, count };
           if (!valid) {
             record.status = 'failed';
+            record.finishedAt = Date.now();
             record.message = `HTTP 请求次数不符合预期（实际 ${count}）。`;
             throw new TestError('ASSERTION_FAILED', record.message);
           }
@@ -1254,6 +1264,7 @@ export class TestController {
           stableSince ??= performance.now();
           if (performance.now() - stableSince >= stable) {
             record.status = 'passed';
+            record.finishedAt = Date.now();
             this.changed();
             await this.screenshotEvidence(active.run, record, active.controller.signal);
             return;
@@ -1268,6 +1279,7 @@ export class TestController {
       throw new TestError('ASSERTION_TIMEOUT', 'UI 状态未在观察窗口内满足预期。');
     } catch (error) {
       record.status = 'failed';
+      record.finishedAt = Date.now();
       record.message = active.clean(errorMessage(error)).slice(0, 1024);
       throw error;
     }
@@ -1359,6 +1371,7 @@ export class TestController {
           stableSince ??= performance.now();
           if (performance.now() - stableSince >= stableForMs) {
             record.status = 'passed';
+            record.finishedAt = Date.now();
             record.evidence = {
               snapshotId: active.clean(String(result.snapshotId ?? '')),
               ancestorKey:
@@ -1377,6 +1390,7 @@ export class TestController {
       throw new TestError('ASSERTION_TIMEOUT', `组合 UI 断言超时；最后状态：${lastObservation}。`);
     } catch (error) {
       record.status = 'failed';
+      record.finishedAt = Date.now();
       record.message = active.clean(errorMessage(error)).slice(0, 1024);
       throw error;
     }

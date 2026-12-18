@@ -1,3 +1,4 @@
+import { reportControls, reportScript, reportStyles } from './debug-report-view';
 import { formatDuration } from './quick-modes';
 import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
@@ -55,7 +56,38 @@ export function summarizeDebugCase(item: DebugCaseReport): DebugCaseReport {
 
 // HTML needs checkpoint receipts even when the JSON index keeps only counts.
 export function summarizeDebugCaseForHtml(item: DebugCaseReport): DebugCaseReport {
-  return { ...summarizeDebugCase(item), screenshots: item.screenshots };
+  const summary = summarizeDebugCase(item);
+  // Keep only structural events and already sanitised diagnostics. The JSON index
+  // still goes through summarizeDebugCase, including after repeated compaction.
+  if (summary.run && item.run) {
+    summary.run.steps = (item.run.steps ?? []).map(
+      ({ id, sceneId, actionId, path, tool, status, target, startedAt, durationMs, failure }) => ({
+        id,
+        sceneId,
+        actionId,
+        path,
+        tool,
+        status,
+        target,
+        startedAt,
+        durationMs,
+        failure,
+      }),
+    );
+    summary.run.assertions = (item.run.assertions ?? []).map(({ id, kind, status, message, finishedAt }) => ({
+      id,
+      kind,
+      status,
+      message,
+      finishedAt,
+    }));
+    summary.run.events = (item.run.events ?? []).map(({ id, status, finishedAt }) => ({
+      id,
+      status,
+      finishedAt,
+    }));
+  }
+  return { ...summary, screenshots: item.screenshots };
 }
 
 export function summarizeDebugBatch(batch: DebugBatchReport, activeIndex?: number): DebugBatchReport {
@@ -100,6 +132,10 @@ export const escaped = (value: string) =>
   );
 
 const statusText: Record<string, string> = {
+  completed: '完成',
+  pending: '等待中',
+  dispatching: '投递中',
+  sent: '已投递',
   running: '运行中',
   passed: '通过',
   failed: '未通过',
@@ -290,7 +326,114 @@ export const galleryStyles = `
 .pager:not([hidden]){display:flex;align-items:center;gap:10px;max-width:88vw}
 .pager output{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:55vw}
 `;
-export const debugReportScriptHash = `'sha256-${createHash('sha256').update(previewScript).digest('base64')}'`;
+export const debugReportScriptHash = [previewScript, reportScript]
+  .map((script) => `'sha256-${createHash('sha256').update(script).digest('base64')}'`)
+  .join(' ');
+
+function timing(rows: Array<[string, number | undefined]>, label: string) {
+  const available = rows.filter(
+    (row): row is [string, number] => row[1] !== undefined && Number.isFinite(row[1]),
+  );
+  if (!available.length) return '';
+  const max = Math.max(1, ...available.map(([, ms]) => ms));
+  return `<details class="timing"><summary>${label}</summary>${available.map(([name, ms]) => `<div class="metric"><span>${name}</span><span class="track"><i style="width:${(100 * ms) / max}%"></i></span><b>${formatDuration(ms)}</b></div>`).join('')}<small>横条按最长分项缩放，重叠耗时不相加。</small></details>`;
+}
+function caseTiming(item: DebugCaseReport) {
+  const p = item.performance;
+  return p
+    ? timing(
+        [
+          ['热重启', p.restartMs],
+          ['初始化', p.initializeMs],
+          ['首个 UI 请求', p.firstUiMs],
+          ['首次输入', p.firstInputMs],
+          ['UI 预热（并行）', p.probeMs],
+          ['截图（累计）', p.screenshotsMs],
+          ['恢复', p.restoreMs],
+          ['起点验证', p.verifyMs],
+        ],
+        '耗时明细',
+      )
+    : '';
+}
+const clock = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+  fractionalSecondDigits: 3,
+});
+function diagnostics(item: DebugCaseReport) {
+  const run = item.run;
+  const problem = ['failed', 'error', 'uncertain'].includes(item.status);
+  const messages = new Set<string>();
+  const events: { at?: number; status: string; title: string; detail?: string; ms?: number }[] = [];
+  if (item.skippedReason) messages.add(item.skippedReason);
+  if (run) {
+    if (run.failure) messages.add(`${run.failure.code} · ${run.failure.message}`);
+    for (const [index, step] of (run.steps ?? []).entries()) {
+      if (step.status === 'pending' || step.status === 'skipped') continue;
+      const title = `第 ${index + 1} 步 · ${step.tool} · ${step.path}${step.target ? ' · ' + step.target : ''}`;
+      const detail = step.failure ? `${step.failure.code} · ${step.failure.message}` : undefined;
+      if (step.failure || ['failed', 'uncertain'].includes(step.status)) {
+        messages.add(title);
+        if (detail) messages.add(detail);
+        const d = step.failure?.diagnostics;
+        if (d) {
+          const key = d.selector.key ?? d.selector.testId;
+          const last = d.lastObservation;
+          messages.add(
+            [
+              key === undefined ? '' : `Key: ${key}`,
+              `条件 ${d.condition}`,
+              `超时 ${formatDuration(d.timeoutMs)}`,
+              `检查 ${d.attempts} 次`,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          );
+          messages.add(
+            '最后观测：' +
+              [
+                last.code,
+                last.message,
+                ...Object.entries(last)
+                  .filter(([, v]) => typeof v === 'boolean')
+                  .map(([k, v]) => `${k}=${v}`),
+              ]
+                .filter(Boolean)
+                .join(' · '),
+          );
+        }
+      }
+      events.push({ at: step.startedAt, status: step.status, title, detail, ms: step.durationMs });
+    }
+    for (const check of run.assertions ?? []) {
+      if (check.status === 'pending') continue;
+      const title = `${check.kind.toUpperCase()} 断言 · ${check.id}`;
+      if (check.status === 'failed') messages.add([title, check.message].filter(Boolean).join(' · '));
+      events.push({ at: check.finishedAt, status: check.status, title, detail: check.message });
+    }
+    for (const event of run.events ?? []) {
+      if (event.status === 'pending' || event.status === 'skipped') continue;
+      events.push({ at: event.finishedAt, status: event.status, title: `WS 事件 · ${event.id}` });
+    }
+    if (run.cleanup?.status === 'failed') messages.add(`清理失败 · ${run.cleanup.message ?? '未记录原因'}`);
+    if (problem && !messages.size) messages.add(run.message || '没有记录具体失败原因');
+  }
+  if (problem && !messages.size) messages.add('未取得用例运行记录，请查看批次错误及清理状态。');
+  events.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  if (run?.startedAt !== undefined)
+    events.unshift({ at: run.startedAt, title: '开始执行', status: 'running' });
+  if (run?.finishedAt !== undefined)
+    events.push({
+      at: run.finishedAt,
+      title: `执行结束${run.cleanup ? ' · 清理' + (statusText[run.cleanup.status] ?? run.cleanup.status) : ''}`,
+      status: run.status,
+    });
+  return `${messages.size ? `<section class="diagnosis ${problem ? 'problem' : ''}"><div class="row"><strong>${item.status === 'skipped' ? '未执行原因' : item.status === 'uncertain' ? '结果待确认' : item.status === 'cancelled' ? '取消原因' : '失败原因'}</strong><button type="button" data-copy hidden>复制诊断</button></div><div class="reason">${[...messages].map(escaped).join('\n')}</div></section>` : ''}
+    ${events.length ? `<h3>执行时间线 <small>脱敏日志</small></h3><ol class="timeline">${events.map((e) => `<li class="event-${escaped(e.status)}"><time>${e.at === undefined ? '时间未记录' : clock.format(e.at)}</time><div><strong>${escaped(e.title)}</strong> <span>${escaped(statusText[e.status] ?? e.status)}${e.ms === undefined ? '' : ' · ' + formatDuration(e.ms)}</span>${e.detail ? `<div>${escaped(e.detail)}</div>` : ''}</div></li>`).join('')}</ol>` : ''}`;
+}
 
 /** The same standalone report works on disk and from the project-specific local server. */
 export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
@@ -406,7 +549,8 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
   }
   .cases {
     display: grid;
-    grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr));
+    min-width: 0;
+    grid-template-columns: minmax(0,1fr);
     gap: 14px;
     margin-top: 16px;
     align-items: start;
@@ -464,28 +608,42 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
   .muted {
     color: var(--muted);
   }
+  ${reportStyles}
   </style></head><body><main><header><p class="brand">FLUTTER PILOT / ${web ? 'WEB / ' : ''}${title}</p><h1>${escaped(focus?.run?.name ?? focus?.testId ?? batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(focus?.status ?? batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 批次清理${cleanup}${batch.finishedAt === undefined ? '' : ' · 批次总耗时 ' + formatDuration(batch.finishedAt - batch.startedAt)}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
-  ${batch.startup ? `<p>批次校验 ${formatDuration(batch.startup.validationMs)} · 设备与环境 ${formatMetric(batch.startup.deviceMs)} · Flutter 启动 ${formatMetric(batch.startup.launchMs)} · VM 连接 ${formatMetric(batch.startup.connectMs)} · 接入后准备 ${formatMetric(batch.startup.setupMs)}</p>` : ''}
-  ${durations.length > 1 ? `<p>单例平均 ${formatMetric(average)} · P95 ${formatMetric(p95)} · 最慢 ${formatMetric(slowest)}</p>` : ''}
+  ${(batch.cleanupFailures ?? []).map((message) => `<p class="problem">${escaped(message)}</p>`).join('')}
+  ${
+    batch.startup
+      ? timing(
+          [
+            ['批次校验', batch.startup.validationMs],
+            ['设备与环境', batch.startup.deviceMs],
+            ['Flutter 启动', batch.startup.launchMs],
+            ['VM 连接', batch.startup.connectMs],
+            ['接入后准备', batch.startup.setupMs],
+          ],
+          '批次启动耗时',
+        )
+      : ''
+  }
+  ${durations.length > 1 ? `<div class="row metrics"><span>单例平均 <b>${formatMetric(average)}</b></span><span>P95 <b>${formatMetric(p95)}</b></span><span>最慢 <b>${formatMetric(slowest)}</b></span></div>` : ''}
   <div class="stats"><div class="stat"><strong>${passed}/${cases.length}</strong><span>用例通过</span></div><div class="stat">${web ? `<strong>${failed} / ${uncertain}</strong><span>失败 / 待确认</span>` : `<strong>${batch.coldStarts}</strong><span>批次 App 冷启动</span>`}</div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
   <nav class="row links" aria-label="批次文件">${focus ? '<a href="report.html">批次报告</a>' : ''}<a href="batch.json">批次 JSON</a><a href="definition.json">脱敏定义快照</a></nav>
   ${batch.environment ? `<details><summary>设备、SDK 和构建标识</summary><pre>${escaped(JSON.stringify(batch.environment, null, 2))}</pre></details>` : ''}
+  ${!focus && cases.length ? reportControls : ''}
+  <div class="workspace">${!focus && cases.length ? `<nav hidden class="case-nav" aria-label="用例导航">${cases.map(({ item, number }) => `<button type="button" data-index="${number}" data-status="${escaped(item.status)}" data-ms="${item.run?.durationMs ?? ''}" aria-controls="case-${number}"><span class="row"><small>#${number} · ${escaped(item.suiteId ?? batch.suiteId ?? item.testId)}</small>${statusBadge(item.status)}</span><strong>${escaped(item.run?.name ?? item.testId)}</strong><small>${escaped(item.testId)}${item.run?.durationMs === undefined ? '' : ' · ' + formatDuration(item.run.durationMs)}</small></button>`).join('')}</nav>` : ''}
   <div class="cases">${cases
     .map(({ item, number }) => {
       const gallery = screenshotGallery(item.screenshots, number, web);
-      return `<article><div class="row"><h2>${escaped(item.run?.name ?? item.testId)}</h2>${statusBadge(item.status)}${item.run?.durationMs === undefined ? '' : '<span>用例耗时 ' + formatDuration(item.run.durationMs) + '</span>'}</div>
-    ${web ? `<small>${escaped(item.testId)}</small>` : ''}
-    ${item.performance ? `<p>热重启 ${formatMetric(item.performance.restartMs)} · 初始化 ${formatMetric(item.performance.initializeMs)} · 首个 UI 操作 ${formatMetric(item.performance.firstUiMs)} · 首次输入 ${formatMetric(item.performance.firstInputMs)} · UI 预热（并行）${formatMetric(item.performance.probeMs)} · 截图（累计）${formatMetric(item.performance.screenshotsMs)}</p>` : ''}
-    ${item.isolationMode ? `<p>隔离 ${item.isolationMode} · 恢复 ${formatMetric(item.performance?.restoreMs)} · 起点验证 ${formatMetric(item.performance?.verifyMs)}</p>` : ''}
-    ${item.run?.steps?.length ? `<details><summary>步骤耗时</summary><ol>${item.run.steps.map((step) => `<li>${escaped(step.path)} · ${escaped(step.tool)} · ${step.durationMs === undefined ? '—' : formatDuration(step.durationMs)}</li>`).join('')}</ol></details>` : ''}
-    ${item.run?.failure ? `<p>${escaped(item.run.failure.code)} · ${escaped(item.run.failure.message)}</p>` : ''}
+      return `<article id="case-${number}"><div class="row"><small>#${number} · ${escaped(item.suiteId ?? batch.suiteId ?? '')} / ${escaped(item.testId)}</small>${statusBadge(item.status)}</div><h2>${escaped(item.run?.name ?? item.testId)}</h2>
+      <div class="row">${item.run?.durationMs === undefined ? '' : '<span class="duration">用例耗时 <b>' + formatDuration(item.run.durationMs) + '</b></span>'}${item.isolationMode ? `<small>隔离 ${escaped(item.isolationMode)}</small>` : ''}</div>
+      ${diagnostics(item)}${caseTiming(item)}
     <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : item.screenshotCount ? `<p class="muted">共 ${item.screenshotCount} 张，打开逐例 HTML 查看。</p>` : item.status === 'skipped' ? '<p class="muted">用例未执行，未采集截图。</p>' : '<p class="muted">本例没有保存截图。</p>'}
     ${item.skippedScreenshots ? `<p class="muted">超过单例截图上限，省略 ${item.skippedScreenshots} 个检查点。</p>` : ''}
     ${item.run || item.skippedReason ? `<nav class="row links" aria-label="逐例文件">${focus ? '' : `<a href="${number}.html">逐例 HTML</a>`}<a href="${number}.json">逐例 JSON</a>${web && !item.failureTrace ? '' : `<a href="${number}.jsonl">日志</a>`}${item.http ? `<a href="${number}.evidence.json">网络证据</a>` : ''}</nav>` : ''}
     ${focus ? `<details><summary>逐例记录</summary><pre>${escaped(JSON.stringify(item, null, 2))}</pre></details>` : ''}</article>`;
     })
-    .join('')}</div>
-  </main>${screenshots ? galleryDialog : ''}</body></html>`;
+    .join('')}</div></div>
+  </main>${screenshots ? galleryDialog : ''}<script>${reportScript}</script></body></html>`;
 }
 
 function formatMetric(ms?: number) {

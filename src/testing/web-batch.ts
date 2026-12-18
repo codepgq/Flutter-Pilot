@@ -216,9 +216,17 @@ export async function executeWebBatch(
                 // Only structural events are exportable. Raw Playwright traces may contain DOM, URLs and bodies.
                 const entries = [
                   { event: 'start', at: run.startedAt, generation: target.generation },
-                  ...run.steps.map((step, index) => ({ event: 'step', index, status: step.status })),
+                  ...run.steps.map((step, index) => ({
+                    event: 'step',
+                    index,
+                    status: step.status,
+                    at: step.startedAt,
+                    durationMs: step.durationMs,
+                    code: step.failure?.code,
+                  })),
                   ...run.assertions.map((check, index) => ({
                     event: 'assertion',
+                    at: check.finishedAt,
                     index,
                     kind: check.kind,
                     status: check.status,
@@ -227,6 +235,7 @@ export async function executeWebBatch(
                   })),
                   {
                     event: 'terminal',
+                    code: run.failure?.code,
                     at: run.finishedAt,
                     status: run.status,
                     cleanup: run.cleanup.status,

@@ -1758,9 +1758,26 @@ export async function runDebugSuite(options: {
       runId: run.runId,
       generation,
       status: run.status,
-      step: [...run.steps].reverse().find((step) => step.status !== 'pending')?.path,
+      step: [...run.steps].reverse().find((step) => step.startedAt !== undefined || step.failure)?.path,
       assertions: run.assertions.map(({ id, status }) => ({ id, status })),
       failure: run.failure?.code,
+      ...(run.status !== 'running' && run.failure
+        ? {
+            reason: run.failure.message,
+            failedSteps: run.steps
+              .filter((step) => step.failure)
+              .map(({ path, tool, failure }) => ({
+                path,
+                tool,
+                code: failure?.code,
+                message: failure?.message,
+              })),
+            failedAssertions: run.assertions
+              .filter((check) => check.status === 'failed')
+              .map(({ id, kind, message }) => ({ id, kind, message })),
+            cleanup: run.cleanup,
+          }
+        : {}),
       screenshots: item.screenshots?.map(({ file, status }) => ({ file, status })),
     });
     writes = writes
