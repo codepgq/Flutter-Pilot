@@ -1,3 +1,4 @@
+import { matchingOutboundPeers } from './testing/ws-selector';
 import { quickMode, type QuickMode, type QuickPlans } from './testing/quick-modes';
 import { quickGroups, quickTimeline, saveBusinessSuites } from './testing/quick-test';
 import { readText as readProjectText } from './scene-files';
@@ -919,9 +920,10 @@ class Workbench {
       baseline: () => this.testObserver.baseline(),
       http: (baseline) => this.testObserver.http(baseline),
       ws: (baseline) => this.testObserver.ws(baseline),
-      injectWs: async (url, text, signal) => {
+      supportsWsOutboundSelector: true,
+      injectWs: async (url, text, signal, _key, pattern, baseline) => {
         const target = this.runtimeTarget('vm');
-        const connectionId = await this.resolveTestSocket(url, signal);
+        const connectionId = await this.resolveTestSocket(url, signal, pattern, baseline);
         this.assertRuntimeCurrent(target);
         await this.vm.websocket.push(connectionId, text, signal);
         this.assertRuntimeCurrent(target);
@@ -2296,7 +2298,12 @@ class Workbench {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
-  private async resolveTestSocket(url: string, signal: AbortSignal): Promise<string> {
+  private async resolveTestSocket(
+    url: string,
+    signal: AbortSignal,
+    pattern?: string,
+    baseline?: import('./testing/controller').NetworkBaseline,
+  ): Promise<string> {
     const target = this.runtimeTarget('vm');
     const deadline = Date.now() + 10000;
     while (true) {
@@ -2304,9 +2311,19 @@ class Workbench {
       signal.throwIfAborted();
       if (this.vm.state.status !== 'connected')
         throw new McpToolError('VM_DISCONNECTED', '等待事件目标时 VM 已断开。');
+      if (pattern && !baseline) throw new McpToolError('WS_CONNECTION_NOT_READY', '缺少本轮 WS 观察基线。');
+      const ids =
+        pattern && baseline
+          ? matchingOutboundPeers(await this.testObserver.ws(baseline), pattern)
+          : undefined;
+      this.assertRuntimeCurrent(target);
+      signal.throwIfAborted();
       const matches = this.vm.websocket.state.connections.filter(
         (connection) =>
-          connection.status === 'open' && connection.capture === 'attached' && connection.url === url,
+          connection.status === 'open' &&
+          connection.capture === 'attached' &&
+          connection.url === url &&
+          (!ids || ids.has(connection.id)),
       );
       if (matches.length > 1)
         throw new McpToolError('AMBIGUOUS_WS_CONNECTION', '事件 URL 匹配多个在线连接，未投递事件。');

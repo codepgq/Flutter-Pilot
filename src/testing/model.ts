@@ -219,6 +219,7 @@ const test = z
             after: name,
             url: text,
             connectionKey: name.optional(),
+            outboundContains: z.string().trim().min(1).max(512).optional(),
             text: z.string().max(256 * 1024),
           })
           .strict(),

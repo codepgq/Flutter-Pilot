@@ -68,11 +68,14 @@ export interface TestHost extends WorkflowHost {
   http(baseline: NetworkBaseline): Promise<HistoryEntry[]>;
   ws(baseline: NetworkBaseline): Promise<Array<WsMessage & { url?: string }>>;
   supportsWsConnectionKey?: boolean;
+  supportsWsOutboundSelector?: boolean;
   injectWs(
     url: string,
     text: string,
     signal: AbortSignal,
     connectionKey?: string,
+    outboundContains?: string,
+    observation?: NetworkBaseline,
   ): Promise<{ connectionId: string }>;
   clock?(): Promise<number>;
   runtime?(
@@ -520,6 +523,8 @@ export class TestController {
             available.add(key);
         }
       }
+      if (event.outboundContains && (!this.host.supportsWsOutboundSelector || event.connectionKey))
+        throw new TestError('INVALID_TEST', 'outboundContains 仅支持普通 VM，不能与 connectionKey 同用。');
       if (event.connectionKey && !this.host.supportsWsConnectionKey)
         throw new TestError('INVALID_TEST', 'connectionKey 仅支持独立严格 Mock WS。');
       validateTemplates(event.url, availableInputs, available);
@@ -878,6 +883,8 @@ export class TestController {
           text,
           active.controller.signal,
           event.connectionKey,
+          event.outboundContains,
+          active.baseline,
         );
         check(active);
         result.status = 'sent';
