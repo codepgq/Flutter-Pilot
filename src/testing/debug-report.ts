@@ -83,6 +83,7 @@ export interface DebugScreenshot {
   at: number;
   generation?: number;
   assertionId?: string;
+  sharedCheckpoints?: Array<Pick<DebugScreenshot, 'at' | 'assertionId' | 'snapshotId'>>;
   snapshotId?: string;
   step?: string;
   failureCode?: string;
@@ -122,7 +123,7 @@ export function screenshotGallery(
       ? [
           {
             src: url(shot.file),
-            title: shot.assertionId ?? (shot.checkpoint === 'failure' ? '失败现场' : '用例结束'),
+            title: checkpointLabel(shot) ?? (shot.checkpoint === 'failure' ? '失败现场' : '用例结束'),
             shot,
           },
         ]
@@ -145,8 +146,17 @@ export function screenshotGallery(
       : reasons)
   );
 }
+function checkpointLabel(shot: DebugScreenshot) {
+  return (
+    [shot.assertionId, ...(shot.sharedCheckpoints ?? []).map((c) => c.assertionId)]
+      .filter(Boolean)
+      .join(' · ') || undefined
+  );
+}
+
 function evidenceCard(screenshot: DebugScreenshot, web: boolean, images: { src: string; title: string }[]) {
-  const label = screenshot.assertionId ?? (screenshot.checkpoint === 'failure' ? '失败现场' : '用例结束');
+  const label =
+    checkpointLabel(screenshot) ?? (screenshot.checkpoint === 'failure' ? '失败现场' : '用例结束');
   const detail = [
     screenshot.generation && `代次 ${screenshot.generation}`,
     screenshot.step,

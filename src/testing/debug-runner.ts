@@ -1192,6 +1192,8 @@ export async function runDebugSuite(options: {
     }
     return batch;
   }
+  // Compare only adjacent successful checkpoints in the same case and runtime.
+  const screenDigests = new WeakMap<DebugScreenshot, string>();
   let reportScreenshots: ReturnType<typeof flutterScreenshotPolicy> = false;
   let batchWrites = Promise.resolve();
   const compactReports = cases.length > 100;
@@ -1808,6 +1810,7 @@ export async function runDebugSuite(options: {
               return;
             if (signal.aborted) return;
             item.screenshots ??= [];
+            let merged = false;
             const captureStart = performance.now();
             const receipt: DebugScreenshot = {
               status: 'unavailable',
@@ -1849,6 +1852,26 @@ export async function runDebugSuite(options: {
                 receipt.reason = 'REPORT_LIMIT';
                 return;
               }
+              if (assertion && !run.failure) {
+                const digest = createHash('sha256').update(png).digest('hex');
+                const previous = item.screenshots.at(-1);
+                if (
+                  previous?.status === 'saved' &&
+                  previous.checkpoint === 'assertion' &&
+                  previous.runId === receipt.runId &&
+                  previous.generation === receipt.generation &&
+                  screenDigests.get(previous) === digest
+                ) {
+                  (previous.sharedCheckpoints ??= []).push({
+                    at: receipt.at,
+                    assertionId: receipt.assertionId,
+                    snapshotId: receipt.snapshotId,
+                  });
+                  merged = true;
+                  return;
+                }
+                screenDigests.set(receipt, digest);
+              }
               const file = `${index + 1}.screen-${item.screenshots.length + 1}.png`;
               await writeFile(join(dir, file), png, { mode: 0o600, flag: 'wx' });
               Object.assign(receipt, { status: 'saved', file, width: result.width, height: result.height });
@@ -1858,7 +1881,7 @@ export async function runDebugSuite(options: {
               const metrics = item.performance!;
               metrics.screenshotsMs =
                 (metrics.screenshotsMs ?? 0) + Math.round(performance.now() - captureStart);
-              item.screenshots.push(receipt);
+              if (!merged) item.screenshots.push(receipt);
               changed();
             }
           }

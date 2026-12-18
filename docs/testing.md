@@ -278,7 +278,7 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 
 **报告边界：** 默认省略断言实际值、原始正文和认证头；项目显式设置 `reportAssertionValues:true` 可保留选中断言的有限标量，已知秘密和敏感字段仍脱敏。`definition.json` 保留 Git 基准（若存在）、定义引用和冻结配置哈希，不复制原始夹具或秘密。可在独立 checkout 恢复该 Git 基准和合法的宿主夹具，然后运行 `node dist/pilot-debug.mjs verify-definition <批次 ID> --project <恢复目录> --reports <原报告目录>`。只有 `matches:true` 才说明套件、用例和本次选中的 Scene 与历史报告一致。未提交文件不一定能从 Git 恢复；定义校验不等于 App 源码、编译环境或二进制相同。平台实测只证明示例和指定模拟器，不代表真实资金、认证后端或整个设备零外发。
 
-在 `.flutter-pilot/tests/index.json` 的 `launch` 中或旧版 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true` 可保存 Flutter 页面截图。运行器在 UI 断言通过时采集，失败时尝试保存清理前现场。没有保存 UI 检查点截图的通过用例会补拍结束画面。每例最多五个断言截图，另留一个位置记录失败或结束画面。批次总报告和逐例 HTML 均直接展示截图，同一用例只显示一张封面，多图时右上角显示总数。点击封面或角标可在弹窗中使用按钮或左右方向键翻图。采集失败时显示原因，未执行的用例单独标明。分享报告请保留同目录的 PNG 文件，逐例 JSON 记录检查点、启动代次和采集结果。截图包含页面上可见的内容，适用于使用合成数据的测试。截图发生在检查点之后，截图结果独立于业务断言。
+在 `.flutter-pilot/tests/index.json` 的 `launch` 中或旧版 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true` 可保存 Flutter 页面截图。运行器在 UI 断言通过时采集，同一用例、同一代次连续相同的 PNG 只保存一张，其余断言编号、时间及快照引用记录在 `sharedCheckpoints`。画面变化后返回原页仍保留截图。失败时尝试保存清理前现场。没有保存 UI 检查点截图的通过用例会补拍结束画面。每例最多五个断言截图，另留一个位置记录失败或结束画面。批次总报告和逐例 HTML 均直接展示截图，同一用例只显示一张封面，多图时右上角显示总数。点击封面或角标可在弹窗中使用按钮或左右方向键翻图。采集失败时显示原因，未执行的用例单独标明。分享报告请保留同目录的 PNG 文件，逐例 JSON 记录检查点、启动代次和采集结果。截图包含页面上可见的内容，适用于使用合成数据的测试。截图发生在检查点之后，截图结果独立于业务断言。
 
 `reportScreenshots` 也支持 `"case_end"`（每例清理前拍摄一次）和 `"failure"`（仅失败现场）。Flutter 独立批次默认保存未遮盖的检查点截图。批次所用 Scene 中有动作输入声明 `secret:true` 时，整批禁用截图，即使显式开启也不会保存。其他敏感页面请在升级前将 `launch.reportScreenshots` 设为 `false`。单张 PNG 校验尺寸和 CRC 后直接保存，多分段长图仍拼接。
 
