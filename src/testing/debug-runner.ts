@@ -1290,6 +1290,7 @@ export async function runDebugSuite(options: {
   };
   let simulatorOwner: { device: string; appId: string; pid: number } | undefined;
   const lastReceipt = new Map<number, string>();
+  let attachEndpoint: string | undefined;
   const offline = config.runtime === 'offline_ui';
   const attached =
     config.runtime === 'vm_mock' ? new AfterAttach(options.resources, config.readyTimeoutMs) : undefined;
@@ -1952,9 +1953,9 @@ export async function runDebugSuite(options: {
       if (attached) {
         const until = AbortSignal.any([currentSignal(), ...(caseSignal ? [caseSignal] : [])]);
         await prepareOffline(runId, until);
-        if (!vm.endpoint) throw new TestError('VM_DISCONNECTED', 'VM 已断开');
+        if (!attachEndpoint) throw new TestError('VM_DISCONNECTED', 'VM 已断开');
         await attached.start(
-          vm.endpoint,
+          attachEndpoint,
           [...layers.flatMap((s) => s.httpRules), ...(mock ? compileTestMock(mock, runId) : [])].filter(
             (r) => r.enabled,
           ),
@@ -2402,6 +2403,7 @@ export async function runDebugSuite(options: {
     batch.startup.launchMs = Math.round(performance.now() - launchStart);
     const connectStart = performance.now();
     await vm.connect(endpoint);
+    attachEndpoint = endpoint;
     await Promise.all([
       vm.call('streamListen', { streamId: 'Extension' }),
       vm.call('streamListen', { streamId: 'Isolate' }),
