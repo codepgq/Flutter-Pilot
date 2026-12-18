@@ -867,8 +867,8 @@ export interface DebugCaseReport {
   skippedReason?: string;
   permissionFixture?: Record<string, 'granted' | 'denied'>;
   systemPermission?: PermissionReceipt;
-  http?: { requests: number; mocked: number; transport: 'loopback-only' };
-  ws?: { connections: number; messages: number; transport: 'loopback-only' };
+  http?: { requests: number; mocked: number; transport: 'loopback-only' | 'after_attach' };
+  ws?: { connections: number; messages: number; transport: 'loopback-only' | 'after_attach' };
   network?: {
     generation: number;
     channels: Array<{
@@ -1628,11 +1628,81 @@ export async function runDebugSuite(options: {
     }
     readyRun = runId;
   };
+  let lastBaseline: import('./network').NetworkBaseline | undefined;
+  const saveNetwork = (
+    records: (import('../model').HistoryEntry & { generation?: unknown; sequence?: unknown })[],
+    wsRecords: (import('../ws/model').WsMessage & { generation?: unknown; sequence?: unknown })[],
+  ) => {
+    return save(
+      join(dir, `${index + 1}.evidence.json`),
+      text({
+        caseRunId: activeRun ?? controller.snapshot.activeRunId,
+        clock: attached ? 'app_ms' : 'runner_monotonic_ms',
+        http: records.map(
+          ({
+            id,
+            method,
+            generation,
+            sequence,
+            mocked,
+            requestRuleId,
+            response,
+            startedAt,
+            duration,
+            error,
+          }) => ({
+            id,
+            method,
+            generation,
+            sequence,
+            mocked,
+            ruleId: requestRuleId,
+            status: response?.status,
+            startedAt,
+            duration,
+            error: attached ? Boolean(error) : error,
+          }),
+        ),
+        ws: wsRecords.map(
+          ({ id, generation, sequence, connectionId, direction, outcome, timestamp, ruleId }) => ({
+            id,
+            generation,
+            sequence,
+            connectionId,
+            direction,
+            outcome,
+            timestamp,
+            ruleId,
+          }),
+        ),
+      }),
+    );
+  };
   const finish = async (runId: string, status?: TestRun['status']) => {
     if (attached) {
       readyRun = undefined;
       try {
-        await attached.close();
+        try {
+          if (lastBaseline) {
+            const records = await attached.observer.http(lastBaseline);
+            const messages = await attached.observer.ws(lastBaseline);
+            const report = currentReport();
+            report.http = {
+              requests: records.length,
+              mocked: records.filter((r) => r.mocked).length,
+              transport: 'after_attach',
+            };
+            report.ws = {
+              connections: new Set(messages.map((m) => m.connectionId)).size,
+              messages: messages.length,
+              transport: 'after_attach',
+            };
+            await saveNetwork(records, messages);
+          }
+        } finally {
+          lastBaseline = undefined;
+          await attached.close();
+        }
       } catch {
         blocked = true;
         throw new TestError('TEARDOWN_UNCONFIRMED', 'VM Mock 清理未确认，停止批次。', true);
@@ -1687,50 +1757,7 @@ export async function runDebugSuite(options: {
       messages: wsRecords.length,
       transport: 'loopback-only',
     };
-    const evidence = save(
-      join(dir, `${index + 1}.evidence.json`),
-      text({
-        caseRunId: activeRun ?? controller.snapshot.activeRunId,
-        clock: 'runner_monotonic_ms',
-        http: records.map(
-          ({
-            id,
-            method,
-            generation,
-            sequence,
-            mocked,
-            requestRuleId,
-            response,
-            startedAt,
-            duration,
-            error,
-          }) => ({
-            id,
-            method,
-            generation,
-            sequence,
-            mocked,
-            ruleId: requestRuleId,
-            status: response?.status,
-            startedAt,
-            duration,
-            error,
-          }),
-        ),
-        ws: wsRecords.map(
-          ({ id, generation, sequence, connectionId, direction, outcome, timestamp, ruleId }) => ({
-            id,
-            generation,
-            sequence,
-            connectionId,
-            direction,
-            outcome,
-            timestamp,
-            ruleId,
-          }),
-        ),
-      }),
-    );
+    const evidence = saveNetwork(records, wsRecords);
     void evidence.catch(() => {});
     if (!isolate) return evidence;
     const result = await bootstrapCall(retain ? 'suspend' : 'finish', {
@@ -2115,7 +2142,9 @@ export async function runDebugSuite(options: {
       return result;
     },
     baseline: async () =>
-      attached ? attached.observer.baseline() : { at: runnerClock(), httpIds: [], wsIds: [] },
+      attached
+        ? (lastBaseline = await attached.observer.baseline())
+        : { at: runnerClock(), httpIds: [], wsIds: [] },
     clock: async () => (attached ? attached.clock() : runnerClock()),
     http: async (baseline) => (attached ? attached.observer.http(baseline) : http.records()),
     ws: async (baseline) => (attached ? attached.observer.ws(baseline) : http.ws.records()),
