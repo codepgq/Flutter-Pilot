@@ -1882,7 +1882,15 @@ export async function runDebugSuite(options: {
         return scene;
       });
       const fail = (failure: TestError) => {
-        blocked = true;
+        // A rejected fixture is local to this case after confirmed teardown and a fresh restart.
+        if (
+          failure.code !== 'missing_mock' ||
+          failure.uncertain ||
+          !options.continueOnError ||
+          cases[index + 1]?.betweenCases !== 'hot_restart'
+        ) {
+          blocked = true;
+        }
         controller.failActive(failure);
       };
       http.plan(

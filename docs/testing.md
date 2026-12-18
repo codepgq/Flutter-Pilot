@@ -368,3 +368,10 @@ macOS 未指定设备时，使用唯一已启动的专用 iOS 模拟器「Flutte
 ## Web HTML 报告
 
 Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用例卡片、步骤耗时、截图预览和 JSON。交付时保留完整批次目录。单独调用 run_test 后需先汇总 get_test_run 的最终记录再导出，关闭页面前逐例采集截图并关联 runId。Web 批次默认按 case_end 保存成功页或失败现场，显式设置 reportScreenshots 为 false 可禁用。敏感输入保护仍生效。
+
+
+### 严格 Mock 批次的截图与续跑
+
+`reportScreenshots: true` 时用例断言、结束或失败检查点可保存截图。启动时尚无可用界面会记录 `UI_UNAVAILABLE`，跳过的用例没有截图。汇总页与逐例 HTML 要和 PNG 保存在同一目录。
+
+`--continue-on-error` 不会放行网络请求。若严格传输拒绝未匹配的 Mock，当前例仍报错；只有结果明确、清理完成且下一例显式使用 `hot_restart` 才可在新代次继续。未确认、取消和隔离异常停止。明确访客的启动夹具应在宿主区分空会话与自动恢复会话，不能靠补发刷新请求构造访客。
