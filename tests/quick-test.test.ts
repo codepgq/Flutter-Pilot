@@ -179,3 +179,31 @@ it('preserves suite fixtures and report offsets when business suites share a bat
   expect(html).toContain('/batch/1.html');
   expect(html).toContain('/batch/2.html');
 });
+
+it('renders only screenshots from the correct merged-suite position', () => {
+  const shot = { status: 'saved', checkpoint: 'assertion', at: 1, runId: 'run' } as const;
+  const html = renderQuickReport(
+    [
+      {
+        suite: 'second',
+        status: 'passed',
+        offset: 2,
+        file: '/tmp/demo/report.html',
+        cases: [{ testId: 'repeat', status: 'passed' }],
+        evidence: [
+          [
+            { ...shot, file: '3.screen-1.png' },
+            { ...shot, file: '3.screen-2.png' },
+            { ...shot, file: '1.screen-1.png' },
+          ],
+        ],
+      },
+    ],
+    [],
+    '',
+  );
+  expect(html).toContain('src="file:///tmp/demo/3.screen-1.png"');
+  expect(html).toContain('共 2 张');
+  expect(html.match(/class="photo"/g)).toHaveLength(1);
+  expect(html).not.toContain('1.screen-1.png');
+});

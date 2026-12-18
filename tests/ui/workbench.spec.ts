@@ -1382,7 +1382,7 @@ for (const width of [1280, 390]) {
       ['WebSocket', '.ws-workspace'],
       ['Mock 场景', '.scene-runtime'],
       ['断点队列', '.breakpoints-page .empty'],
-      ['MCP', '.mcp-agents'],
+      ['MCP', '[aria-label="Cursor 项目记忆"]'],
     ];
     for (const [name, selector] of panels) {
       await page.locator('nav').getByRole('button', { name }).click();

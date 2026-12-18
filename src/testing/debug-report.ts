@@ -53,11 +53,27 @@ export function summarizeDebugCase(item: DebugCaseReport): DebugCaseReport {
   };
 }
 
+// HTML needs checkpoint receipts even when the JSON index keeps only counts.
+export function summarizeDebugCaseForHtml(item: DebugCaseReport): DebugCaseReport {
+  return { ...summarizeDebugCase(item), screenshots: item.screenshots };
+}
+
 export function summarizeDebugBatch(batch: DebugBatchReport, activeIndex?: number): DebugBatchReport {
   return {
     ...batch,
     cases: batch.cases.map((item, index) => (index === activeIndex ? item : summarizeDebugCase(item))),
   };
+}
+
+export function flutterScreenshotPolicy(
+  configured: boolean | 'case_end' | 'failure' | undefined,
+  scenes: readonly { actions?: readonly { inputs?: Record<string, { secret?: boolean }> }[] }[],
+) {
+  // Flutter PNGs contain the unmasked screen, including state retained across cases.
+  const sensitive = scenes.some((scene) =>
+    scene.actions?.some((action) => Object.values(action.inputs ?? {}).some((input) => input.secret)),
+  );
+  return sensitive ? false : (configured ?? true);
 }
 
 export interface DebugScreenshot {
@@ -94,7 +110,42 @@ const statusText: Record<string, string> = {
 const statusBadge = (status: string) =>
   `<span class="badge ${escaped(status)}">${escaped(statusText[status] ?? status)}</span>`;
 
-function evidenceCard(screenshot: DebugScreenshot, caseNumber: number, web: boolean) {
+export function screenshotGallery(
+  shots: DebugScreenshot[] = [],
+  caseNumber: number,
+  web: boolean,
+  url = (file: string) => file,
+) {
+  const pattern = new RegExp('^' + caseNumber + '[.]screen-[1-9][0-9]{0,2}[.]png$');
+  const images = shots.flatMap((shot) =>
+    shot.status === 'saved' && shot.file && pattern.test(shot.file)
+      ? [
+          {
+            src: url(shot.file),
+            title: shot.assertionId ?? (shot.checkpoint === 'failure' ? '失败现场' : '用例结束'),
+            shot,
+          },
+        ]
+      : [],
+  );
+  const first = images[0];
+  const missing = shots.filter((shot) => !images.some((image) => image.shot === shot));
+  const cover = first
+    ? evidenceCard(
+        first.shot,
+        web,
+        images.map(({ src, title }) => ({ src, title })),
+      )
+    : '';
+  const reasons = missing.map((shot) => evidenceCard(shot, web, [])).join('');
+  return (
+    cover +
+    (missing.length > 1 || (cover && reasons)
+      ? '<details><summary>未保存 ' + missing.length + ' 张截图</summary>' + reasons + '</details>'
+      : reasons)
+  );
+}
+function evidenceCard(screenshot: DebugScreenshot, web: boolean, images: { src: string; title: string }[]) {
   const label = screenshot.assertionId ?? (screenshot.checkpoint === 'failure' ? '失败现场' : '用例结束');
   const detail = [
     screenshot.generation && `代次 ${screenshot.generation}`,
@@ -106,24 +157,35 @@ function evidenceCard(screenshot: DebugScreenshot, caseNumber: number, web: bool
     .join(' · ');
   const title = escaped(label);
   const caption = `<figcaption><strong>${title}</strong><small>${escaped(detail)}</small></figcaption>`;
-  if (
-    screenshot.status === 'saved' &&
-    screenshot.file &&
-    new RegExp(`^${caseNumber}\\.screen-[1-9]\\d{0,2}\\.png$`).test(screenshot.file)
-  ) {
-    const file = screenshot.file;
-    return `<figure><button type="button" class="photo" data-image="${file}" aria-haspopup="dialog" aria-label="查看原图 · ${title}"><img alt="${title} · ${web ? '页面截图' : 'Flutter 截图'}" src="${file}" loading="lazy" /><span>查看原图</span></button>${caption}</figure>`;
+  if (images.length) {
+    const file = escaped(images[0].src);
+    const badge = images.length > 1 ? '<span class="photo-count">共 ' + images.length + ' 张</span>' : '';
+    return `<figure><button type="button" class="photo" data-gallery="${escaped(JSON.stringify(images))}" data-image="${file}" aria-haspopup="dialog" aria-label="查看原图 · ${title}"><img alt="${title} · ${web ? '页面截图' : 'Flutter 截图'}" src="${file}" loading="lazy" />${badge}<span>查看原图</span></button>${caption}</figure>`;
   }
-  return `<figure class="unavailable">${caption}<p>截图未保存 · ${escaped(screenshot.reason ?? 'CAPTURE_FAILED')}</p></figure>`;
+  return `<figure class="unavailable">${caption}<p>${screenshot.reason === 'UI_UNAVAILABLE' ? '界面不可用，未能截图' : '截图未保存'} · ${escaped(screenshot.reason ?? 'CAPTURE_FAILED')}</p></figure>`;
 }
 
 const previewScript = `
   const dialog = document.querySelector('#image-preview');
   const image = dialog.querySelector('img');
+  const pager=dialog.querySelector('.pager');
+  let photos=[], index=0;
+  function show(i){
+    index=(i+photos.length)%photos.length;
+    image.src=photos[index].src;
+    image.alt=photos[index].title;
+    pager.hidden=photos.length<2;
+    pager.querySelector('output').textContent=(index+1)+' / '+photos.length+' · '+image.alt;
+  }
+  pager.firstElementChild.onclick=()=>show(index-1);
+  pager.lastElementChild.onclick=()=>show(index+1);
+  dialog.addEventListener('keydown',e=>{
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(index+(e.key==='ArrowLeft'?-1:1));}
+  });
   for (const button of document.querySelectorAll('button[data-image]')) {
     button.addEventListener('click', () => {
-      image.alt = button.querySelector('img').alt;
-      image.src = button.dataset.image;
+      photos=JSON.parse(button.dataset.gallery);
+      show(0);
       dialog.showModal();
     });
   }
@@ -131,6 +193,92 @@ const previewScript = `
     if (event.target === dialog) dialog.close();
   });
   dialog.addEventListener('close', () => image.removeAttribute('src'));
+`;
+export const galleryDialog = `<dialog id="image-preview" aria-label="截图预览"><form method="dialog"><button type="submit" autofocus aria-label="关闭预览" title="关闭预览">×</button><img alt="" /><div class="pager"><button type="button" aria-label="上一张">←</button><output aria-live="polite"></output><button type="button" aria-label="下一张">→</button></div></form></dialog><script>${previewScript}</script>`;
+export const galleryStyles = `
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),230px));
+    gap: 12px;
+  }
+  figure {
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  figure p {
+    padding: 0 12px;
+    color: var(--muted);
+  }
+  .photo {position:relative;box-sizing:border-box;
+    display: grid;
+    gap: 6px;
+    justify-items: center;
+    width: 100%;
+    padding: 12px;
+    border: 0;
+    color: var(--accent);
+    background: #efedf7;
+    cursor: zoom-in;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .photo:focus-visible, #image-preview button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+  }
+  .photo img {
+    display: block;
+    max-width: 100%;
+    height: 260px;
+    object-fit: contain;
+    border-radius: 8px;
+  }
+  #image-preview {
+    max-width: min(96vw, 1200px);
+    max-height: 94dvh;
+    margin: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    color: var(--ink);
+    background: var(--surface);
+  }
+  #image-preview::backdrop { background: #171523bf; }
+  #image-preview form {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 10px;
+  }
+  #image-preview button {
+    justify-self: end;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  #image-preview img { display: block; max-width: 100%; max-height: calc(94dvh - 128px); object-fit: contain; }
+  html:has(#image-preview[open]) { overflow: hidden; }
+  figcaption {
+    display: grid;
+    gap: 4px;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+  }
+  .unavailable {
+    background: #faf9f6;
+  }
+
+.photo-count{position:absolute;right:8px;top:8px;border-radius:20px;padding:4px 10px;color:white;background:#332962;font:600 12px/1.5 system-ui}
+.pager:not([hidden]){display:flex;align-items:center;gap:10px;max-width:88vw}
+.pager output{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:55vw}
 `;
 export const debugReportScriptHash = `'sha256-${createHash('sha256').update(previewScript).digest('base64')}'`;
 
@@ -287,85 +435,7 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
     outline: 2px solid #7051df;
     outline-offset: 4px;
   }
-  .gallery {
-    display: grid;
-    grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),230px));
-    gap: 12px;
-  }
-  figure {
-    margin: 0;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    overflow: hidden;
-  }
-  figure p {
-    padding: 0 12px;
-    color: var(--muted);
-  }
-  .photo {
-    display: grid;
-    gap: 6px;
-    justify-items: center;
-    width: 100%;
-    padding: 12px;
-    border: 0;
-    color: var(--accent);
-    background: #efedf7;
-    cursor: zoom-in;
-    font: inherit;
-    font-size: 12px;
-    font-weight: 650;
-  }
-  .photo:focus-visible, #image-preview button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -3px;
-  }
-  .photo img {
-    display: block;
-    max-width: 100%;
-    height: 260px;
-    object-fit: contain;
-    border-radius: 8px;
-  }
-  #image-preview {
-    max-width: min(96vw, 1200px);
-    max-height: 94dvh;
-    margin: auto;
-    padding: 0;
-    border: 0;
-    border-radius: 8px;
-    color: var(--ink);
-    background: var(--surface);
-  }
-  #image-preview::backdrop { background: #171523bf; }
-  #image-preview form {
-    display: grid;
-    justify-items: center;
-    gap: 8px;
-    padding: 10px;
-  }
-  #image-preview button {
-    justify-self: end;
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    cursor: pointer;
-    min-width: 36px;
-    min-height: 36px;
-  }
-  #image-preview img { display: block; max-width: 100%; max-height: calc(94dvh - 68px); object-fit: contain; }
-  html:has(#image-preview[open]) { overflow: hidden; }
-  figcaption {
-    display: grid;
-    gap: 4px;
-    padding: 10px 12px;
-    overflow-wrap: anywhere;
-  }
-  .unavailable {
-    background: #faf9f6;
-  }
+  ${galleryStyles}
   summary {
     cursor: pointer;
     color: var(--muted);
@@ -392,21 +462,20 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
   ${batch.environment ? `<details><summary>设备、SDK 和构建标识</summary><pre>${escaped(JSON.stringify(batch.environment, null, 2))}</pre></details>` : ''}
   <div class="cases">${cases
     .map(({ item, number }) => {
-      const gallery =
-        item.screenshots?.map((screenshot) => evidenceCard(screenshot, number, web)).join('') ?? '';
+      const gallery = screenshotGallery(item.screenshots, number, web);
       return `<article><div class="row"><h2>${escaped(item.run?.name ?? item.testId)}</h2>${statusBadge(item.status)}${item.run?.durationMs === undefined ? '' : '<span>用例耗时 ' + formatDuration(item.run.durationMs) + '</span>'}</div>
     ${web ? `<small>${escaped(item.testId)}</small>` : ''}
     ${item.performance ? `<p>热重启 ${formatMetric(item.performance.restartMs)} · 初始化 ${formatMetric(item.performance.initializeMs)} · 首个 UI 操作 ${formatMetric(item.performance.firstUiMs)} · 首次输入 ${formatMetric(item.performance.firstInputMs)} · UI 预热（并行）${formatMetric(item.performance.probeMs)} · 截图（累计）${formatMetric(item.performance.screenshotsMs)}</p>` : ''}
     ${item.isolationMode ? `<p>隔离 ${item.isolationMode} · 恢复 ${formatMetric(item.performance?.restoreMs)} · 起点验证 ${formatMetric(item.performance?.verifyMs)}</p>` : ''}
     ${item.run?.steps?.length ? `<details><summary>步骤耗时</summary><ol>${item.run.steps.map((step) => `<li>${escaped(step.path)} · ${escaped(step.tool)} · ${step.durationMs === undefined ? '—' : formatDuration(step.durationMs)}</li>`).join('')}</ol></details>` : ''}
     ${item.run?.failure ? `<p>${escaped(item.run.failure.code)} · ${escaped(item.run.failure.message)}</p>` : ''}
-    <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : item.screenshotCount ? `<p class="muted">共 ${item.screenshotCount} 张，打开逐例 HTML 查看。</p>` : '<p class="muted">本例没有保存截图。</p>'}
+    <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : item.screenshotCount ? `<p class="muted">共 ${item.screenshotCount} 张，打开逐例 HTML 查看。</p>` : item.status === 'skipped' ? '<p class="muted">用例未执行，未采集截图。</p>' : '<p class="muted">本例没有保存截图。</p>'}
     ${item.skippedScreenshots ? `<p class="muted">超过单例截图上限，省略 ${item.skippedScreenshots} 个检查点。</p>` : ''}
     ${item.run || item.skippedReason ? `<nav class="row links" aria-label="逐例文件">${focus ? '' : `<a href="${number}.html">逐例 HTML</a>`}<a href="${number}.json">逐例 JSON</a>${web && !item.failureTrace ? '' : `<a href="${number}.jsonl">日志</a>`}${item.http ? `<a href="${number}.evidence.json">网络证据</a>` : ''}</nav>` : ''}
     ${focus ? `<details><summary>逐例记录</summary><pre>${escaped(JSON.stringify(item, null, 2))}</pre></details>` : ''}</article>`;
     })
     .join('')}</div>
-  </main>${screenshots ? `<dialog id="image-preview" aria-label="截图预览"><form method="dialog"><button type="submit" autofocus aria-label="关闭预览" title="关闭预览">×</button><img alt="" /></form></dialog><script>${previewScript}</script>` : ''}</body></html>`;
+  </main>${screenshots ? galleryDialog : ''}</body></html>`;
 }
 
 function formatMetric(ms?: number) {

@@ -436,6 +436,18 @@ function WorkbenchNavigation({
               )}
             </button>
           ))}
+          <Button
+            action="project.reload"
+            title="重新读取项目设置、启动配置、场景、测试用例与套件"
+            disabled={
+              state.busy ||
+              !!state.sceneActions?.locked ||
+              !!state.tests?.locked ||
+              !!state.tests?.quick?.running
+            }
+          >
+            刷新全部
+          </Button>
         </div>
       </div>
       {edges.right && (
@@ -644,12 +656,6 @@ function App() {
           </details>
         </div>
       </header>
-      <div className="toolbar-actions">
-        <Button action="project.reload" disabled={environmentBusy || !!state.tests?.quick?.running}>
-          刷新全部
-        </Button>
-        <small>项目设置、启动配置、场景、测试用例与套件</small>
-      </div>
       <WorkbenchNavigation state={state} tab={tab} setTab={setTab} />
       {state.lastError && (
         <div className="error-banner" role="alert">

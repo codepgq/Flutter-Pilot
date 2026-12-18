@@ -45,7 +45,8 @@ import { composeScreenshot } from '../screenshot';
 import {
   renderDebugReport,
   summarizeDebugBatch,
-  summarizeDebugCase,
+  summarizeDebugCaseForHtml,
+  flutterScreenshotPolicy,
   type DebugScreenshot,
 } from './debug-report';
 import { TestController, type TestRun } from './controller';
@@ -1191,6 +1192,7 @@ export async function runDebugSuite(options: {
     }
     return batch;
   }
+  let reportScreenshots: ReturnType<typeof flutterScreenshotPolicy> = false;
   let batchWrites = Promise.resolve();
   const compactReports = cases.length > 100;
   let lastPersist = -Infinity;
@@ -1791,74 +1793,76 @@ export async function runDebugSuite(options: {
     },
     omitUiEvidence: true,
     reportAssertionValues: config.reportAssertionValues,
-    screenshotEvidence: config.reportScreenshots
-      ? async (run, assertion, caseSignal) => {
-          if (config.reportScreenshots === 'failure' && !run.failure) return;
-          if (config.reportScreenshots === 'case_end' && assertion) return;
-          const item = currentReport();
-          if (
-            !assertion &&
-            run.status === 'passed' &&
-            item.screenshots?.some(({ status }) => status === 'saved')
-          )
-            return;
-          if (signal.aborted) return;
-          item.screenshots ??= [];
-          const captureStart = performance.now();
-          const receipt: DebugScreenshot = {
-            status: 'unavailable',
-            at: Date.now(),
-            generation: generation || undefined,
-            runId: run.runId,
-            checkpoint: assertion ? 'assertion' : run.failure ? 'failure' : 'case_end',
-            assertionId: assertion?.id,
-            snapshotId: assertion?.evidence?.snapshotId,
-            step: run.failure
-              ? [...run.steps].reverse().find(({ status }) => status !== 'pending')?.path
-              : undefined,
-            failureCode: run.failure?.code,
-          };
-          const until = AbortSignal.any([
-            signal,
-            ...(caseSignal ? [caseSignal] : []),
-            AbortSignal.timeout(2500),
-          ]);
-          try {
+    screenshotEvidence:
+      config.reportScreenshots !== false
+        ? async (run, assertion, caseSignal) => {
+            if (!reportScreenshots) return;
+            if (reportScreenshots === 'failure' && !run.failure) return;
+            if (reportScreenshots === 'case_end' && assertion) return;
+            const item = currentReport();
             if (
-              readyRun !== run.runId ||
-              !isolate ||
-              !vm.endpoint ||
-              !(await deviceLock.verify()) ||
-              !(await appLock.verify())
-            ) {
-              receipt.reason = 'UI_UNAVAILABLE';
+              !assertion &&
+              run.status === 'passed' &&
+              item.screenshots?.some(({ status }) => status === 'saved')
+            )
               return;
+            if (signal.aborted) return;
+            item.screenshots ??= [];
+            const captureStart = performance.now();
+            const receipt: DebugScreenshot = {
+              status: 'unavailable',
+              at: Date.now(),
+              generation: generation || undefined,
+              runId: run.runId,
+              checkpoint: assertion ? 'assertion' : run.failure ? 'failure' : 'case_end',
+              assertionId: assertion?.id,
+              snapshotId: assertion?.evidence?.snapshotId,
+              step: run.failure
+                ? [...run.steps].reverse().find(({ status }) => status !== 'pending')?.path
+                : undefined,
+              failureCode: run.failure?.code,
+            };
+            const until = AbortSignal.any([
+              signal,
+              ...(caseSignal ? [caseSignal] : []),
+              AbortSignal.timeout(2500),
+            ]);
+            try {
+              if (
+                readyRun !== run.runId ||
+                !isolate ||
+                !vm.endpoint ||
+                !(await deviceLock.verify()) ||
+                !(await appLock.verify())
+              ) {
+                receipt.reason = 'UI_UNAVAILABLE';
+                return;
+              }
+              const result = await ui.execute('take_screenshot', { mode: 'screen' }, until);
+              until.throwIfAborted();
+              if (!result.ok) {
+                receipt.reason = result.code ?? 'CAPTURE_FAILED';
+                return;
+              }
+              const png = composeScreenshot(result);
+              if (png.length > 2 * 1024 * 1024) {
+                receipt.reason = 'REPORT_LIMIT';
+                return;
+              }
+              const file = `${index + 1}.screen-${item.screenshots.length + 1}.png`;
+              await writeFile(join(dir, file), png, { mode: 0o600, flag: 'wx' });
+              Object.assign(receipt, { status: 'saved', file, width: result.width, height: result.height });
+            } catch {
+              receipt.reason = until.aborted ? 'CAPTURE_INTERRUPTED' : 'CAPTURE_FAILED';
+            } finally {
+              const metrics = item.performance!;
+              metrics.screenshotsMs =
+                (metrics.screenshotsMs ?? 0) + Math.round(performance.now() - captureStart);
+              item.screenshots.push(receipt);
+              changed();
             }
-            const result = await ui.execute('take_screenshot', { mode: 'screen' }, until);
-            until.throwIfAborted();
-            if (!result.ok) {
-              receipt.reason = result.code ?? 'CAPTURE_FAILED';
-              return;
-            }
-            const png = composeScreenshot(result);
-            if (png.length > 2 * 1024 * 1024) {
-              receipt.reason = 'REPORT_LIMIT';
-              return;
-            }
-            const file = `${index + 1}.screen-${item.screenshots.length + 1}.png`;
-            await writeFile(join(dir, file), png, { mode: 0o600, flag: 'wx' });
-            Object.assign(receipt, { status: 'saved', file, width: result.width, height: result.height });
-          } catch {
-            receipt.reason = until.aborted ? 'CAPTURE_INTERRUPTED' : 'CAPTURE_FAILED';
-          } finally {
-            const metrics = item.performance!;
-            metrics.screenshotsMs =
-              (metrics.screenshotsMs ?? 0) + Math.round(performance.now() - captureStart);
-            item.screenshots.push(receipt);
-            changed();
           }
-        }
-      : undefined,
+        : undefined,
     acquire: async () => {},
     release: async () => {},
     vmTap: true,
@@ -2045,6 +2049,7 @@ export async function runDebugSuite(options: {
       configHash,
     } = await freezeDebugDefinition(definition, cases);
     snapshot = freezeSceneActions(frozen);
+    reportScreenshots = flutterScreenshotPolicy(config.reportScreenshots, frozen.scenes);
     batch.configHash = configHash;
     const sceneHash = hash(JSON.stringify(frozen.scenes));
     for (const item of batch.cases) item.sceneHash = sceneHash;
@@ -2247,7 +2252,7 @@ export async function runDebugSuite(options: {
         })),
         // Do not serialize launch environment, body fixtures or literal parameter defaults into reports.
         redaction: 'structure-only: omitted literals, headers and bodies',
-        reportScreenshots: config.reportScreenshots,
+        reportScreenshots,
         tests: selected.map((test) => ({
           id: test.id,
           sceneId: test.sceneId,
@@ -2269,7 +2274,7 @@ export async function runDebugSuite(options: {
         })),
       }),
     );
-    if (config.reportScreenshots) {
+    if (reportScreenshots) {
       const disk = await statfs(dir);
       const uiCheckpoints = (checks: { ui?: readonly unknown[]; uiGroups?: readonly unknown[] }) =>
         (checks.ui?.length ?? 0) + (checks.uiGroups?.length ?? 0);
@@ -2278,7 +2283,7 @@ export async function runDebugSuite(options: {
         return (
           sum +
           1 +
-          (config.reportScreenshots === true
+          (reportScreenshots === true
             ? uiCheckpoints(test.expect) + Math.max(0, ...(test.outcomes ?? []).map(uiCheckpoints))
             : 0)
         );
@@ -2398,7 +2403,7 @@ export async function runDebugSuite(options: {
       await save(join(dir, `${index + 1}.html`), renderDebugReport(batch, index));
       const item = currentReport();
       lastReceipt.delete(index);
-      if (compactReports) batch.cases[index] = summarizeDebugCase(item);
+      if (compactReports) batch.cases[index] = summarizeDebugCaseForHtml(item);
       const recoverable =
         !blocked && (item.status === 'failed' || (options.continueOnError && item.status === 'error'));
       if (blocked || (item.status !== 'passed' && !(recoverable && item.run?.cleanup.status === 'completed')))
@@ -2489,7 +2494,10 @@ export async function runDebugSuite(options: {
       );
     }
 
-    await save(join(dir, 'report.html'), renderDebugReport(summarizeDebugBatch(batch)));
+    await save(
+      join(dir, 'report.html'),
+      renderDebugReport({ ...batch, cases: batch.cases.map(summarizeDebugCaseForHtml) }),
+    );
     await persist();
     notify();
   }

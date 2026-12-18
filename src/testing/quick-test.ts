@@ -8,7 +8,16 @@ import { prepareTestSimulator } from '../../scripts/test-simulator.cjs';
 import { DeviceLease } from '../automation/lease';
 import { readText, safePath, SceneFiles } from '../scene-files';
 import { debugBatch, startDebugBatch } from './debug-client';
-import { debugBatchId, escaped } from './debug-report';
+import {
+  debugBatchId,
+  escaped,
+  screenshotGallery,
+  galleryDialog,
+  galleryStyles,
+  debugReportScriptHash,
+  readDebugReportFile,
+  type DebugScreenshot,
+} from './debug-report';
 import { readDebugProject, type DebugBatchReport } from './debug-runner';
 
 import {
@@ -91,6 +100,7 @@ export function quickTimeline(
   });
 }
 interface Row extends QuickSuite {
+  evidence?: (DebugScreenshot[] | undefined)[];
   timing?: string;
   offset?: number;
   id?: string;
@@ -152,6 +162,19 @@ function batchTiming(report: DebugBatchReport) {
   return `批次启动 · ${launch.join(' · ')}。用例累计 · 热重启 ${total('restartMs')} · 初始化 ${total('initializeMs')} · 首个 UI 请求 ${total('firstUiMs')} · 截图 ${total('screenshotsMs')}`;
 }
 
+function quickScreenshots(row: Row, index: number) {
+  if (!row.file) return '';
+  const number = (row.offset ?? 0) + index + 1;
+  const folder = dirname(row.file);
+  const cards = screenshotGallery(
+    row.evidence?.[index],
+    number,
+    false,
+    (file) => pathToFileURL(join(folder, file)).href,
+  );
+  return cards ? '<div class="gallery">' + cards + '</div>' : '';
+}
+
 export function renderQuickReport(
   rows: Row[],
   excluded: string[],
@@ -177,7 +200,7 @@ export function renderQuickReport(
           const link = row.file
             ? `<a href="${escaped(pathToFileURL(join(dirname(row.file), `${(row.offset ?? 0) + index + 1}.html`)).href)}">${label}</a>`
             : label;
-          return `<li><b class="${escaped(item.status)}">${escaped(statusLabel(item.status))}</b>${link}${item.durationMs === undefined ? '' : ' · ' + formatDuration(item.durationMs)}${item.reason ? '<p>' + escaped(item.reason) + '</p>' : ''}</li>`;
+          return `<li><b class="${escaped(item.status)}">${escaped(statusLabel(item.status))}</b>${link}${item.durationMs === undefined ? '' : ' · ' + formatDuration(item.durationMs)}${item.reason ? '<p>' + escaped(item.reason) + '</p>' : ''}${quickScreenshots(row, index)}</li>`;
         })
         .join('');
       const detail = row.file
@@ -189,12 +212,13 @@ export function renderQuickReport(
       return `${heading}${timing}<section><h2>${escaped(row.suite)} · ${escaped(statusLabel(row.status))}</h2>${row.reason ? '<p>' + escaped(row.reason) + '</p>' : ''}<ol>${items}</ol>${detail} <small>${row.id ? cleanup : ''}</small></section>`;
     })
     .join('');
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'"><title>Flutter Pilot · 回归报告</title><style>
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src file:;script-src ${debugReportScriptHash};style-src 'unsafe-inline'"><title>Flutter Pilot · 回归报告</title><style>
+  :root{--surface:white;--ink:#192b40;--accent:#5236c2;--border:#dedbea;--muted:#566379}${galleryStyles}
   body{margin:42px auto;padding:0 20px;max-width:840px;background:#f4f6fa;color:#192b40;font:16px/1.6 system-ui}
   section{background:white;padding:18px 24px;margin:16px 0;border-radius:12px}h2{font-size:18px;margin:0}p{overflow-wrap:anywhere}a{color:#1457ad;text-underline-offset:4px}small{color:#566379}li{padding:5px 0}b{color:#9d3b17;margin-right:14px}b.passed{color:#107452}
   </style><small>FLUTTER PILOT · ${escaped(new Date().toLocaleString('zh-CN'))}</small><h1>${modeNames[mode]}报告</h1><p>${escaped(message)}</p>${durationMs === undefined ? '' : '<strong>总耗时 ' + formatDuration(durationMs) + '</strong>'}
   ${mode === 'all' ? '' : summary(cases)}${blocks}
-  <p>本次范围外的用例 · ${escaped(excluded.join('、') || '无')}</p></html>`;
+  <p>本次范围外的用例 · ${escaped(excluded.join('、') || '无')}</p>${rows.some((row) => row.evidence?.some((shots) => shots?.some((shot) => shot.status === 'saved'))) ? galleryDialog : ''}</html>`;
 }
 export function canContinue(report: DebugBatchReport) {
   return (
@@ -299,6 +323,25 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
             if (!done) continue;
             if (row === group[0]) row.timing = batchTiming(report);
             row.file = state.reportPath;
+            row.evidence = [];
+            for (const [i, item] of row.cases.entries()) {
+              const pos = row.offset! + i;
+              const actual = report.cases[pos];
+              let shots = actual.screenshots;
+              // Large batches keep only counts in the index. Match the exact execution before attaching files.
+              if (!shots && actual.screenshotCount !== undefined && row.file) {
+                const saved = await readDebugReportFile<DebugBatchReport['cases'][number]>(
+                  join(dirname(row.file), String(pos + 1) + '.json'),
+                ).catch(() => undefined);
+                if (
+                  saved?.occurrence &&
+                  saved.occurrence === actual.occurrence &&
+                  saved.testId === item.testId
+                )
+                  shots = saved.screenshots;
+              }
+              row.evidence.push(shots);
+            }
             row.cleanup = report.cleanup;
             row.status =
               canContinue(report) && !report.failure && row.cases.every((item) => item.status === 'passed')

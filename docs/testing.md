@@ -227,7 +227,7 @@ npm run pilot-debug -- run --project examples/flutter --suite transition --test 
 npm run pilot-debug -- center --project examples/flutter --device '<精确设备 ID>' --reports artifacts/debug-runner
 ```
 
-构建产物也可以直接用 `node dist/pilot-debug.mjs ...`，不要求 npm 或 IDE 进程。`center` 打印专用的本机地址。打开后可单跑、选择下一例、取消、按套件／用例／结果检索报告；表单支持新建、复制、编辑、删除、动作和 Mock 选择、HTTP/WS/UI 与组合 UI 断言、等待锚点、热更新及套件排序。JSON Pointer 和结果分支等高级字段仍可编辑 JSON。删除被引用的用例、Scene 或 action 前会列出引用并阻止写入。保存复用生产 schema、验证引用，并用文件修订号拒绝覆盖并发编辑。IDE 命令 **Flutter Pilot: 打开独立测试中心** 显示项目专用 IDE 标签页；使用同一个本机中心服务。中心启动时派发独立 CLI 子进程，关闭浏览器、IDE 或中心服务都不会取消批次。`status ID`、`cancel ID`、`report ID` 与 `run` 使用相同 `--project` / `--reports`；无法连接运行器时，显示最后持久化的逐例证据，标明批次和清理未确认；不自动接管租约或重跑。测试中心合并项目默认报告和显式 `--reports` 的历史；中心在线时 MCP 也可查询本项目的报告。Ctrl-C 请求取消，不自动重放。默认报告目录是宿主的 `.flutter-pilot/reports/`，请保持忽略；每例有 JSON、JSONL 时间线与网络证据；批次有 `batch.json`、脱敏 `definition.json` 和 `report.html`。不保存 VM 地址、认证头、原始敏感正文和截图。
+构建产物也可以直接用 `node dist/pilot-debug.mjs ...`，不要求 npm 或 IDE 进程。`center` 打印专用的本机地址。打开后可单跑、选择下一例、取消、按套件／用例／结果检索报告；表单支持新建、复制、编辑、删除、动作和 Mock 选择、HTTP/WS/UI 与组合 UI 断言、等待锚点、热更新及套件排序。JSON Pointer 和结果分支等高级字段仍可编辑 JSON。删除被引用的用例、Scene 或 action 前会列出引用并阻止写入。保存复用生产 schema、验证引用，并用文件修订号拒绝覆盖并发编辑。IDE 命令 **Flutter Pilot: 打开独立测试中心** 显示项目专用 IDE 标签页；使用同一个本机中心服务。中心启动时派发独立 CLI 子进程，关闭浏览器、IDE 或中心服务都不会取消批次。`status ID`、`cancel ID`、`report ID` 与 `run` 使用相同 `--project` / `--reports`；无法连接运行器时，显示最后持久化的逐例证据，标明批次和清理未确认；不自动接管租约或重跑。测试中心合并项目默认报告和显式 `--reports` 的历史；中心在线时 MCP 也可查询本项目的报告。Ctrl-C 请求取消，不自动重放。默认报告目录是宿主的 `.flutter-pilot/reports/`，请保持忽略；每例有 JSON、JSONL 时间线与网络证据；批次有 `batch.json`、脱敏 `definition.json` 和 `report.html`。不保存 VM 地址、认证头和原始敏感正文。页面截图按下方策略单独保存。
 
 ### 分类批量测试
 
@@ -276,11 +276,11 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 
 `systemPermission` 声明 `{id,initial:"not_determined",trigger,choice,timeoutMs,ios?,android?}`。`trigger` 用 `startup` 或 v3 action 步骤 ID。`ios` 的 `{title,allow,deny}` 使用对应语言中的精确标题及按钮；`android` 使用精确标题及系统资源 ID 的尾部，例如 `permission_allow_button` / `permission_deny_button`。宿主提供 `readPermission` 获取 OS 状态；Runner 从指定设备的系统 UI 寻找本 App 唯一对话框、两个按钮及系统归属，先观察再触发，仅点一次。只有弹窗消失、OS 状态匹配、且测试后置业务断言成功才通过。已授权／已拒绝直接报 `PERMISSION_PRECONDITION`，不要清除日常设备的数据或权限。允许与拒绝运行在分别准备的模拟器或权限状态上。示例 `native-notifications-allow`、`native-notifications-deny` 采用 Debug 原生通知桥；iOS 示例配置简体中文，Android 配置英文，其他语言按宿主设备实际弹窗填写。
 
-**报告边界：** 默认省略断言实际值、原始正文、认证头和截图；项目显式设置 `reportAssertionValues:true` 可保留选中断言的有限标量，已知秘密和敏感字段仍脱敏。`definition.json` 保留 Git 基准（若存在）、定义引用和冻结配置哈希，不复制原始夹具或秘密。可在独立 checkout 恢复该 Git 基准和合法的宿主夹具，然后运行 `node dist/pilot-debug.mjs verify-definition <批次 ID> --project <恢复目录> --reports <原报告目录>`。只有 `matches:true` 才说明套件、用例和本次选中的 Scene 与历史报告一致。未提交文件不一定能从 Git 恢复；定义校验不等于 App 源码、编译环境或二进制相同。平台实测只证明示例和指定模拟器，不代表真实资金、认证后端或整个设备零外发。
+**报告边界：** 默认省略断言实际值、原始正文和认证头；项目显式设置 `reportAssertionValues:true` 可保留选中断言的有限标量，已知秘密和敏感字段仍脱敏。`definition.json` 保留 Git 基准（若存在）、定义引用和冻结配置哈希，不复制原始夹具或秘密。可在独立 checkout 恢复该 Git 基准和合法的宿主夹具，然后运行 `node dist/pilot-debug.mjs verify-definition <批次 ID> --project <恢复目录> --reports <原报告目录>`。只有 `matches:true` 才说明套件、用例和本次选中的 Scene 与历史报告一致。未提交文件不一定能从 Git 恢复；定义校验不等于 App 源码、编译环境或二进制相同。平台实测只证明示例和指定模拟器，不代表真实资金、认证后端或整个设备零外发。
 
-在 `.flutter-pilot/tests/index.json` 的 `launch` 中或旧版 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true` 可保存 Flutter 页面截图。运行器在 UI 断言通过时采集，失败时尝试保存清理前现场。没有保存 UI 检查点截图的通过用例会补拍结束画面。每例最多五个断言截图，另留一个位置记录失败或结束画面。点击 HTML 报告的缩略图可在当前页居中查看原图，逐例 JSON 记录检查点、启动代次和采集结果。截图包含页面上可见的内容，适用于使用合成数据的测试。截图发生在检查点之后，截图结果独立于业务断言。
+在 `.flutter-pilot/tests/index.json` 的 `launch` 中或旧版 `.flutter-pilot/suites.json` 顶层设置 `"reportScreenshots": true` 可保存 Flutter 页面截图。运行器在 UI 断言通过时采集，失败时尝试保存清理前现场。没有保存 UI 检查点截图的通过用例会补拍结束画面。每例最多五个断言截图，另留一个位置记录失败或结束画面。批次总报告和逐例 HTML 均直接展示截图，同一用例只显示一张封面，多图时右上角显示总数。点击封面或角标可在弹窗中使用按钮或左右方向键翻图。采集失败时显示原因，未执行的用例单独标明。分享报告请保留同目录的 PNG 文件，逐例 JSON 记录检查点、启动代次和采集结果。截图包含页面上可见的内容，适用于使用合成数据的测试。截图发生在检查点之后，截图结果独立于业务断言。
 
-`reportScreenshots` 也支持 `"case_end"`（每例清理前拍摄一次）和 `"failure"`（仅失败现场）。默认 `false`，原有 `true` 继续记录完整检查点。单张 PNG 校验尺寸和 CRC 后直接保存，多分段长图仍拼接。
+`reportScreenshots` 也支持 `"case_end"`（每例清理前拍摄一次）和 `"failure"`（仅失败现场）。Flutter 独立批次默认保存未遮盖的检查点截图。批次所用 Scene 中有动作输入声明 `secret:true` 时，整批禁用截图，即使显式开启也不会保存。其他敏感页面请在升级前将 `launch.reportScreenshots` 设为 `false`。单张 PNG 校验尺寸和 CRC 后直接保存，多分段长图仍拼接。
 
 一键报告按批次列出校验、设备与环境、Flutter 启动、VM 连接及接入后准备时间。批次详情另列每例热重启、初始化、首个 UI 请求和累计截图耗时。UI 预热与初始化并发，首个 UI 请求通常是操作前的连续帧检查。截图计入断言或结束阶段，各项存在重叠。
 

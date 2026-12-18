@@ -5,6 +5,6 @@
     { "id": "help_visible", "file": "help_visible.json" },
     { "id": "help_mocked", "file": "help_mocked.json" }
   ],
-  "launch": { "version": 1, "entry": "lib/pilot_debug.dart" },
+  "launch": { "version": 1, "entry": "lib/pilot_debug.dart", "reportScreenshots": true },
   "suites": [{ "id": "navigation_smoke", "file": "navigation_smoke.json" }]
 }

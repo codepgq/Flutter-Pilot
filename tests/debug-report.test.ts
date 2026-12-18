@@ -3,7 +3,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { recoverDebugReport, renderDebugReport, summarizeDebugBatch } from '../src/testing/debug-report';
+import {
+  flutterScreenshotPolicy,
+  recoverDebugReport,
+  renderDebugReport,
+  summarizeDebugBatch,
+  summarizeDebugCaseForHtml,
+} from '../src/testing/debug-report';
 import type { DebugBatchReport } from '../src/testing/debug-runner';
 
 it('reads persisted cases after a crash without relying on position alone or inferring completion', async () => {
@@ -98,4 +104,40 @@ it('shows Web results and only links to captured failure logs', () => {
   expect(html).toContain('href="1.jsonl"');
   expect(html).not.toContain('href="2.jsonl"');
   expect(renderDebugReport(batch, 2)).toContain('0 / 1');
+});
+
+it('keeps previews and capture failures across repeated HTML compaction without bloating the index', () => {
+  const batch = {
+    id: randomUUID(),
+    startedAt: 1,
+    status: 'failed',
+    coldStarts: 1,
+    cases: [
+      { testId: 'first', status: 'skipped' },
+      {
+        testId: 'second',
+        status: 'failed',
+        run: { name: 'OTC', steps: [], assertions: [] },
+        screenshots: [
+          { status: 'saved', checkpoint: 'assertion', at: 1, file: '2.screen-1.png' },
+          { status: 'unavailable', checkpoint: 'failure', at: 2, reason: 'UI_UNAVAILABLE' },
+        ],
+      },
+    ],
+  } as unknown as DebugBatchReport;
+  batch.cases = batch.cases.map(summarizeDebugCaseForHtml);
+  const html = renderDebugReport({ ...batch, cases: batch.cases.map(summarizeDebugCaseForHtml) });
+  expect(html).toContain('src="2.screen-1.png"');
+  expect(html).toContain('UI_UNAVAILABLE');
+  expect(html).toContain('用例未执行');
+  expect(summarizeDebugBatch(batch).cases[1].screenshots).toBeUndefined();
+});
+
+it('keeps unmasked screenshots out of batches with secret inputs, even for explicit captures', () => {
+  const scenes = [{}, { actions: [{ inputs: { pin: { secret: true } } }] }];
+  for (const mode of [undefined, true, 'failure', 'case_end'] as const)
+    expect(flutterScreenshotPolicy(mode, scenes)).toBe(false);
+  expect(flutterScreenshotPolicy(undefined, [])).toBe(true);
+  expect(flutterScreenshotPolicy(false, [])).toBe(false);
+  expect(flutterScreenshotPolicy('failure', [])).toBe('failure');
 });
