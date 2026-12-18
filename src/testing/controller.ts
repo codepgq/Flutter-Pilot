@@ -60,6 +60,7 @@ export interface TestHost extends WorkflowHost {
     snapshot?: SceneDocument,
     signal?: AbortSignal,
   ): Promise<void>;
+  loginSetup?(execute: () => Promise<void>, signal: AbortSignal): Promise<void>;
   /** Resolve connections created by setup before the main observation window. */
   ready?(runId: string, signal: AbortSignal): Promise<void>;
   cleanup(runId: string, status?: TestRun['status']): Promise<void>;
@@ -1488,14 +1489,20 @@ export class TestController {
       run.mockSceneId =
         this.host.mockSceneId?.() ?? bindTemplates(prepared.test.sceneId, prepared.inputs, run.runId) ?? null;
       check(active);
-      for (const [index, setup] of (prepared.test.setup ?? []).entries())
-        await this.workflow(
-          active,
-          prepared,
-          setup.action,
-          bindTemplates(setup.inputs ?? {}, prepared.inputs, run.runId),
-          `setup${index + 1}`,
-        );
+      for (const [index, setup] of (prepared.test.setup ?? []).entries()) {
+        const execute = async () => {
+          await this.workflow(
+            active,
+            prepared,
+            setup.action,
+            bindTemplates(setup.inputs ?? {}, prepared.inputs, run.runId),
+            `setup${index + 1}`,
+          );
+        };
+        if (index === 0 && this.host.loginSetup)
+          await this.host.loginSetup(execute, active.controller.signal);
+        else await execute();
+      }
       check(active);
       await this.host.ready?.(run.runId, active.controller.signal);
       check(active);

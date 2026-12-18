@@ -1,8 +1,10 @@
 # Flutter Pilot 宿主项目使用手册
 
+**0.0.52 · VM 接管与按需登录**　普通 Flutter Debug 入口支持 `vm_mock` + `after_attach`。启动流量可能访问真实网络，要求首请求隔离时请使用 `strict_mock`。套件可按身份执行登录，或逐例准备和释放宿主夹具。WS 推送可按本轮 outbound 文本定位唯一连接。
+
 **0.0.51 · 统一测试报告**　修复一键测试结束后自动打开旧版汇总页的问题。业务测试、功能验证、完整测试和独立批次共用新版报告，可按用例、错误信息和日志检索，按状态或耗时筛选。跨批次重复执行同一用例时，截图和日志按各自的执行序号关联。 在 Cursor 侧栏或工作台点击「测试」后，打开 `.flutter-pilot/reports/quick-<ID>/report.html` 即可查看。展开「测试范围」查看各套件和未选用例。升级后无需修改 `quick-test.json` 或用例定义；新版样式仅用于新生成的报告。
 
-适用于 Flutter Pilot `0.0.51`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+适用于 Flutter Pilot `0.0.52`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 **从 0.0.45 升级：** 无需修改 Scene 或用例。重连 MCP 后，通过 `list_sessions` 查看当前项目会话最近 20 条工具异常（`recentIssues`），服务停止后清空。例如截图报 `UI_UNAVAILABLE` 时，将布局标为未验收，继续检查本轮网络记录。快照和普通截图的缓存调用被 VM 拒绝时，插件只在同一 isolate 重建并重试一次。不要重复点击或提交。
 
@@ -488,3 +490,12 @@ Web 批次报告在 report.html 标明 WEB，汇总通过、失败、待确认�
 3. 下一例用新 runId、代次和凭据重新探测通道，确认后调用 `resume` 接入新客户端。同套件复用时执行 `isolation.resetAction` 恢复起点。每例都执行 `isolation.verifyAction`，仅允许等待 Flutter Key。用真实页面、账号标识和筛选条件检查起点。起点已满足时恢复动作可以是只读等待。
 4. 在用例主步骤显式刷新或导航。在 v3 使用 `.dispatch` 绑定触发点，校验当前请求、Mock 规则、响应及最终页面。要验证首个页面请求时，不要把跳转放在入口动作、恢复动作或 setup。
 5. 跨套件完整清理。换账号使用不同套件。权限、热重载和热重启专项保留 `hot_restart`。宿主不支持、恢复失败、结果未确认或断连时停止，不自动重放。报告中查看 `reuse`、恢复耗时、验证耗时及逐例证据。
+
+### 普通 Debug 入口的逐例身份
+
+将 [VM 启动示例](example/vm-launch.json) 作为 `.flutter-pilot/tests/index.json` 的 `launch` 值，按项目修改入口。升级时已有 vm_mock 配置须补 `startupPolicy: "after_attach"`。在套件或其 cases 对象上二选一：
+
+- `"loginProfile":"user-a"`：首个 setup 专用于登录，目标账号 Key 与访客 Key 互斥。已登录则仅跳过首项；访客需恰好一次成功的指定本地 HTTP Mock 和目标 Key。请将两个 Key 和规则 ID 换成实际值，所有启用的 HTTP 规则均使用直接 Mock。
+- `"fixture":"guest"`：宿主在 UI isolate 注册 `ext.flutterPilot.fixture.` 前缀的 list、prepare、inspect、reset；每次返回 version 1、ok true 和本次 runId。list 返回 fixtures 和 active:null，inspect 确认 active 为目标且 ready:true，reset 确认 active:null。清理未确认即停止。
+
+两种配置均不支持用例中途重启。用例之间热重启后重新核验。仅在隔离测试环境使用，Dio 接管前、其他客户端和 WS 不受 HTTP 兜底规则保护。

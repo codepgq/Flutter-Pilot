@@ -1,3 +1,5 @@
+import { FixtureLease } from './fixture-lifecycle';
+import { loginProfile, ensureLogin, protectLogin } from './login-profile';
 import { AfterAttach } from './after-attach';
 import { validateLaunchDocument } from '../project-launch';
 import { executeWebBatch } from './web-batch';
@@ -158,6 +160,7 @@ const spec = z
       })
       .strict()
       .optional(),
+    loginProfiles: z.record(id, loginProfile).optional(),
     reportAssertionValues: z.boolean().default(false),
     reportScreenshots: z.union([z.boolean(), z.enum(['case_end', 'failure'])]).optional(),
     suites: z
@@ -165,6 +168,8 @@ const spec = z
         z
           .object({
             id,
+            fixture: id.optional(),
+            loginProfile: id.optional(),
             webState: z.enum(['isolated', 'continuous']).optional(),
             betweenCases: z.enum(['auto', 'hot_restart', 'ui_reset', 'host_reset', 'reuse']).default('auto'),
             isolation: suiteIsolation.optional(),
@@ -176,6 +181,8 @@ const spec = z
                   z
                     .object({
                       testId: id,
+                      fixture: id.optional(),
+                      loginProfile: id.optional(),
                       delayMs: z.number().int().min(0).max(5000).default(0),
                       permissions: z.record(id, z.enum(['granted', 'denied'])).default({}),
                       systemPermission: permissionPlanSchema.optional(),
@@ -400,6 +407,14 @@ export async function readDebugProject(
     throw new TestError('INVALID_SUITE', '缺少套件清单，或清单超过 2 MiB。');
   const saved = JSON.parse(manifest);
   const config = await resolveOfflineLaunch(root, spec.parse(saved), saved.entry !== undefined);
+  if (
+    (config.runtime === 'vm_mock') !== (config.startupPolicy === 'after_attach') ||
+    (config.runtime !== 'vm_mock' && config.loginProfiles)
+  )
+    throw new TestError(
+      'INVALID_SUITE',
+      'vm_mock 必须显式声明 startupPolicy: after_attach；其他模式不能配置接管策略或 loginProfiles。',
+    );
   if (config.runtime === 'strict_mock' && saved.entry === undefined)
     throw new TestError('BOOTSTRAP_REQUIRED', '严格 Mock 需要显式配置已接入启动屏障的 Debug 入口。');
   if (new Set(config.suites.map(({ id }) => id)).size !== config.suites.length)
@@ -488,6 +503,25 @@ export async function readDebugProject(
             (item.systemPermission || Object.keys(item.permissions).length || item.delayMs)))
       )
         throw new TestError('INVALID_SUITE', 'Web 套件不支持该夹具 ' + suite.id + '/' + test.id);
+      const profileId = (typeof item === 'string' ? undefined : item.loginProfile) ?? suite.loginProfile;
+      if (
+        profileId &&
+        (config.runtime !== 'vm_mock' ||
+          !config.loginProfiles ||
+          !Object.hasOwn(config.loginProfiles, profileId) ||
+          test.steps?.some((s) => 'runtime' in s) ||
+          !test.setup?.length)
+      )
+        throw new TestError(
+          'INVALID_PROFILE',
+          '登录配置要求 vm_mock、已定义的身份和首个登录 setup，不能中途重启。',
+        );
+      const fixture = (typeof item === 'string' ? undefined : item.fixture) ?? suite.fixture;
+      if (fixture && (profileId || config.runtime !== 'vm_mock' || test.steps?.some((s) => 'runtime' in s)))
+        throw new TestError(
+          'INVALID_FIXTURE',
+          'Fixture 仅用于 vm_mock，不能同时使用登录动作配置或中途重启。',
+        );
       validateSuiteTrigger(item, test);
     }
   if ((directoryMode(project) ? await readText(project, 'tests/index.json') : undefined) !== indexBefore)
@@ -867,6 +901,7 @@ export interface DebugCaseReport {
   skippedReason?: string;
   permissionFixture?: Record<string, 'granted' | 'denied'>;
   systemPermission?: PermissionReceipt;
+  login?: 'reused' | 'logged_in';
   http?: { requests: number; mocked: number; transport: 'loopback-only' | 'after_attach' };
   ws?: { connections: number; messages: number; transport: 'loopback-only' | 'after_attach' };
   network?: {
@@ -929,6 +964,8 @@ export function debugSelection(
     ...(typeof item === 'string'
       ? { testId: item, delayMs: 0, permissions: {}, systemPermission: undefined }
       : { ...item, systemPermission: item.systemPermission }),
+    fixture: (typeof item === 'string' ? undefined : item.fixture) ?? suite?.fixture,
+    loginProfile: (typeof item === 'string' ? undefined : item.loginProfile) ?? suite?.loginProfile,
     commonScenes: suite?.commonScenes ?? [],
     suiteId: suite?.id,
     isolation: suite?.isolation,
@@ -1294,6 +1331,13 @@ export async function runDebugSuite(options: {
   const offline = config.runtime === 'offline_ui';
   const attached =
     config.runtime === 'vm_mock' ? new AfterAttach(options.resources, config.readyTimeoutMs) : undefined;
+  let lease: FixtureLease | undefined;
+  const releaseFixture = async () => {
+    if (!lease) return;
+    const held = lease;
+    lease = undefined;
+    await held.close(AbortSignal.timeout(10000));
+  };
   let controller: TestController;
   const signal = options.signal;
   const stopping = () => {
@@ -1301,7 +1345,7 @@ export async function runDebugSuite(options: {
   };
   signal.addEventListener('abort', stopping);
   const currentSignal = () => AbortSignal.any([signal, AbortSignal.timeout(60000)]);
-  const isolateWithBootstrap = async (until: AbortSignal, prior?: string) => {
+  const isolateWithBootstrap = async (until: AbortSignal, prior?: string, extension = bootstrap) => {
     while (!until.aborted) {
       const runtime = await vm.call<{ isolates: { id: string; isSystemIsolate?: boolean }[] }>('getVM');
       const candidates = [];
@@ -1310,7 +1354,7 @@ export async function runDebugSuite(options: {
         const info = await vm
           .call<{ extensionRPCs?: string[] }>('getIsolate', { isolateId: id })
           .catch(() => undefined);
-        if (info?.extensionRPCs?.includes(bootstrap)) candidates.push(id);
+        if (info?.extensionRPCs?.includes(extension)) candidates.push(id);
       }
       if (candidates.length > 1)
         throw new TestError('AMBIGUOUS_ISOLATE', '多个 isolate 注册了测试启动钩子。');
@@ -1701,7 +1745,11 @@ export async function runDebugSuite(options: {
           }
         } finally {
           lastBaseline = undefined;
-          await attached.close();
+          try {
+            await releaseFixture();
+          } finally {
+            await attached.close();
+          }
         }
       } catch {
         blocked = true;
@@ -1981,15 +2029,37 @@ export async function runDebugSuite(options: {
         const until = AbortSignal.any([currentSignal(), ...(caseSignal ? [caseSignal] : [])]);
         await prepareOffline(runId, until);
         if (!attachEndpoint) throw new TestError('VM_DISCONNECTED', 'VM 已断开');
+        const profileId = currentCase().loginProfile;
+        const rules = [
+          ...layers.flatMap((s) => s.httpRules),
+          ...(mock ? compileTestMock(mock, runId) : []),
+        ].filter((r) => r.enabled);
         await attached.start(
           attachEndpoint,
-          [...layers.flatMap((s) => s.httpRules), ...(mock ? compileTestMock(mock, runId) : [])].filter(
-            (r) => r.enabled,
-          ),
+          profileId ? protectLogin(rules, config.loginProfiles![profileId]) : rules,
           layers.flatMap((s) => s.wsRules).filter((r) => r.enabled),
-          requirements,
+          currentCase().fixture ? { ...requirements, http: true } : requirements,
           until,
         );
+        const fixture = currentCase().fixture;
+        if (fixture) {
+          const isolateId = await isolateWithBootstrap(
+            AbortSignal.any([until, AbortSignal.timeout(10000)]),
+            undefined,
+            'ext.flutterPilot.fixture.list',
+          );
+          if (isolateId !== isolate)
+            throw new TestError('FIXTURE_UNSUPPORTED', '夹具必须注册在当前 Flutter UI isolate。');
+          lease = new FixtureLease(
+            async (method, params, abort) => {
+              abort.throwIfAborted();
+              return vm.call<Record<string, unknown>>(method, { ...params, isolateId });
+            },
+            fixture,
+            runId,
+          );
+          await lease.prepare(until);
+        }
         return;
       }
       http.plan(
@@ -2120,6 +2190,36 @@ export async function runDebugSuite(options: {
         until.throwIfAborted();
       }
       return { commandMs: acknowledged - start, readyMs: performance.now() - acknowledged };
+    },
+    loginSetup: async (execute, signal) => {
+      const profileId = currentCase().loginProfile;
+      if (!profileId || !attached) return execute();
+      const profile = config.loginProfiles![profileId];
+      let start: import('./network').NetworkBaseline | undefined;
+      const result = await ensureLogin(
+        profile,
+        async (key, timeoutMs) => {
+          await assertOwnership();
+          try {
+            await automation.execute(
+              'wait_for_widget',
+              { backend: 'flutter', selector: { source: 'flutter', key }, state: 'visible', timeoutMs },
+              signal,
+            );
+            return true;
+          } catch (error) {
+            if ((error as { code?: string }).code === 'WAIT_TIMEOUT') return false;
+            throw error;
+          }
+        },
+        async () => {
+          start = await attached.observer.baseline();
+          await execute();
+        },
+        () => attached.observer.http(start!),
+        signal,
+      );
+      currentReport().login = result;
     },
     ready: attached ? async (_, signal) => attached.ready(signal) : undefined,
     cleanup: finish,
@@ -2570,6 +2670,7 @@ export async function runDebugSuite(options: {
     // Even if one teardown fails, attempt all remaining owned resources. Do
     // not release the leases until both the App and the environment are safe.
     await close('用例控制器', () => controller.dispose());
+    if (lease) await close('Fixture', releaseFixture);
     if (attached) await close('VM Mock', () => attached.close());
     await writes;
     if (suspended)

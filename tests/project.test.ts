@@ -226,6 +226,20 @@ describe('project-local identity and configuration', () => {
       { testId: registered.id },
     ]);
 
+    const launch = await json(join(sample, 'vm-launch.json'));
+    await writeFile(join(workspace, 'lib/main.dart'), 'void main() {}');
+    const candidate = (policy: string | undefined) =>
+      readDebugProject(workspace, {
+        file: 'suites.json',
+        raw: JSON.stringify({
+          ...launch,
+          startupPolicy: policy,
+          suites: [{ id: 'vm', fixture: 'guest', cases: [registered.id] }],
+        }),
+      });
+    await expect(candidate(undefined)).rejects.toMatchObject({ code: 'INVALID_SUITE' });
+    const vm = await candidate(launch.startupPolicy);
+    expect(debugSelection(vm.config, vm.tests, { testId: registered.id }).cases[0].fixture).toBe('guest');
     const navigation = bundle.scenes[0];
     navigation.targets.searchInput = { source: 'flutter', key: 'help.search' };
     navigation.targets.searchSubmit = { source: 'flutter', key: 'help.submit' };

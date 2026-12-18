@@ -510,7 +510,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     testing: {
       title: '复用 Scene 操作的 Test Case 与本轮关联断言',
       independentFlutterRuntime:
-        'Web 套件使用 runtime=web 和本地 webUrl，托管 Chromium 在首次导航前应用 Mock，逐例创建独立 Context。Flutter 独立批次默认严格 Mock 并验证宿主启动屏障。显式 offline_ui 可以直接运行普通 Debug 入口，自动捕获 VM。严格 Mock 套件 betweenCases=reuse 需要宿主 residentReuse 和 isolation 中的恢复、只读起点校验，例内显式刷新并核对本轮命中。ui_reset 使用 Scene 恢复动作和只读起点验证，host_reset 使用经宿主声明的同 isolate 清理能力。批次索引提供摘要，完整证据见逐例报告。run_debug_suite 的 suiteIds 以显式顺序合批。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。可传 continueOnError:false 关闭环境错误后继续。',
+        'vm_mock 须显式配置 after_attach，启动可能访问真实网络；套件 loginProfile 按需登录与宿主 fixture 互斥，均禁止例内重启。Web 套件使用 runtime=web 和本地 webUrl，托管 Chromium 在首次导航前应用 Mock，逐例创建独立 Context。Flutter 独立批次默认严格 Mock 并验证宿主启动屏障。显式 offline_ui 可以直接运行普通 Debug 入口，自动捕获 VM。严格 Mock 套件 betweenCases=reuse 需要宿主 residentReuse 和 isolation 中的恢复、只读起点校验，例内显式刷新并核对本轮命中。ui_reset 使用 Scene 恢复动作和只读起点验证，host_reset 使用经宿主声明的同 isolate 清理能力。批次索引提供摘要，完整证据见逐例报告。run_debug_suite 的 suiteIds 以显式顺序合批。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。可传 continueOnError:false 关闭环境错误后继续。',
       independentFlutter:
         'list_tests 和 list_debug_tests 支持 offset 和 limit（1–200），返回 totalTests，独立批次列表还返回 totalSuites。CLI list 可用 --offset 和 --limit。关闭 IDE 使用 pilot-debug list/run/center。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。已有运行目标使用 run_test。',
       independentFlutterLaunch:

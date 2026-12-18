@@ -393,3 +393,16 @@ Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用
 已连接 VM 的 run_test 可在 events[] 中设置 outboundContains（1–512 字符，去除首尾空格），匹配主观察窗口内完整 outbound 文本原文。仅在同 URL、已接入且在线的连接中唯一匹配时推送；setup 之前的订阅不参与匹配，不支持与 connectionKey 混用。用例须在主流程内触发可识别的订阅。
 
 独立批次在 launch 中声明 `"runtime":"vm_mock","startupPolicy":"after_attach","readyTimeoutMs":30000`，使用普通 Debug 入口。先正常启动，按用例安装场景并等待 Dio，前置动作后再检查所需连接；主观察窗口不计启动流量。启动和未被接管的连接仍可能访问真实网络，不能用于要求完全离线的用例。独立批次自行启动；已连接 VM 使用 run_test。严格宿主的应答规则、connectionKey 和权限夹具不能直接复用。
+
+### vm_mock 按需登录
+
+在 launch.loginProfiles 中定义 `{"user-a":{"accountKey":"fixture.a","guestKey":"guest","loginRuleId":"local-login"}}`，套件或套件内的用例对象声明 `loginProfile: "user-a"`。用例的第一项 setup 必须是独立的登录 UI action，后续 setup 始终执行。两个 Key 必须对应互斥的稳定状态，accountKey 只标识目标虚构账号，不能用通用首页标志。账号相符时跳过首次 setup；访客执行一次，核对目标状态和本次成功的本地 HTTP Mock；冲突或未知时停止。batch.json 中 login 为 reused 或 logged_in。仅使用隔离测试环境；兜底规则只覆盖已接管 Dio，不覆盖启动、其他客户端或 WS。热重启后重新判断身份。
+
+### 普通 Debug 入口的逐例身份
+
+将 [VM 启动示例](../resources/testing/docs/example/vm-launch.json) 作为 `.flutter-pilot/tests/index.json` 的 `launch` 值，按项目修改入口。升级时已有 vm_mock 配置须补 `startupPolicy: "after_attach"`。在套件或其 cases 对象上二选一：
+
+- `"loginProfile":"user-a"`：首个 setup 专用于登录，目标账号 Key 与访客 Key 互斥。已登录则仅跳过首项；访客需恰好一次成功的指定本地 HTTP Mock 和目标 Key。请将两个 Key 和规则 ID 换成实际值，所有启用的 HTTP 规则均使用直接 Mock。
+- `"fixture":"guest"`：宿主在 UI isolate 注册 `ext.flutterPilot.fixture.` 前缀的 list、prepare、inspect、reset；每次返回 version 1、ok true 和本次 runId。list 返回 fixtures 和 active:null，inspect 确认 active 为目标且 ready:true，reset 确认 active:null。清理未确认即停止。
+
+两种配置均不支持用例中途重启。用例之间热重启后重新核验。仅在隔离测试环境使用，Dio 接管前、其他客户端和 WS 不受 HTTP 兜底规则保护。

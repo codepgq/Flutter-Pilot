@@ -145,6 +145,7 @@ export async function ensureProjectDocs(directory: string) {
     'example/tests/cases/help_mocked.json',
     'example/tests/suites/navigation_smoke.json',
     'example/tests/index.json',
+    'example/vm-launch.json',
     'README.md',
   ];
   return new SceneFiles(directory).locked(async () => {

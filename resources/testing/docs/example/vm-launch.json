@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "entry": "lib/main.dart",
+  "runtime": "vm_mock",
+  "startupPolicy": "after_attach",
+  "readyTimeoutMs": 30000,
+  "loginProfiles": {
+    "user-a": { "accountKey": "fixture.a", "guestKey": "guest", "loginRuleId": "local-login" }
+  }
+}
