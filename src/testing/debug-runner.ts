@@ -395,6 +395,11 @@ export async function readDebugProject(
   if (!manifest || (!directoryMode(project) && Buffer.byteLength(manifest) > limit))
     throw new TestError('INVALID_SUITE', '缺少套件清单，或清单超过 2 MiB。');
   const saved = JSON.parse(manifest);
+  if (saved?.runtime === 'vm_mock')
+    throw new TestError(
+      'VM_STARTUP_UNGUARDED',
+      '普通 VM 尚不能保证在首个业务请求前接管 HTTP 和 WS。未启动应用，未回退到真实网络。',
+    );
   const config = await resolveOfflineLaunch(root, spec.parse(saved), saved.entry !== undefined);
   if (config.runtime === 'strict_mock' && saved.entry === undefined)
     throw new TestError('BOOTSTRAP_REQUIRED', '严格 Mock 需要显式配置已接入启动屏障的 Debug 入口。');
