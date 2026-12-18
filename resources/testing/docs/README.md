@@ -1,6 +1,6 @@
 # Flutter Pilot 宿主项目使用手册
 
-适用于 Flutter Pilot `0.0.48`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+适用于 Flutter Pilot `0.0.49`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 **从 0.0.45 升级：** 无需修改 Scene 或用例。重连 MCP 后，通过 `list_sessions` 查看当前项目会话最近 20 条工具异常（`recentIssues`），服务停止后清空。例如截图报 `UI_UNAVAILABLE` 时，将布局标为未验收，继续检查本轮网络记录。快照和普通截图的缓存调用被 VM 拒绝时，插件只在同一 isolate 重建并重试一次。不要重复点击或提交。
 
@@ -352,6 +352,12 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 中心在线时 `run` 可能先返回 `queued`。用同一项目参数执行 `status ID`、`report ID` 或 `cancel ID`，其中 `ID` 是返回的批次 ID。指定了自定义报告目录时查询也带上相同的 `--reports`。
 
 ## 报告与故障排查
+
+**0.0.49 升级说明。** Flutter 独立批次合并连续相同的截图，保留各检查点。旧配置无需迁移。同 URL 多连接需要定向推送时，先更新宿主的 `pilot_debug_bootstrap.dart`，再按以下方式配置。
+
+在 Debug 宿主用 `fixtures.connectWebSocket(uri, connectionKey: 'private')` 标识连接。连接名仅随本地握手头 `x-pilot-connection-key` 传递，使用 1–128 位字母、数字、点、下划线或连字符，以字母或数字开头。不要使用账户或凭据。`wsEndpoints` 只声明原始 URL，普通 WS 规则仍按原 URL 匹配。
+
+例如 `events` 中配置 `{"id":"push","after":"ready","url":"wss://api.example.test/feeds","connectionKey":"private","text":"{}"}`。仅在本代在线连接中按 URL 和连接名精确匹配；省略连接名时仅按 URL。零条或多条均报 `WS_TARGET`，不广播、不重试。普通 VM 和浏览器测试不支持该字段，执行前拒绝。
 
 **0.0.48 升级说明。** Flutter 独立批次默认保存未遮盖的检查点截图。批次所用 Scene 中有动作输入声明 `secret:true` 时，整批禁用截图，即使显式开启也不会保存。其他敏感页面请在升级前将 `launch.reportScreenshots` 设为 `false`。在 [测试目录](example/tests/index.json) 的 `launch` 中可改为 `"failure"`（仅失败）或 `"case_end"`（结束时）。打开一键报告或批次报告，点击用例封面，用左右方向键翻图。请保留原始截图目录。
 
