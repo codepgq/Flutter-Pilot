@@ -111,7 +111,9 @@ describe('test dashboard', () => {
       stderr: '',
       stdout: '',
     });
-    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('<h1><script>');
+    expect(html).toContain('&lt;img src=x&gt;');
+    expect(html).toContain('type="search"');
     expect(html).toContain('&lt;script&gt;');
   });
 
@@ -151,6 +153,8 @@ describe('test dashboard', () => {
       boundary: '历史记录，不是实时状态',
     });
     expect(html).toContain('run-1');
+    expect(html).toContain('aria-label="用例导航"');
+    expect(html).toContain('type="search"');
     expect(html).toContain('0 失败');
     expect(html).toContain('&lt;script&gt;app&lt;/script&gt;');
     expect(html).not.toContain('<script>app</script>');
@@ -361,6 +365,8 @@ describe('test dashboard', () => {
         if (middleStatus === 'cancelled') expect(report.status).toBe('cancelled');
         const html = await (await fetch(`${base}/reports/${id}.html`)).text();
         expect(html).toContain('Flutter Pilot 批次报告');
+        expect(html).toContain('aria-label="用例导航"');
+        expect(html).toContain('type="search"');
         expect(html).toContain(`${id}/2.json`);
         expect(html).toContain('reset/submit-example-order');
         if (middleStatus === 'failed') expect(html).toContain('余额不符');
@@ -529,6 +535,8 @@ describe('test dashboard', () => {
         );
         const html = await (await fetch(`${base}/reports/${id}.html`)).text();
         expect(html).toContain('Flutter Integration Test 报告');
+        expect(html).toContain('aria-label="用例导航"');
+        expect(html).toContain('type="search"');
         expect(html).toContain(`${id}/2.json`);
         expect(html).toContain('Pilot 目标 target');
         expect(close).toHaveBeenCalledTimes(1);

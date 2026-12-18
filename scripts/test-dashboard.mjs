@@ -23,12 +23,12 @@ const experimentReportPath = join(
 const port = Number(process.env.PILOT_TEST_DASHBOARD_PORT || 4189);
 const host = '127.0.0.1';
 
-async function loadRunnerEnvironment() {
+async function loadTestingModule(name) {
   const folder = await mkdtemp(join(tmpdir(), 'pilot-dashboard-runtime-'));
   const outfile = join(folder, 'runner.cjs');
   try {
     await build({
-      entryPoints: [join(root, 'src/testing/runner-environment.ts')],
+      entryPoints: [join(root, 'src/testing', name + '.ts')],
       outfile,
       bundle: true,
       platform: 'node',
@@ -189,84 +189,187 @@ export async function saveReport(dir, run) {
   }
 }
 
-function renderBatch(run) {
-  const count = (status) => run.cases.filter((test) => test.status === status).length;
-  const steps = run.cases
-    .filter((test) => test.steps?.length)
-    .map((test) => {
-      const items = test.steps
-        .map(
-          (step) =>
-            `<li>${escapeHtml(step.path)} · ${escapeHtml(step.tool)} · ${escapeHtml(step.status)}${step.failure ? ` · ${escapeHtml(step.failure)}` : ''}</li>`,
-        )
-        .join('');
-      return `<details><summary>${escapeHtml(test.name)} · ${test.steps.length} 步</summary><ol>${items}</ol></details>`;
-    })
-    .join('');
-  const rows = run.cases
+const { renderReportPage, statusBadge } = await loadTestingModule('debug-report');
+
+// Dashboard runs use their own evidence filenames and may not have a Debug batch.
+function dashboardEntry(test, number, suite, folder) {
+  const e = test.environment;
+  const life = test.lifecycle;
+  const failure = [
+    test.failure,
+    e?.cleanupFailure,
+    test.previousFailure && '前序失败：' + test.previousFailure + '（请检查可能的残留状态）',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const routes = [...new Set((e?.http ?? []).filter((r) => r.path).map((r) => r.method + ' ' + r.path))];
+  const info = [
+    test.assertionsTotal != null
+      ? '断言 ' + (test.assertionsPassed ?? '—') + '/' + test.assertionsTotal
+      : typeof test.assertions === 'number'
+        ? '断言 ' + test.assertions
+        : '',
+    test.runId && 'Run ID ' + test.runId,
+    test.runnerId && 'Runner ID ' + test.runnerId,
+    life &&
+      'PID / Binding / 序号 / 页面 State：' +
+        [life.pid, life.binding, life.sequence, life.pageState].join(' / '),
+    e &&
+      'Scene ' +
+        e.sceneId +
+        ' · HTTP ' +
+        (e.http?.length ?? 0) +
+        ' ' +
+        routes.join(', ') +
+        ' · WS ' +
+        (e.ws?.length ?? 0),
+    (e?.reset ?? test.reset) && '重置 ' + (e?.reset ?? test.reset),
+    (e?.cleanup ?? test.cleanup) && '清理 ' + (e?.cleanup ?? test.cleanup),
+  ].filter(Boolean);
+  const steps = (test.steps ?? [])
     .map(
-      (test, index) =>
-        `<tr><td><a href="${escapeHtml(run.id)}/${index + 1}.json">${escapeHtml(test.name)}</a></td><td>${escapeHtml(test.status)}</td><td>${escapeHtml(test.assertionsPassed ?? '—')}/${escapeHtml(test.assertionsTotal ?? '—')}</td><td>${escapeHtml(test.durationMs ?? '—')}</td><td>${escapeHtml(test.runId ?? '—')}</td><td>${escapeHtml(test.reset ?? '—')}</td><td>${escapeHtml(test.cleanup ?? '—')}</td><td>${escapeHtml(test.previousFailure ? `前序用例失败：${test.previousFailure}` : '—')}</td><td>${escapeHtml(test.failure ?? '—')}</td></tr>`,
+      (step) =>
+        '<li>' +
+        [step.path, step.tool, step.status, step.failure].filter(Boolean).map(escapeHtml).join(' · ') +
+        '</li>',
     )
     .join('');
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot 批次报告</title><style>body{font:15px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#172033}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd}section{overflow:auto}</style><h1>Flutter Pilot 批次报告</h1><p>${escapeHtml(run.id)} · ${escapeHtml(run.startedAt)} · ${run.durationMs} ms</p><p>${count('passed')} 通过 · ${count('failed')} 断言失败 · ${count('error')} 运行错误 · ${count('cancelled')} 取消 · ${count('uncertain')} 未确认 · ${count('skipped')} 未执行</p><p>${escapeHtml(run.failure ?? '')}</p><p>覆盖交易实验台的内存订单状态。逐例 JSON 包含准备步骤、Mock 清理和 Pilot 断言记录。</p><section><table><thead><tr><th>用例</th><th>状态</th><th>断言</th><th>耗时 (ms)</th><th>Run ID</th><th>重置</th><th>清理</th><th>前序失败</th><th>失败原因</th></tr></thead><tbody>${rows}</tbody></table></section>${steps ? `<h2>操作步骤</h2>${steps}` : ''}</html>`;
-}
-
-function renderFlutterBatch(run) {
-  const rows = run.cases
-    .map((test, index) => {
-      const lifecycle = test.lifecycle;
-      const evidence = test.environment;
-      const folder = `${escapeHtml(run.id)}/${index + 1}`;
-      const screenshot = evidence?.screenshot ? ` · <a href="${folder}.png">截图</a>` : '';
-      const routes = [
-        ...new Set(
-          (evidence?.http ?? []).filter(({ path }) => path).map(({ method, path }) => `${method} ${path}`),
-        ),
-      ];
-      const routeInfo = routes.length ? ` (${escapeHtml(routes.join(', '))})` : '';
-      const network = evidence
-        ? `${escapeHtml(evidence.sceneId)} · HTTP ${evidence.http?.length ?? 0}${routeInfo} · WS ${evidence.ws?.length ?? 0}${screenshot}`
-        : '—';
-      const cleanup = evidence ? `${escapeHtml(evidence.reset)} / ${escapeHtml(evidence.cleanup)}` : '—';
-      const problems = [
-        test.failure,
-        evidence?.cleanupFailure,
-        test.previousFailure && `前序失败：${test.previousFailure}（请检查可能的残留状态）`,
-      ]
-        .filter(Boolean)
-        .join('\n');
-      return `<tr><td><a href="${folder}.json">${escapeHtml(test.name)}</a></td><td>${escapeHtml(test.status)}</td><td>${escapeHtml(test.runnerId ?? '—')}</td><td>${escapeHtml(test.durationMs ?? '—')}</td><td>${escapeHtml(lifecycle ? `${lifecycle.pid} / ${lifecycle.binding} / ${lifecycle.sequence} / ${lifecycle.pageState}` : '—')}</td><td>${network}</td><td>${cleanup}</td><td>${escapeHtml(problems || '—')}</td></tr>`;
-    })
-    .join('');
-  const tally = (status) => run.cases.filter((test) => test.status === status).length;
-  const session = run.pilot
-    ? `<p>Pilot 目标 ${escapeHtml(run.pilot.targetId)} · VM PID ${escapeHtml(run.pilot.vmPid ?? '—')}</p><p>Scene 快照 SHA-256 ${escapeHtml(run.pilot.sceneDigest)}</p>`
+  const files = folder
+    ? '<nav class="row links"><a href="' +
+      folder +
+      '.json">逐例 JSON</a>' +
+      (e?.screenshot ? '<a href="' + folder + '.png">截图</a>' : '') +
+      '</nav>'
     : '';
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Integration Test 报告</title><style>body{font:15px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#172033}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd;white-space:pre-wrap}section,pre{overflow:auto}</style><h1>Flutter Integration Test 报告</h1><p>${escapeHtml(run.id)} · ${escapeHtml(run.startedAt)} · ${escapeHtml(run.durationMs)} ms · 退出码 ${escapeHtml(run.exitCode ?? '—')}</p><p>${tally('passed')} 通过 · ${tally('failed')} 断言失败 · ${tally('error')} 运行错误 · ${tally('uncertain')} 未确认 · ${tally('skipped')} 未执行</p><p>${escapeHtml(run.failure ?? '')}</p>${session}<section><table><thead><tr><th>用例</th><th>状态</th><th>Runner ID</th><th>耗时 (ms)</th><th>PID / Binding / 序号 / 页面 State</th><th>Scene 与网络证据</th><th>重置 / 清理</th><th>失败原因</th></tr></thead><tbody>${rows}</tbody></table></section><p>${escapeHtml(run.testId)} · ${escapeHtml(run.suiteFile ?? '')} · ${run.pilot ? 'Pilot 本机夹具证据' : '仅 Flutter Runner 结果（不含 Pilot 重置或网络证据）'}</p><details><summary>Flutter Runner 输出</summary><pre>${escapeHtml(run.stderr)}</pre><pre>${escapeHtml(run.stdout)}</pre></details></html>`;
+  return {
+    number,
+    name: test.name ?? test.testId,
+    durationMs: Number.isFinite(test.durationMs) ? test.durationMs : undefined,
+    item: {
+      testId: test.testId ?? test.id ?? test.name ?? String(number),
+      suiteId: suite,
+      status: test.status ?? 'uncertain',
+      skippedReason: failure || undefined,
+    },
+    supplementalHtml:
+      info.map((value) => '<p class="reason">' + escapeHtml(value) + '</p>').join('') +
+      (steps ? '<h3>操作步骤</h3><ol class="timeline">' + steps + '</ol>' : '') +
+      files,
+  };
 }
 
 export function renderReport(run) {
-  if (run.source === 'flutter-runner') return renderFlutterBatch(run);
-  if (run.cases) return renderBatch(run);
-  const status = run.status === 'passed' ? '通过' : run.status === 'failed' ? '失败' : run.status;
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>测试报告 - ${escapeHtml(run.testId)}</title><style>body{font:15px system-ui;max-width:1000px;margin:40px auto;padding:0 20px;color:#18212f}pre{white-space:pre-wrap;background:#f4f6fa;padding:16px;border-radius:8px;overflow:auto}.fail{color:#b42318}.pass{color:#067647}</style><h1>测试报告：${escapeHtml(run.testId)}</h1><p class="${run.status === 'passed' ? 'pass' : 'fail'}">结果：${escapeHtml(status)}</p><p>命令：<code>${escapeHtml(run.command)}</code></p><p>开始：${escapeHtml(run.startedAt)}　结束：${escapeHtml(run.finishedAt)}　耗时：${escapeHtml(run.durationMs)} ms　退出码：${escapeHtml(run.exitCode)}</p>${run.failure ? `<h2>失败原因</h2><pre class="fail">${escapeHtml(run.failure)}</pre>` : ''}<h2>标准错误</h2><pre>${escapeHtml(run.stderr)}</pre><h2>标准输出</h2><pre>${escapeHtml(run.stdout)}</pre></html>`;
+  const flutter = run.source === 'flutter-runner';
+  const title = flutter ? 'Flutter Integration Test 报告' : run.cases ? 'Flutter Pilot 批次报告' : '测试报告';
+  const cases = (run.cases ?? [run]).map((test, i) =>
+    dashboardEntry(
+      test,
+      i + 1,
+      run.testId,
+      run.cases && run.id ? encodeURIComponent(run.id) + '/' + (i + 1) : undefined,
+    ),
+  );
+  const counts = ['passed', 'failed', 'error', 'cancelled', 'uncertain', 'skipped']
+    .map((status) => statusBadge(status) + ' ' + cases.filter((c) => c.item.status === status).length)
+    .join(' · ');
+  const session = run.pilot
+    ? '<p>Pilot 目标 ' +
+      escapeHtml(run.pilot.targetId) +
+      ' · VM PID ' +
+      escapeHtml(run.pilot.vmPid ?? '—') +
+      '</p><p>Scene 快照 SHA-256 ' +
+      escapeHtml(run.pilot.sceneDigest) +
+      '</p>'
+    : '';
+  const context = flutter
+    ? '<p>' +
+      escapeHtml(run.suiteFile ?? '') +
+      ' · ' +
+      (run.pilot ? 'Pilot 本机夹具证据' : '仅 Flutter Runner 结果（不含 Pilot 重置或网络证据）') +
+      '</p>'
+    : run.cases
+      ? '<p>覆盖交易实验台的内存订单状态。逐例 JSON 包含准备步骤、Mock 清理和 Pilot 断言记录。</p>'
+      : '';
+  const output =
+    flutter || !run.cases
+      ? '<details><summary>' +
+        (flutter ? 'Flutter Runner 输出' : '运行日志') +
+        '</summary><p>命令：' +
+        escapeHtml(redactSecrets(run.command ?? '')) +
+        '</p><h3>标准错误</h3><pre>' +
+        escapeHtml(redactSecrets(run.stderr ?? '')) +
+        '</pre><h3>标准输出</h3><pre>' +
+        escapeHtml(redactSecrets(run.stdout ?? '')) +
+        '</pre></details>'
+      : '';
+  const meta = [
+    run.id,
+    run.startedAt,
+    run.finishedAt,
+    run.durationMs != null ? run.durationMs + ' ms' : '',
+    run.exitCode != null ? '退出码 ' + run.exitCode : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return renderReportPage({
+    dashboard: true,
+    title,
+    cases,
+    header:
+      '<header><p class="brand">FLUTTER PILOT / ' +
+      title +
+      '</p><h1>' +
+      escapeHtml(run.testId ?? title) +
+      '</h1>' +
+      statusBadge(run.status ?? 'uncertain') +
+      '<p>' +
+      escapeHtml(meta) +
+      '</p></header>' +
+      (run.failure ? '<p class="problem">' + escapeHtml(run.failure) + '</p>' : ''),
+    links:
+      '<details><summary>执行信息</summary><p>' + counts + '</p>' + session + context + '</details>' + output,
+  });
 }
 
 export function renderExperimentReport(experiment) {
-  const rows = experiment.pilot.tests
-    .map(
-      (test) =>
-        `<tr><td>${escapeHtml(test.name)}</td><td>${escapeHtml(test.status)}</td><td>${escapeHtml(test.assertionsPassed)}/${escapeHtml(test.assertionsTotal)}</td><td>${escapeHtml(test.durationMs)} ms</td><td><code>${escapeHtml(test.runId)}</code></td><td>${escapeHtml(test.failure || '无失败原因')}</td></tr>`,
-    )
+  const cases = [];
+  const groups = [
+    ['Flutter Integration Test', experiment.integration],
+    ['Flutter Pilot Test Case', experiment.pilot],
+  ];
+  const summary = groups
+    .map(([name, group]) => {
+      for (const test of group.tests) cases.push(dashboardEntry(test, cases.length + 1, name));
+      const tally = [
+        group.passed ?? '—',
+        '/',
+        group.total ?? group.tests.length,
+        ' 通过，',
+        group.failed ?? '—',
+        ' 失败，',
+        group.assertionsPassed ?? '—',
+        group.assertionsTotal != null ? '/' + group.assertionsTotal : '',
+        ' 项断言',
+      ].join('');
+      return '<p>' + name + '：' + escapeHtml(tally) + '</p>';
+    })
     .join('');
-  const integrationRows = experiment.integration.tests
-    .map(
-      (test) =>
-        `<tr><td>${escapeHtml(test.name)}</td><td>${escapeHtml(test.status)}</td><td>${escapeHtml(test.assertions)}</td></tr>`,
-    )
-    .join('');
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter E2E 实验报告</title><style>body{font:15px system-ui;max-width:1040px;margin:32px auto;padding:0 20px;color:#172033}table{width:100%;border-collapse:collapse;margin:12px 0 24px}th,td{text-align:left;border-bottom:1px solid #e4e9f1;padding:9px 8px}th{color:#536176}code{font-size:12px;overflow-wrap:anywhere}.pass{color:#067647}.note{border-left:3px solid #d97706;padding:8px 12px;background:#fff8eb}</style><h1>Flutter E2E 实验报告</h1><p>${escapeHtml(experiment.date)} · ${escapeHtml(experiment.project)} · ${escapeHtml(experiment.device)}</p><p>Flutter ${escapeHtml(experiment.flutter)} · Flutter Pilot ${escapeHtml(experiment.flutterPilot)}</p><h2>汇总</h2><p class="pass">Integration Test：${escapeHtml(experiment.integration.passed)}/${escapeHtml(experiment.integration.total)} 通过，${escapeHtml(experiment.integration.failed)} 失败，${escapeHtml(experiment.integration.assertionsPassed)} 项断言；Pilot：${escapeHtml(experiment.pilot.passed)}/${escapeHtml(experiment.pilot.total)} 通过，${escapeHtml(experiment.pilot.failed)} 失败，${escapeHtml(experiment.pilot.assertionsPassed)}/${escapeHtml(experiment.pilot.assertionsTotal)} 项断言</p><h2>Flutter Integration Test</h2><table><thead><tr><th>用例</th><th>结果</th><th>断言</th></tr></thead><tbody>${integrationRows}</tbody></table><h2>Flutter Pilot Test Case</h2><table><thead><tr><th>用例</th><th>结果</th><th>断言</th><th>耗时</th><th>Run ID</th><th>失败原因</th></tr></thead><tbody>${rows}</tbody></table><p class="note">${escapeHtml(experiment.boundary)}</p><p>失败用例：Integration ${escapeHtml(experiment.integration.failed)}，Pilot ${escapeHtml(experiment.pilot.failed)}。本记录为 ${escapeHtml(experiment.date)} 的初始实验，不代表当前最新运行状态。</p></html>`;
+  const title = 'Flutter E2E 实验报告';
+  const meta = [
+    experiment.date,
+    experiment.project,
+    experiment.device,
+    'Flutter ' + experiment.flutter,
+    'Flutter Pilot ' + experiment.flutterPilot,
+  ].join(' · ');
+  return renderReportPage({
+    dashboard: true,
+    title,
+    cases,
+    header: '<header><h1>' + title + '</h1><p>' + escapeHtml(meta) + '</p></header>',
+    links:
+      summary + '<p>' + escapeHtml(experiment.boundary) + ' 本记录为初始实验，不代表当前最新运行状态。</p>',
+  });
 }
 
 const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot 测试运行台</title><style>
@@ -315,7 +418,7 @@ export async function createFlutterRunners(config, { reportDir, launch, openEnvi
               (launch
                 ? undefined
                 : async (batch, signal) => {
-                    environmentModule ??= loadRunnerEnvironment().catch((error) => {
+                    environmentModule ??= loadTestingModule('runner-environment').catch((error) => {
                       environmentModule = undefined;
                       throw error;
                     });

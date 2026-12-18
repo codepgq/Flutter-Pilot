@@ -1,5 +1,7 @@
 # Flutter Pilot
 
+**0.0.51 · 统一测试报告**　修复一键测试结束后自动打开旧版汇总页的问题。业务测试、功能验证、完整测试和独立批次共用新版报告，可按用例、错误信息和日志检索，按状态或耗时筛选。跨批次重复执行同一用例时，截图和日志按各自的执行序号关联。 在 Cursor 侧栏或工作台点击「测试」后，打开 `.flutter-pilot/reports/quick-<ID>/report.html` 即可查看。展开「测试范围」查看各套件和未选用例。升级后无需修改 `quick-test.json` 或用例定义；新版样式仅用于新生成的报告。
+
 <img src="resources/icons/plugin.png" width="96" height="96" alt="Flutter Pilot 图标">
 
 Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务回归**。在 Cursor / VS Code 里可查看 HTTP 和 WebSocket、模拟业务状态、操作界面；测试用例保存后，也能在**没有 IDE、没有 Agent**的情况下从终端运行 Flutter 批次，按例切换夹具并生成报告。
@@ -11,7 +13,7 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想用浏览器或 Agent 联调：[Web 运行时](#web-运行时) · [MCP 与编码 Agent](#mcp-与编码-agent)。
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.50`。Flutter Debug 支持[内部路由导航](docs/workflows.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.50` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.51`。Flutter Debug 支持[内部路由导航](docs/workflows.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.50` 对应的源码。
 
 调试时如果 Flutter 快照或截图失败，Agent 可通过 `list_sessions` 的 `recentIssues` 回看异常，继续核对网络等独立项目。MCP 独立批次默认在可恢复错误且清理完成后继续下一例。[查看调试策略](docs/mcp.md)。
 
@@ -83,8 +85,8 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.50.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.50.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.51.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.51.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -99,7 +101,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.50.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.51.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 

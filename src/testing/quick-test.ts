@@ -11,12 +11,12 @@ import { debugBatch, startDebugBatch } from './debug-client';
 import {
   debugBatchId,
   escaped,
-  screenshotGallery,
-  galleryDialog,
-  galleryStyles,
-  debugReportScriptHash,
+  renderReportPage,
+  startupTiming,
+  statusBadge,
+  summarizeDebugCaseForHtml,
+  type ReportEntry,
   readDebugReportFile,
-  type DebugScreenshot,
 } from './debug-report';
 import { readDebugProject, type DebugBatchReport } from './debug-runner';
 
@@ -100,8 +100,9 @@ export function quickTimeline(
   });
 }
 interface Row extends QuickSuite {
-  evidence?: (DebugScreenshot[] | undefined)[];
-  timing?: string;
+  details?: DebugBatchReport['cases'];
+  startup?: DebugBatchReport['startup'];
+  coldStarts?: number;
   offset?: number;
   id?: string;
   status: string;
@@ -135,90 +136,75 @@ export function caseProgress(planned: QuickCase[], report: DebugBatchReport, don
     };
   });
 }
-const statusLabel = (status: string) =>
-  (
-    ({
-      passed: '通过',
-      failed: '未通过',
-      error: '运行错误',
-      skipped: '未执行',
-      uncertain: '待确认',
-      cancelled: '已取消',
-    }) as Record<string, string>
-  )[status] ?? status;
-function batchTiming(report: DebugBatchReport) {
-  const startup = report.startup;
-  if (!startup) return;
-  const total = (field: 'restartMs' | 'initializeMs' | 'firstUiMs' | 'screenshotsMs') =>
-    formatDuration(report.cases.reduce((sum, item) => sum + (item.performance?.[field] ?? 0), 0));
-  const phases = [
-    ['校验', startup.validationMs],
-    ['设备与环境', startup.deviceMs],
-    ['Flutter 启动', startup.launchMs],
-    ['VM 连接', startup.connectMs],
-    ['接入后准备', startup.setupMs],
-  ] as const;
-  const launch = phases.flatMap(([name, ms]) => (ms === undefined ? [] : [name + ' ' + formatDuration(ms)]));
-  return `批次启动 · ${launch.join(' · ')}。用例累计 · 热重启 ${total('restartMs')} · 初始化 ${total('initializeMs')} · 首个 UI 请求 ${total('firstUiMs')} · 截图 ${total('screenshotsMs')}`;
-}
-
-function quickScreenshots(row: Row, index: number) {
-  if (!row.file) return '';
-  const number = (row.offset ?? 0) + index + 1;
-  const folder = dirname(row.file);
-  const cards = screenshotGallery(
-    row.evidence?.[index],
-    number,
-    false,
-    (file) => pathToFileURL(join(folder, file)).href,
-  );
-  return cards ? '<div class="gallery">' + cards + '</div>' : '';
-}
-
 export function renderQuickReport(
   rows: Row[],
   excluded: string[],
   message: string,
   mode: QuickMode = 'business',
   durationMs?: number,
+  startedAt?: number,
 ) {
   const cases = rows.flatMap((r) => r.cases);
 
   function summary(list: typeof cases) {
     return `<strong>${list.filter((c) => c.status === 'passed').length} / ${list.length} 次执行通过 · ${new Set(list.map((c) => c.testId)).size} 条不同用例</strong>`;
   }
-  const blocks = rows
-    .map((row, i) => {
-      const heading =
-        mode === 'all' && row.stage && row.stage !== rows[i - 1]?.stage
-          ? `<h2>${modeNames[row.stage]}</h2>${summary(rows.filter((r) => r.stage === row.stage).flatMap((r) => r.cases))}`
-          : '';
-      const timing = row.timing ? `<p>${escaped(row.timing)}</p>` : '';
-      const items = row.cases
-        .map((item, index) => {
-          const label = escaped(item.name || item.testId);
-          const link = row.file
-            ? `<a href="${escaped(pathToFileURL(join(dirname(row.file), `${(row.offset ?? 0) + index + 1}.html`)).href)}">${label}</a>`
-            : label;
-          return `<li><b class="${escaped(item.status)}">${escaped(statusLabel(item.status))}</b>${link}${item.durationMs === undefined ? '' : ' · ' + formatDuration(item.durationMs)}${item.reason ? '<p>' + escaped(item.reason) + '</p>' : ''}${quickScreenshots(row, index)}</li>`;
-        })
-        .join('');
-      const detail = row.file
-        ? `<a href="${escaped(pathToFileURL(row.file).href)}">批次详情与截图 →</a>`
-        : '';
-      const cleanup = ['machine_confirmed', 'simulator_confirmed'].includes(row.cleanup ?? '')
-        ? '清理已确认'
-        : '清理未确认';
-      return `${heading}${timing}<section><h2>${escaped(row.suite)} · ${escaped(statusLabel(row.status))}</h2>${row.reason ? '<p>' + escaped(row.reason) + '</p>' : ''}<ol>${items}</ol>${detail} <small>${row.id ? cleanup : ''}</small></section>`;
+  const entries: ReportEntry[] = [];
+  const batches = rows.filter((row) => row.file && !row.offset);
+  for (const row of rows) {
+    const directory = row.file ? pathToFileURL(dirname(row.file) + '/').href : undefined;
+    for (const [i, planned] of row.cases.entries()) {
+      const detail = row.details?.[i];
+      entries.push({
+        number: entries.length + 1,
+        fileNumber: (row.offset ?? 0) + i + 1,
+        directory,
+        name: planned.name,
+        durationMs: planned.durationMs,
+        item: detail ?? {
+          occurrence: '',
+          testId: planned.testId,
+          suiteId: row.suite,
+          status: planned.status === 'pending' ? 'skipped' : planned.status,
+          skippedReason: planned.reason,
+        },
+      });
+    }
+  }
+  const stages =
+    mode === 'all'
+      ? (['selfCheck', 'business'] as const)
+          .map(
+            (stage) =>
+              `<h2>${modeNames[stage]}</h2>${summary(rows.filter((row) => row.stage === stage).flatMap((row) => row.cases))}`,
+          )
+          .join('')
+      : '';
+  const suites = rows
+    .map(
+      (row) =>
+        `<div class="row"><b>${escaped(row.suite)}</b>${statusBadge(row.status)}${row.reason ? `<span class="problem">${escaped(row.reason)}</span>` : ''}${row.id ? `<small>${['machine_confirmed', 'simulator_confirmed'].includes(row.cleanup ?? '') ? '清理已确认' : '清理未确认'}</small>` : ''}</div>`,
+    )
+    .join('');
+  const links = batches
+    .map((row) => {
+      const dir = escaped(pathToFileURL(dirname(row.file!) + '/').href);
+      return `<nav class="row links" aria-label="批次文件">${batches.length > 1 ? `<b>${escaped(row.suite)}</b>` : ''}<a href="${dir}report.html">批次详情与截图 →</a><a href="${dir}batch.json">批次 JSON</a><a href="${dir}definition.json">脱敏定义快照</a></nav>`;
     })
     .join('');
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src file:;script-src ${debugReportScriptHash};style-src 'unsafe-inline'"><title>Flutter Pilot · 回归报告</title><style>
-  :root{--surface:white;--ink:#192b40;--accent:#5236c2;--border:#dedbea;--muted:#566379}${galleryStyles}
-  body{margin:42px auto;padding:0 20px;max-width:840px;background:#f4f6fa;color:#192b40;font:16px/1.6 system-ui}
-  section{background:white;padding:18px 24px;margin:16px 0;border-radius:12px}h2{font-size:18px;margin:0}p{overflow-wrap:anywhere}a{color:#1457ad;text-underline-offset:4px}small{color:#566379}li{padding:5px 0}b{color:#9d3b17;margin-right:14px}b.passed{color:#107452}
-  </style><small>FLUTTER PILOT · ${escaped(new Date().toLocaleString('zh-CN'))}</small><h1>${modeNames[mode]}报告</h1><p>${escaped(message)}</p>${durationMs === undefined ? '' : '<strong>总耗时 ' + formatDuration(durationMs) + '</strong>'}
-  ${mode === 'all' ? '' : summary(cases)}${blocks}
-  <p>本次范围外的用例 · ${escaped(excluded.join('、') || '无')}</p>${rows.some((row) => row.evidence?.some((shots) => shots?.some((shot) => shot.status === 'saved'))) ? galleryDialog : ''}</html>`;
+  const status =
+    ['uncertain', 'cancelled', 'error', 'failed'].find((state) =>
+      rows.some((row) => row.status === state || row.cases.some((item) => item.status === state)),
+    ) ?? (rows.length && rows.every((row) => row.status === 'passed') ? 'passed' : 'error');
+  const title = modeNames[mode] + '报告';
+  return renderReportPage({
+    quick: true,
+    title,
+    cases: entries,
+    coldStarts: batches.length ? batches.reduce((sum, row) => sum + (row.coldStarts ?? 0), 0) : undefined,
+    header: `<header><p class="brand">FLUTTER PILOT / ${title}</p><h1>${modeNames[mode]} · ${rows.length} 个套件</h1><div class="row">${statusBadge(status)}<p>${startedAt === undefined ? '' : escaped(new Date(startedAt).toLocaleString('zh-CN')) + ' · '}${escaped(message)}${durationMs === undefined ? '' : ' · 总耗时 ' + formatDuration(durationMs)}</p></div></header>${batches.map((row) => startupTiming(row.startup, batches.length > 1 ? row.suite : undefined)).join('')}`,
+    links: `<details><summary>测试范围 · ${summary(cases)}</summary>${stages}${suites}<p>本次范围外的用例 · ${escaped(excluded.join('、') || '无')}</p></details>${links}`,
+  });
 }
 export function canContinue(report: DebugBatchReport) {
   return (
@@ -296,7 +282,7 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
       let offset = 0;
       for (const row of group) {
         row.id = batch.batchId;
-        row.status = '结果未确认';
+        row.status = 'uncertain';
         row.offset = offset;
         offset += row.cases.length;
       }
@@ -321,26 +307,30 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
           for (const row of group) {
             row.cases = cases.slice(row.offset!, row.offset! + row.cases.length);
             if (!done) continue;
-            if (row === group[0]) row.timing = batchTiming(report);
+            if (row === group[0]) {
+              row.startup = report.startup;
+              row.coldStarts = report.coldStarts;
+            }
             row.file = state.reportPath;
-            row.evidence = [];
+            row.details = [];
             for (const [i, item] of row.cases.entries()) {
               const pos = row.offset! + i;
               const actual = report.cases[pos];
-              let shots = actual.screenshots;
+              let detail = actual;
               // Large batches keep only counts in the index. Match the exact execution before attaching files.
-              if (!shots && actual.screenshotCount !== undefined && row.file) {
+              if (!actual.screenshots && actual.screenshotCount !== undefined && row.file) {
                 const saved = await readDebugReportFile<DebugBatchReport['cases'][number]>(
                   join(dirname(row.file), String(pos + 1) + '.json'),
                 ).catch(() => undefined);
                 if (
                   saved?.occurrence &&
                   saved.occurrence === actual.occurrence &&
-                  saved.testId === item.testId
+                  saved.testId === item.testId &&
+                  saved.status === actual.status
                 )
-                  shots = saved.screenshots;
+                  detail = saved;
               }
-              row.evidence.push(shots);
+              row.details.push({ ...summarizeDebugCaseForHtml(detail), suiteId: row.suite });
             }
             row.cleanup = report.cleanup;
             row.status =
@@ -387,7 +377,7 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
   }
   const file = join(dir, 'report.html');
   durationMs = Date.now() - startedAt;
-  await writeFile(file, renderQuickReport(rows, excluded, message, mode, durationMs), {
+  await writeFile(file, renderQuickReport(rows, excluded, message, mode, durationMs, startedAt), {
     mode: 0o600,
     flag: 'wx',
   });

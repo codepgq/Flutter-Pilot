@@ -2,6 +2,12 @@
 
 本仓库是 TypeScript 扩展、React 工作台和 Python 代理。使用 npm；验证命令见 `package.json`。
 
+## 测试报告统一模板（核心约束）
+
+- 所有新生成的 HTML 测试报告必须通过 `src/testing/debug-report.ts` 的 `renderReportPage` 使用已验收的新版模板。入口只适配数据；一键测试、工作台、测试中心、CLI、MCP、独立看板和 E2E 会话不得自建或回退旧模板。Flutter / Web、单例 / 批次、失败、取消、未执行和清理未确认均适用。
+- 有用例的汇总页统一支持检索、状态和耗时筛选、排序、用例导航；详情页按实际证据展示耗时、失败原因、脱敏时间线、日志和截图。保留各入口独有的统计和诊断；未采集的数据不得伪造，重复用例按批次与执行序号定位。
+- 新增入口或改版时，回归验证各入口最终生成或自动打开的 HTML，覆盖成功、失败和空结果，不能只验收底层批次页。
+
 ## 开始工作
 
 - Scene、UI 操作和 MCP 任务先读 [Scene 联调流程](docs/scene-authoring.md)，再按需读 [操作格式](docs/workflows.md)、[动作目录](docs/scene-actions-catalogue.md)、[MCP](docs/mcp.md) 和 [测试](docs/testing.md)。优先复用已有 Scene action。

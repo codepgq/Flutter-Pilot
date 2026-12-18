@@ -144,7 +144,7 @@ const statusText: Record<string, string> = {
   cancelled: '已取消',
   skipped: '未执行',
 };
-const statusBadge = (status: string) =>
+export const statusBadge = (status: string) =>
   `<span class="badge ${escaped(status)}">${escaped(statusText[status] ?? status)}</span>`;
 
 export function screenshotGallery(
@@ -336,7 +336,7 @@ function timing(rows: Array<[string, number | undefined]>, label: string) {
   );
   if (!available.length) return '';
   const max = Math.max(1, ...available.map(([, ms]) => ms));
-  return `<details class="timing"><summary>${label}</summary>${available.map(([name, ms]) => `<div class="metric"><span>${name}</span><span class="track"><i style="width:${(100 * ms) / max}%"></i></span><b>${formatDuration(ms)}</b></div>`).join('')}<small>横条按最长分项缩放，重叠耗时不相加。</small></details>`;
+  return `<details class="timing"><summary>${escaped(label)}</summary>${available.map(([name, ms]) => `<div class="metric"><span>${name}</span><span class="track"><i style="width:${(100 * ms) / max}%"></i></span><b>${formatDuration(ms)}</b></div>`).join('')}<small>横条按最长分项缩放，重叠耗时不相加。</small></details>`;
 }
 function caseTiming(item: DebugCaseReport) {
   const p = item.performance;
@@ -437,24 +437,89 @@ function diagnostics(item: DebugCaseReport) {
 
 /** The same standalone report works on disk and from the project-specific local server. */
 export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
-  const cases =
+  const cases: ReportEntry[] =
     caseIndex === undefined
       ? batch.cases.map((item, index) => ({ item, number: index + 1 }))
       : batch.cases[caseIndex]
         ? [{ item: batch.cases[caseIndex], number: caseIndex + 1 }]
         : [];
   const web = batch.cleanup === 'browser_confirmed' || batch.cases.some((item) => item.browserTarget);
+  const cleanup = batch.cleanup === 'unconfirmed' ? '待确认' : batch.cleanup ? '已确认' : '—';
+  const title = caseIndex === undefined ? '批次报告' : '用例报告';
+  const focus = caseIndex === undefined ? undefined : cases[0]?.item;
+  return renderReportPage({
+    cases,
+    title,
+    web,
+    focus,
+    suiteId: batch.suiteId,
+    coldStarts: batch.coldStarts,
+    header: `<header><p class="brand">FLUTTER PILOT / ${web ? 'WEB / ' : ''}${title}</p><h1>${escaped(focus?.run?.name ?? focus?.testId ?? batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(focus?.status ?? batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 批次清理${cleanup}${batch.finishedAt === undefined ? '' : ' · 批次总耗时 ' + formatDuration(batch.finishedAt - batch.startedAt)}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
+  ${(batch.cleanupFailures ?? []).map((message) => `<p class="problem">${escaped(message)}</p>`).join('')}
+  ${startupTiming(batch.startup)}`,
+    links: `<nav class="row links" aria-label="批次文件">${focus ? '<a href="report.html">批次报告</a>' : ''}<a href="batch.json">批次 JSON</a><a href="definition.json">脱敏定义快照</a></nav>
+  ${batch.environment ? `<details><summary>设备、SDK 和构建标识</summary><pre>${escaped(JSON.stringify(batch.environment, null, 2))}</pre></details>` : ''}`,
+  });
+}
+
+export function startupTiming(startup: DebugBatchReport['startup'], label?: string) {
+  return startup
+    ? timing(
+        [
+          ['批次校验', startup.validationMs],
+          ['设备与环境', startup.deviceMs],
+          ['Flutter 启动', startup.launchMs],
+          ['VM 连接', startup.connectMs],
+          ['接入后准备', startup.setupMs],
+        ],
+        label ? '批次启动耗时 · ' + label : '批次启动耗时',
+      )
+    : '';
+}
+
+// The navigation index spans the whole page; evidence numbering restarts in each batch.
+export interface ReportEntry {
+  item: DebugCaseReport;
+  number: number;
+  name?: string;
+  durationMs?: number;
+  fileNumber?: number;
+  directory?: string;
+  supplementalHtml?: string;
+}
+export function renderReportPage({
+  cases,
+  title,
+  header,
+  links,
+  web = false,
+  focus,
+  suiteId,
+  coldStarts,
+  quick = false,
+  dashboard = false,
+}: {
+  cases: ReportEntry[];
+  title: string;
+  header: string;
+  links: string;
+  web?: boolean;
+  focus?: DebugCaseReport;
+  suiteId?: string;
+  coldStarts?: number;
+  quick?: boolean;
+  dashboard?: boolean;
+}) {
   const failed = cases.filter(({ item }) => item.status === 'failed' || item.status === 'error').length;
   const uncertain = cases.filter(({ item }) => item.status === 'uncertain').length;
   const durations = cases
-    .flatMap(({ item }) => (item.run?.durationMs === undefined ? [] : [item.run.durationMs]))
+    .flatMap(({ item, durationMs = item.run?.durationMs }) => (durationMs === undefined ? [] : [durationMs]))
     .sort((a, b) => a - b);
   const average = durations.length
     ? durations.reduce((total, ms) => total + ms, 0) / durations.length
     : undefined;
   const p95 = durations[Math.ceil(durations.length * 0.95) - 1];
   const slowest = durations.at(-1);
-  const cleanup = batch.cleanup === 'unconfirmed' ? '待确认' : batch.cleanup ? '已确认' : '—';
   const passed = cases.filter(({ item }) => item.status === 'passed').length;
   const screenshots = cases.reduce(
     (total, { item }) =>
@@ -462,9 +527,7 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
       (item.screenshotCount ?? item.screenshots?.filter(({ status }) => status === 'saved').length ?? 0),
     0,
   );
-  const title = caseIndex === undefined ? '批次报告' : '用例报告';
-  const focus = caseIndex === undefined ? undefined : cases[0]?.item;
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flutter Pilot · ${title}</title><style>
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${quick ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src file:;script-src ${debugReportScriptHash};style-src 'unsafe-inline'">` : ''}<title>Flutter Pilot · ${title}</title><style>
   :root {
     color-scheme: light;
     --ink: #191929;
@@ -609,41 +672,36 @@ export function renderDebugReport(batch: DebugBatchReport, caseIndex?: number) {
     color: var(--muted);
   }
   ${reportStyles}
-  </style></head><body><main><header><p class="brand">FLUTTER PILOT / ${web ? 'WEB / ' : ''}${title}</p><h1>${escaped(focus?.run?.name ?? focus?.testId ?? batch.suiteId ?? batch.cases[0]?.testId ?? '测试批次')}</h1><div class="row">${statusBadge(focus?.status ?? batch.status)}<p>${escaped(new Date(batch.startedAt).toLocaleString('zh-CN'))} · 批次清理${cleanup}${batch.finishedAt === undefined ? '' : ' · 批次总耗时 ' + formatDuration(batch.finishedAt - batch.startedAt)}</p></div>${batch.failure ? `<p>${escaped(batch.failure)}</p>` : ''}</header>
-  ${(batch.cleanupFailures ?? []).map((message) => `<p class="problem">${escaped(message)}</p>`).join('')}
-  ${
-    batch.startup
-      ? timing(
-          [
-            ['批次校验', batch.startup.validationMs],
-            ['设备与环境', batch.startup.deviceMs],
-            ['Flutter 启动', batch.startup.launchMs],
-            ['VM 连接', batch.startup.connectMs],
-            ['接入后准备', batch.startup.setupMs],
-          ],
-          '批次启动耗时',
-        )
-      : ''
-  }
+  </style></head><body><main>${header}
   ${durations.length > 1 ? `<div class="row metrics"><span>单例平均 <b>${formatMetric(average)}</b></span><span>P95 <b>${formatMetric(p95)}</b></span><span>最慢 <b>${formatMetric(slowest)}</b></span></div>` : ''}
-  <div class="stats"><div class="stat"><strong>${passed}/${cases.length}</strong><span>用例通过</span></div><div class="stat">${web ? `<strong>${failed} / ${uncertain}</strong><span>失败 / 待确认</span>` : `<strong>${batch.coldStarts}</strong><span>批次 App 冷启动</span>`}</div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
-  <nav class="row links" aria-label="批次文件">${focus ? '<a href="report.html">批次报告</a>' : ''}<a href="batch.json">批次 JSON</a><a href="definition.json">脱敏定义快照</a></nav>
-  ${batch.environment ? `<details><summary>设备、SDK 和构建标识</summary><pre>${escaped(JSON.stringify(batch.environment, null, 2))}</pre></details>` : ''}
+  <div class="stats"><div class="stat"><strong>${passed}/${cases.length}</strong><span>用例通过</span></div><div class="stat">${web || dashboard ? `<strong>${failed} / ${uncertain}</strong><span>失败 / 待确认</span>` : `<strong>${coldStarts ?? '—'}</strong><span>批次 App 冷启动</span>`}</div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
+  ${links}
   ${!focus && cases.length ? reportControls : ''}
-  <div class="workspace">${!focus && cases.length ? `<nav hidden class="case-nav" aria-label="用例导航">${cases.map(({ item, number }) => `<button type="button" data-index="${number}" data-status="${escaped(item.status)}" data-ms="${item.run?.durationMs ?? ''}" aria-controls="case-${number}"><span class="row"><small>#${number} · ${escaped(item.suiteId ?? batch.suiteId ?? item.testId)}</small>${statusBadge(item.status)}</span><strong>${escaped(item.run?.name ?? item.testId)}</strong><small>${escaped(item.testId)}${item.run?.durationMs === undefined ? '' : ' · ' + formatDuration(item.run.durationMs)}</small></button>`).join('')}</nav>` : ''}
+  <div class="workspace">${!focus && cases.length ? `<nav hidden class="case-nav" aria-label="用例导航">${cases.map(({ item, number, name = item.run?.name, durationMs = item.run?.durationMs }) => `<button type="button" data-index="${number}" data-status="${escaped(item.status)}" data-ms="${durationMs ?? ''}" aria-controls="case-${number}"><span class="row"><small>#${number} · ${escaped(item.suiteId ?? suiteId ?? item.testId)}</small>${statusBadge(item.status)}</span><strong>${escaped(name ?? item.testId)}</strong><small>${escaped(item.testId)}${durationMs === undefined ? '' : ' · ' + formatDuration(durationMs)}</small></button>`).join('')}</nav>` : ''}
   <div class="cases">${cases
-    .map(({ item, number }) => {
-      const gallery = screenshotGallery(item.screenshots, number, web);
-      return `<article id="case-${number}"><div class="row"><small>#${number} · ${escaped(item.suiteId ?? batch.suiteId ?? '')} / ${escaped(item.testId)}</small>${statusBadge(item.status)}</div><h2>${escaped(item.run?.name ?? item.testId)}</h2>
-      <div class="row">${item.run?.durationMs === undefined ? '' : '<span class="duration">用例耗时 <b>' + formatDuration(item.run.durationMs) + '</b></span>'}${item.isolationMode ? `<small>隔离 ${escaped(item.isolationMode)}</small>` : ''}</div>
-      ${diagnostics(item)}${caseTiming(item)}
-    <h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : item.screenshotCount ? `<p class="muted">共 ${item.screenshotCount} 张，打开逐例 HTML 查看。</p>` : item.status === 'skipped' ? '<p class="muted">用例未执行，未采集截图。</p>' : '<p class="muted">本例没有保存截图。</p>'}
+    .map(
+      ({
+        item,
+        number,
+        name = item.run?.name,
+        durationMs = item.run?.durationMs,
+        fileNumber = number,
+        directory = '',
+        supplementalHtml = '',
+      }) => {
+        const gallery = screenshotGallery(item.screenshots, fileNumber, web, (file) => directory + file);
+        const prefix = escaped(directory + fileNumber);
+        return `<article id="case-${number}"><div class="row"><small>#${number} · ${escaped(item.suiteId ?? suiteId ?? '')} / ${escaped(item.testId)}</small>${statusBadge(item.status)}</div><h2>${escaped(name ?? item.testId)}</h2>
+      <div class="row">${durationMs === undefined ? '' : '<span class="duration">用例耗时 <b>' + formatDuration(durationMs) + '</b></span>'}${item.isolationMode ? `<small>隔离 ${escaped(item.isolationMode)}</small>` : ''}</div>
+      ${diagnostics(item)}${caseTiming(item)}${supplementalHtml}
+    ${dashboard ? '' : `<h3>截图证据</h3>${gallery ? `<div class="gallery">${gallery}</div><p class="muted">截图在检查点之后采集，业务断言详情见逐例记录。</p>` : item.screenshotCount ? `<p class="muted">共 ${item.screenshotCount} 张，打开逐例 HTML 查看。</p>` : item.status === 'skipped' ? '<p class="muted">用例未执行，未采集截图。</p>' : '<p class="muted">本例没有保存截图。</p>'}`}
     ${item.skippedScreenshots ? `<p class="muted">超过单例截图上限，省略 ${item.skippedScreenshots} 个检查点。</p>` : ''}
-    ${item.run || item.skippedReason ? `<nav class="row links" aria-label="逐例文件">${focus ? '' : `<a href="${number}.html">逐例 HTML</a>`}<a href="${number}.json">逐例 JSON</a>${web && !item.failureTrace ? '' : `<a href="${number}.jsonl">日志</a>`}${item.http ? `<a href="${number}.evidence.json">网络证据</a>` : ''}</nav>` : ''}
+    ${!dashboard && (quick ? directory : item.run || item.skippedReason) ? `<nav class="row links" aria-label="逐例文件">${focus ? '' : `<a href="${prefix}.html">逐例 HTML</a>`}<a href="${prefix}.json">逐例 JSON</a>${web && !item.failureTrace ? '' : `<a href="${prefix}.jsonl">日志</a>`}${item.http ? `<a href="${prefix}.evidence.json">网络证据</a>` : ''}</nav>` : ''}
     ${focus ? `<details><summary>逐例记录</summary><pre>${escaped(JSON.stringify(item, null, 2))}</pre></details>` : ''}</article>`;
-    })
+      },
+    )
     .join('')}</div></div>
-  </main>${screenshots ? galleryDialog : ''}<script>${reportScript}</script></body></html>`;
+  </main>${screenshots ? galleryDialog : ''}<script type="text/javascript">${reportScript}</script></body></html>`;
 }
 
 function formatMetric(ms?: number) {

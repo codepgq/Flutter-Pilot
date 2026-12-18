@@ -64,11 +64,12 @@ it('distinguishes repeated executions from unique cases and escapes failure text
       },
     ],
     ['special'],
-    '<script>',
+    '<script>alert(42)</script>',
   );
   expect(html).toContain('1 / 2 次执行通过 · 1 条不同用例');
   expect(html).toContain('special');
-  expect(html).not.toContain('<script>');
+  expect(html).toContain('&lt;script&gt;alert(42)&lt;/script&gt;');
+  expect(html).not.toContain('<script>alert(42)</script>');
 });
 it('keeps business as default and gates the combined plan on configured checks', () => {
   const raw = JSON.stringify({ suites: ['orders'], functional: ['network', 'storage'] });
@@ -190,12 +191,17 @@ it('renders only screenshots from the correct merged-suite position', () => {
         offset: 2,
         file: '/tmp/demo/report.html',
         cases: [{ testId: 'repeat', status: 'passed' }],
-        evidence: [
-          [
-            { ...shot, file: '3.screen-1.png' },
-            { ...shot, file: '3.screen-2.png' },
-            { ...shot, file: '1.screen-1.png' },
-          ],
+        details: [
+          {
+            testId: 'repeat',
+            occurrence: 'case3',
+            status: 'passed',
+            screenshots: [
+              { ...shot, file: '3.screen-1.png' },
+              { ...shot, file: '3.screen-2.png' },
+              { ...shot, file: '1.screen-1.png' },
+            ],
+          },
         ],
       },
     ],
@@ -206,4 +212,61 @@ it('renders only screenshots from the correct merged-suite position', () => {
   expect(html).toContain('共 2 张');
   expect(html.match(/class="photo"/g)).toHaveLength(1);
   expect(html).not.toContain('1.screen-1.png');
+});
+
+it('searches diagnostics across batches without mixing up repeated case files', () => {
+  const rows = ['probe', 'orders'].map((suite, index) => ({
+    suite,
+    stage: index === 0 ? ('selfCheck' as const) : ('business' as const),
+    status: 'failed',
+    file: `/tmp/${suite}/report.html`,
+    offset: 0,
+    startup: { validationMs: 100 },
+    coldStarts: 1,
+    cases: [{ testId: 'repeat', status: 'failed' as const, durationMs: 3100 }],
+    details: [
+      {
+        testId: 'repeat',
+        suiteId: suite,
+        occurrence: suite,
+        status: 'failed',
+        run: {
+          name: 'Repeat',
+          status: 'failed',
+          startedAt: 5,
+          durationMs: 3100,
+          failure: { code: 'TIMEOUT', message: `${suite} <failed>` },
+          steps: [
+            {
+              status: 'failed',
+              tool: 'wait_for_widget',
+              path: 'check',
+              target: `${suite}-key`,
+              startedAt: 10,
+            },
+          ],
+        },
+      },
+    ] as DebugBatchReport['cases'],
+  }));
+  const html = renderQuickReport(rows, [], '未通过', 'all', 6500);
+  expect(html).toContain('type="search"');
+  expect(html).toContain('批次启动耗时');
+  expect(html).toContain('执行时间线');
+  const articles = html.split('<article id="case-').slice(1);
+  expect(articles).toHaveLength(2);
+  for (const [i, row] of rows.entries()) {
+    expect(articles[i]).toContain(`TIMEOUT · ${row.suite} &lt;failed&gt;`);
+    expect(articles[i]).toContain(`${row.suite}-key`);
+    expect(articles[i]).toContain(`href="file:///tmp/${row.suite}/1.jsonl"`);
+    expect(articles[i]).not.toContain(`file:///tmp/${rows[1 - i].suite}/`);
+  }
+});
+
+it('keeps the shared report layout on startup errors without presenting a fake execution', () => {
+  const html = renderQuickReport([], [], '设备未连接', 'business', 16);
+  expect(html).toContain('设备未连接');
+  expect(html).toContain('class="stats"');
+  expect(html).not.toContain('<article id="case-');
+  expect(html).not.toContain('type="search"');
 });
