@@ -392,4 +392,4 @@ Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用
 
 已连接 VM 的 run_test 可在 events[] 中设置 outboundContains（1–512 字符，去除首尾空格），匹配主观察窗口内完整 outbound 文本原文。仅在同 URL、已接入且在线的连接中唯一匹配时推送；setup 之前的订阅不参与匹配，不支持与 connectionKey 混用。用例须在主流程内触发可识别的订阅。
 
-独立批次的 vm_mock 目前仅做预检。PauseStart 时未创建的 Dio 实例不能通过 getInstances 预装规则；本地回环实验中恢复后新建的两个实例在下一次扫描前已发出请求。无法证明首请求隔离时拒绝启动，不回退到真实业务网络。
+独立批次在 launch 中声明 `"runtime":"vm_mock","startupPolicy":"after_attach","readyTimeoutMs":30000`，使用普通 Debug 入口。先正常启动，按用例安装场景并等待 Dio，前置动作后再检查所需连接；主观察窗口不计启动流量。启动和未被接管的连接仍可能访问真实网络，不能用于要求完全离线的用例。独立批次自行启动；已连接 VM 使用 run_test。严格宿主的应答规则、connectionKey 和权限夹具不能直接复用。

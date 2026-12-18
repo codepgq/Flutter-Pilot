@@ -1,3 +1,4 @@
+import { AfterAttach } from './after-attach';
 import { validateLaunchDocument } from '../project-launch';
 import { executeWebBatch } from './web-batch';
 import { findBootedTestSimulator, requireTestSimulator } from '../../scripts/test-simulator.cjs';
@@ -80,7 +81,9 @@ const spec = z
   .object({
     version: z.literal(1),
     entry: z.string().min(1).default('lib/main.dart'),
-    runtime: z.enum(['offline_ui', 'strict_mock', 'web']).default('strict_mock'),
+    runtime: z.enum(['offline_ui', 'strict_mock', 'web', 'vm_mock']).default('strict_mock'),
+    startupPolicy: z.literal('after_attach').optional(),
+    readyTimeoutMs: z.number().int().min(1000).max(120000).optional(),
     webMaskedDemoScreenshots: z.boolean().optional(),
     webFailureTrace: z.boolean().optional(),
     webConcurrency: z.number().int().min(1).max(4).optional(),
@@ -300,7 +303,8 @@ export function executionContextHash(config: z.infer<typeof spec>, suiteId?: str
   return hash(JSON.stringify([launch, context]));
 }
 async function resolveOfflineLaunch(root: string, config: z.infer<typeof spec>, explicitEntry: boolean) {
-  if (config.runtime !== 'offline_ui' || (explicitEntry && !config.launchConfiguration)) return config;
+  if (!['offline_ui', 'vm_mock'].includes(config.runtime) || (explicitEntry && !config.launchConfiguration))
+    return config;
   const raw = await readText(root, '.vscode/launch.json', 1024 * 1024);
   const errors: ParseError[] = [];
   const profiles = raw ? parseJsonc(raw, errors, { allowTrailingComma: true })?.configurations : undefined;
@@ -395,11 +399,6 @@ export async function readDebugProject(
   if (!manifest || (!directoryMode(project) && Buffer.byteLength(manifest) > limit))
     throw new TestError('INVALID_SUITE', '缺少套件清单，或清单超过 2 MiB。');
   const saved = JSON.parse(manifest);
-  if (saved?.runtime === 'vm_mock')
-    throw new TestError(
-      'VM_STARTUP_UNGUARDED',
-      '普通 VM 尚不能保证在首个业务请求前接管 HTTP 和 WS。未启动应用，未回退到真实网络。',
-    );
   const config = await resolveOfflineLaunch(root, spec.parse(saved), saved.entry !== undefined);
   if (config.runtime === 'strict_mock' && saved.entry === undefined)
     throw new TestError('BOOTSTRAP_REQUIRED', '严格 Mock 需要显式配置已接入启动屏障的 Debug 入口。');
@@ -1292,6 +1291,8 @@ export async function runDebugSuite(options: {
   let simulatorOwner: { device: string; appId: string; pid: number } | undefined;
   const lastReceipt = new Map<number, string>();
   const offline = config.runtime === 'offline_ui';
+  const attached =
+    config.runtime === 'vm_mock' ? new AfterAttach(options.resources, config.readyTimeoutMs) : undefined;
   let controller: TestController;
   const signal = options.signal;
   const stopping = () => {
@@ -1627,6 +1628,16 @@ export async function runDebugSuite(options: {
     readyRun = runId;
   };
   const finish = async (runId: string, status?: TestRun['status']) => {
+    if (attached) {
+      readyRun = undefined;
+      try {
+        await attached.close();
+      } catch {
+        blocked = true;
+        throw new TestError('TEARDOWN_UNCONFIRMED', 'VM Mock 清理未确认，停止批次。', true);
+      }
+      return;
+    }
     if (offline) {
       try {
         const item = currentCase();
@@ -1938,6 +1949,21 @@ export async function runDebugSuite(options: {
         }
         controller.failActive(failure);
       };
+      if (attached) {
+        const until = AbortSignal.any([currentSignal(), ...(caseSignal ? [caseSignal] : [])]);
+        await prepareOffline(runId, until);
+        if (!vm.endpoint) throw new TestError('VM_DISCONNECTED', 'VM 已断开');
+        await attached.start(
+          vm.endpoint,
+          [...layers.flatMap((s) => s.httpRules), ...(mock ? compileTestMock(mock, runId) : [])].filter(
+            (r) => r.enabled,
+          ),
+          layers.flatMap((s) => s.wsRules).filter((r) => r.enabled),
+          requirements,
+          until,
+        );
+        return;
+      }
       http.plan(
         runId,
         [
@@ -2067,6 +2093,7 @@ export async function runDebugSuite(options: {
       }
       return { commandMs: acknowledged - start, readyMs: performance.now() - acknowledged };
     },
+    ready: attached ? async (_, signal) => attached.ready(signal) : undefined,
     cleanup: finish,
     aroundAction: async (stepId, execute, signal) => {
       const plan = currentCase().systemPermission;
@@ -2086,12 +2113,15 @@ export async function runDebugSuite(options: {
       }
       return result;
     },
-    baseline: async () => ({ at: runnerClock(), httpIds: [], wsIds: [] }),
-    clock: async () => runnerClock(),
-    http: async () => http.records(),
-    ws: async () => http.ws.records(),
-    supportsWsConnectionKey: true,
-    injectWs: (url, text, signal, key) => http.ws.inject(url, text, signal, key),
+    baseline: async () =>
+      attached ? attached.observer.baseline() : { at: runnerClock(), httpIds: [], wsIds: [] },
+    clock: async () => (attached ? attached.clock() : runnerClock()),
+    http: async (baseline) => (attached ? attached.observer.http(baseline) : http.records()),
+    ws: async (baseline) => (attached ? attached.observer.ws(baseline) : http.ws.records()),
+    supportsWsConnectionKey: !attached,
+    supportsWsOutboundSelector: !!attached,
+    injectWs: (url, text, signal, key, pattern, baseline) =>
+      attached ? attached.push(url, text, signal, pattern, baseline) : http.ws.inject(url, text, signal, key),
   });
   try {
     await deviceLock.acquire(leaseId);
@@ -2179,6 +2209,17 @@ export async function runDebugSuite(options: {
           'CHANNEL_MISSING',
           `用例 ${item.id} 需要在 network.wsEndpoints 声明 WS 业务地址。`,
         );
+      if (
+        attached &&
+        (config.network?.wsReplyRules?.length ||
+          config.network?.channels?.length ||
+          used.systemPermission ||
+          Object.keys(used.permissions).length ||
+          used.delayMs ||
+          item.steps?.some((step) => 'runtime' in step) ||
+          item.events?.some((event) => event.connectionKey))
+      )
+        throw new TestError('VM_HOST_ONLY', `用例 ${item.id} 仍依赖严格宿主能力，普通 VM 不支持。`);
       debugWsReplies(new Set(config.network?.wsEndpoints ?? []), wsRules, config.network?.wsReplyRules ?? []);
       for (const [index, rule] of wsRules.entries())
         if (
@@ -2345,7 +2386,7 @@ export async function runDebugSuite(options: {
       if (disk.bavail * disk.bsize < maxImages * 2 * 1024 * 1024)
         throw new TestError('REPORT_DISK_SPACE', '报告磁盘空间不足以保存本批次截图。');
     }
-    if (!offline) port = await http.start();
+    if (!offline && !attached) port = await http.start();
     signal.throwIfAborted();
     batch.coldStarts++;
     await persist();
@@ -2498,6 +2539,7 @@ export async function runDebugSuite(options: {
     // Even if one teardown fails, attempt all remaining owned resources. Do
     // not release the leases until both the App and the environment are safe.
     await close('用例控制器', () => controller.dispose());
+    if (attached) await close('VM Mock', () => attached.close());
     await writes;
     if (suspended)
       await close('保留的业务会话', async () => {

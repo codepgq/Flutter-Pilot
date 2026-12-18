@@ -2236,13 +2236,21 @@ class Workbench {
     if (this.testEnvironments.get(runId)!.needsWs) {
       await this.vm.websocket.setCaptureEnabled(true);
     }
-    const deadline = Date.now() + 10000;
+    const requiresDio = !!mock || !!source?.httpRules.some((rule) => rule.enabled);
+    const deadline = Date.now() + 30000;
     while (true) {
       this.assertRuntimeCurrent(this.testEnvironments.get(runId)!.target);
       if (this.disposed || this.tests.get(runId).run.cancelRequested || this.vm.state.status !== 'connected')
         throw new McpToolError('TEST_PREPARATION_CANCELLED', '测试准备已取消或 VM 已断开。');
       const runtime = this.sceneControllers.vm.runtime;
       const pending = [runtime.http].filter((domain) => domain.status === 'pending');
+      if (requiresDio && this.vm.state.mockEnabled && !this.vm.state.instances) {
+        if (Date.now() >= deadline)
+          throw new McpToolError('DIO_NOT_READY', '未接管 Dio 实例，未执行测试流程。');
+        await this.vm.rescan();
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        continue;
+      }
       if (!pending.length) {
         const failure = [runtime.http].find((domain) =>
           ['error', 'unsupported', 'paused'].includes(domain.status),
@@ -2258,7 +2266,7 @@ class Workbench {
   }
   private async prepareTestReady(runId: string, signal: AbortSignal) {
     if (!this.testEnvironments.get(runId)?.needsWs) return;
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + 30000;
     while (true) {
       this.assertRuntimeCurrent(this.testEnvironments.get(runId)!.target);
       signal.throwIfAborted();
