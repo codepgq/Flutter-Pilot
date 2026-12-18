@@ -46,6 +46,38 @@ const rule: WsRule = {
 const abort = () => AbortSignal.timeout(1000);
 
 describe('strict Debug websocket peer', () => {
+  it('routes only to the keyed peer and fails closed for absent, duplicate or unspecified keys', async () => {
+    const { bridge, connect } = await fixture();
+    const keyed = () =>
+      connect(url, bridge.token!, {
+        headers: {
+          authorization: `Bearer ${bridge.token}`,
+          'x-pilot-original-url': url,
+          'x-pilot-connection-key': 'private',
+        },
+      });
+    const a = connect();
+    const b = keyed();
+    const other = vi.fn();
+    a.on('message', other);
+    await Promise.all([once(a, 'open'), once(b, 'open')]);
+    const push = (key?: string) => bridge.ws.inject(url, 'push', abort(), key);
+    await expect(push()).rejects.toMatchObject({ code: 'WS_TARGET' });
+    await expect(push('missing')).rejects.toMatchObject({ code: 'WS_TARGET' });
+    const message = once(b, 'message');
+    const receipt = await push('private');
+    expect(String((await message)[0])).toBe('push');
+    const duplicate = keyed();
+    await once(duplicate, 'open');
+    await expect(push('private')).rejects.toMatchObject({ code: 'WS_TARGET' });
+    expect(bridge.ws.records()).toMatchObject([{ ...receipt, url }]);
+    expect(other).not.toHaveBeenCalled();
+    bridge.ws.rotate('next');
+    const single = connect(url, 'next');
+    await once(single, 'open');
+    await expect(push('private')).rejects.toMatchObject({ code: 'WS_TARGET' });
+  });
+
   it('captures before readers attach, applies Scene rules, and delivers only the explicitly injected push', async () => {
     const { bridge, connect, failure } = await fixture([url], [rule]);
     const socket = connect();

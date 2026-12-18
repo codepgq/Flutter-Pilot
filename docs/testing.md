@@ -375,3 +375,9 @@ Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用
 `reportScreenshots: true` 时用例断言、结束或失败检查点可保存截图。启动时尚无可用界面会记录 `UI_UNAVAILABLE`，跳过的用例没有截图。汇总页与逐例 HTML 要和 PNG 保存在同一目录。
 
 `--continue-on-error` 不会放行网络请求。若严格传输拒绝未匹配的 Mock，当前例仍报错；只有结果明确、清理完成且下一例显式使用 `hot_restart` 才可在新代次继续。未确认、取消和隔离异常停止。明确访客的启动夹具应在宿主区分空会话与自动恢复会话，不能靠补发刷新请求构造访客。
+
+### 独立严格 Mock：同 URL 多条 WS 连接
+
+在 Debug 宿主用 `fixtures.connectWebSocket(uri, connectionKey: 'private')` 标识连接。连接名仅随本地握手头 `x-pilot-connection-key` 传递，使用 1–128 位字母、数字、点、下划线或连字符，以字母或数字开头。不要使用账户或凭据。`wsEndpoints` 只声明原始 URL，普通 WS 规则仍按原 URL 匹配。
+
+例如 `events` 中配置 `{"id":"push","after":"ready","url":"wss://api.example.test/feeds","connectionKey":"private","text":"{}"}`。仅在本代在线连接中按 URL 和连接名精确匹配；省略连接名时仅按 URL。零条或多条均报 `WS_TARGET`，不广播、不重试。普通 VM 和浏览器测试不支持该字段，执行前拒绝。

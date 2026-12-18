@@ -67,7 +67,13 @@ export interface TestHost extends WorkflowHost {
   baseline(): Promise<NetworkBaseline>;
   http(baseline: NetworkBaseline): Promise<HistoryEntry[]>;
   ws(baseline: NetworkBaseline): Promise<Array<WsMessage & { url?: string }>>;
-  injectWs(url: string, text: string, signal: AbortSignal): Promise<{ connectionId: string }>;
+  supportsWsConnectionKey?: boolean;
+  injectWs(
+    url: string,
+    text: string,
+    signal: AbortSignal,
+    connectionKey?: string,
+  ): Promise<{ connectionId: string }>;
   clock?(): Promise<number>;
   runtime?(
     action: 'hot_reload' | 'hot_restart',
@@ -512,6 +518,8 @@ export class TestController {
             available.add(key);
         }
       }
+      if (event.connectionKey && !this.host.supportsWsConnectionKey)
+        throw new TestError('INVALID_TEST', 'connectionKey 仅支持独立严格 Mock WS。');
       validateTemplates(event.url, availableInputs, available);
       validateTemplates(parseJsonTemplate(event.text), availableInputs, available);
       const url = bindTemplates(
@@ -863,7 +871,12 @@ export class TestController {
       active.mutationDispatched = true;
       this.changed();
       try {
-        const { connectionId } = await this.host.injectWs(url, text, active.controller.signal);
+        const { connectionId } = await this.host.injectWs(
+          url,
+          text,
+          active.controller.signal,
+          event.connectionKey,
+        );
         check(active);
         result.status = 'sent';
         result.connectionId = active.clean(connectionId);

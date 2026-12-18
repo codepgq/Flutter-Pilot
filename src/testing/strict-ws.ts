@@ -8,7 +8,7 @@ import { runnerClock } from './runner-clock';
 const maxFrame = 256 * 1024;
 const maxEvidence = 16 * 1024 * 1024;
 
-type SocketRecord = { id: string; url: string; socket: WebSocket };
+type SocketRecord = { id: string; url: string; connectionKey?: string; socket: WebSocket };
 type Session = {
   token: string;
   endpoints: ReadonlySet<string>;
@@ -113,10 +113,19 @@ export class StrictWs {
         current.fail(new TestError('CAPTURE_LOST', 'WS 连接观察容量已耗尽。'));
         return;
       }
+      const connectionKey = request.headers['x-pilot-connection-key'];
+      if (
+        connectionKey !== undefined &&
+        (typeof connectionKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(connectionKey))
+      ) {
+        reject(400);
+        current.fail(new TestError('INVALID_MOCK', 'WS connectionKey 格式无效。'));
+        return;
+      }
       const original = url;
       const generation = current.generation;
       this.server.handleUpgrade(request, socket, head, (peer) => {
-        const record = { id: randomUUID(), url: original, socket: peer };
+        const record = { id: randomUUID(), url: original, connectionKey, socket: peer };
         current.sockets.set(record.id, record);
         current.opened++;
         const active = () => this.current === current && generation === current.generation;
@@ -258,16 +267,22 @@ export class StrictWs {
   get opened() {
     return this.current?.opened ?? 0;
   }
-  async inject(url: string, text: string, signal: AbortSignal) {
+  async inject(url: string, text: string, signal: AbortSignal, connectionKey?: string) {
     signal.throwIfAborted();
     const current = this.current;
     const target = debugWsUrl(url);
     const candidates = [...(current?.sockets.values() ?? [])].filter(
-      (connection) => connection.url === target && connection.socket.readyState === WebSocket.OPEN,
+      (connection) =>
+        connection.url === target &&
+        (connectionKey === undefined || connection.connectionKey === connectionKey) &&
+        connection.socket.readyState === WebSocket.OPEN,
     );
     const [connection] = candidates;
     if (!current || !connection || candidates.length !== 1)
-      throw new TestError('WS_TARGET', 'WS 注入要求本轮存在唯一匹配的在线连接。');
+      throw new TestError(
+        'WS_TARGET',
+        `WS 注入要求本轮唯一在线连接，按 ${connectionKey ? 'URL + connectionKey' : 'URL'} 匹配到 ${candidates.length} 条。`,
+      );
     const record = this.capture(current, connection, 'inbound', text);
     if (!record) throw new TestError('WS_CAPTURE_FAILED', 'WS 注入无法记录；未发送。');
     const frame = record.effective;

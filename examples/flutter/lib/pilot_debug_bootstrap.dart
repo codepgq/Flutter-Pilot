@@ -122,9 +122,10 @@ final class PilotFixtures {
 
   /// Open the local test peer for an explicitly declared business endpoint.
   /// The original URI is metadata only and is never connected to.
-  Future<WebSocket> connectWebSocket(Uri original) => _connectSocket(original);
+  Future<WebSocket> connectWebSocket(Uri original, {String? connectionKey}) =>
+      _connectSocket(original, connectionKey: connectionKey);
 
-  Future<WebSocket> _connectSocket(Uri? original) async {
+  Future<WebSocket> _connectSocket(Uri? original, {String? connectionKey}) async {
     if (_closed || !wsEnabled) throw StateError('Test WS channel closed');
     final socket = await WebSocket.connect(
       _url.replace(scheme: 'ws', path: '/fixture-ws').toString(),
@@ -133,6 +134,7 @@ final class PilotFixtures {
       headers: {
         HttpHeaders.authorizationHeader: 'Bearer $_token',
         if (original != null) 'x-pilot-original-url': original.toString(),
+        if (connectionKey != null) 'x-pilot-connection-key': connectionKey,
         if (original == null) 'x-pilot-probe': '1',
       },
     );

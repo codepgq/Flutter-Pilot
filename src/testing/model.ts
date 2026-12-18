@@ -212,7 +212,17 @@ const test = z
       .strict(),
     outcomes: z.array(outcome).min(2).max(10).optional(),
     events: z
-      .array(z.object({ id: name, after: name, url: text, text: z.string().max(256 * 1024) }).strict())
+      .array(
+        z
+          .object({
+            id: name,
+            after: name,
+            url: text,
+            connectionKey: name.optional(),
+            text: z.string().max(256 * 1024),
+          })
+          .strict(),
+      )
       .max(100)
       .optional(),
   })

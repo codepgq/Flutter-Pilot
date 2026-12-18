@@ -2045,7 +2045,8 @@ export async function runDebugSuite(options: {
     clock: async () => runnerClock(),
     http: async () => http.records(),
     ws: async () => http.ws.records(),
-    injectWs: (url, text, signal) => http.ws.inject(url, text, signal),
+    supportsWsConnectionKey: true,
+    injectWs: (url, text, signal, key) => http.ws.inject(url, text, signal, key),
   });
   try {
     await deviceLock.acquire(leaseId);
