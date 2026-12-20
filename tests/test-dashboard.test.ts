@@ -161,7 +161,7 @@ describe('test dashboard', () => {
   });
 
   it('仪表盘实验记录与归档的 Flutter/Pilot 结果一致', async () => {
-    const reportPath = join(process.cwd(), 'docs/roadmap/long-lifecycle-e2e/flutter-pilot-experiment.json');
+    const reportPath = join(process.cwd(), 'tests/fixtures/flutter-pilot-experiment.json');
     const experiment = JSON.parse(await readFile(reportPath, 'utf8'));
     const html = renderExperimentReport(experiment);
     expect(experiment.integration).toMatchObject({ passed: 3, failed: 0, assertionsPassed: 14 });

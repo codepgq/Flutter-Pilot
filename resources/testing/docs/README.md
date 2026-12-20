@@ -1,10 +1,14 @@
 # Flutter Pilot 宿主项目使用手册
 
+**0.0.53 · 文档入口与一键测试说明**　宿主手册补充一键测试和 `quick-test.json`。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 `suites`。可参考 [一键测试示例](example/quick-test.json)。无需迁移 Scene 或用例定义。
+
 **0.0.52 · VM 接管与按需登录**　普通 Flutter Debug 入口支持 `vm_mock` + `after_attach`。启动流量可能访问真实网络，要求首请求隔离时请使用 `strict_mock`。套件可按身份执行登录，或逐例准备和释放宿主夹具。WS 推送可按本轮 outbound 文本定位唯一连接。
 
 **0.0.51 · 统一测试报告**　修复一键测试结束后自动打开旧版汇总页的问题。业务测试、功能验证、完整测试和独立批次共用新版报告，可按用例、错误信息和日志检索，按状态或耗时筛选。跨批次重复执行同一用例时，截图和日志按各自的执行序号关联。 在 Cursor 侧栏或工作台点击「测试」后，打开 `.flutter-pilot/reports/quick-<ID>/report.html` 即可查看。展开「测试范围」查看各套件和未选用例。升级后无需修改 `quick-test.json` 或用例定义；新版样式仅用于新生成的报告。
 
-适用于 Flutter Pilot `0.0.52`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+适用于 Flutter Pilot `0.0.53`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+
+**从 0.0.52 升级：** 无需修改 Scene 或用例。若项目有两个或更多套件，请确认 `.flutter-pilot/quick-test.json` 的 `suites` 已列出本轮业务套件；也可在工作台点击「选择业务套件」后保存。只有一个套件时可省略该文件。
 
 **从 0.0.45 升级：** 无需修改 Scene 或用例。重连 MCP 后，通过 `list_sessions` 查看当前项目会话最近 20 条工具异常（`recentIssues`），服务停止后清空。例如截图报 `UI_UNAVAILABLE` 时，将布局标为未验收，继续检查本轮网络记录。快照和普通截图的缓存调用被 VM 拒绝时，插件只在同一 isolate 重建并重试一次。不要重复点击或提交。
 
@@ -24,7 +28,7 @@
 | 观察、替换或模拟推送                 | [调试 WebSocket](#调试-websocket)                                 |
 | 手动新增、复制、修改用例             | [创建测试用例](#创建测试用例)                                     |
 | 判断接口和页面是否符合预期           | [设计断言](#设计断言)                                             |
-| 运行一条用例或整组回归               | [单条调试](#单条调试) · [独立测试中心与批次](#独立测试中心与批次) |
+| 运行一条用例或整组回归               | [单条调试](#单条调试) · [一键测试](#一键测试) · [独立测试中心与批次](#独立测试中心与批次) |
 | 看结果、修复错误                     | [报告与故障排查](#报告与故障排查)                                 |
 | 让 Agent 协助配置和验证              | [通过 MCP 使用](#通过-mcp-使用)                                   |
 | 查每个文件的用途和更新方式           | [项目文件速查](#项目文件速查)                                     |
@@ -44,7 +48,7 @@
 | API 请求   | 按方法或路径筛选，打开请求、响应、修改对比和备注与信息   |
 | WebSocket  | 查看在线连接、消息方向、原始内容和生效内容，验证推送     |
 | Mock 场景  | 导入或新建 Scene，编辑规则、激活环境、查看和运行 UI 操作 |
-| 测试       | 单条调试、打开测试配置和使用手册，运行已配置的批量测试   |
+| 测试       | 单条调试、选择业务套件、打开测试配置和使用手册，运行已配置的批量测试 |
 | 断点队列   | 使用代理连接时，检查被暂停的请求或响应，编辑后放行       |
 | MCP        | 接入 Agent，查询项目、运行已有操作和测试                 |
 
@@ -80,6 +84,7 @@
 | [检查接口和页面的用例](example/tests/cases/help_mocked.json) | 另填 Mock Scene ID、接口匹配条件、响应字段和页面预期文字 |
 | [完整测试清单](example/tests/index.json)                     | 用例与套件映射、独立 Debug 入口                          |
 | [导航冒烟套件](example/tests/suites/navigation_smoke.json)   | 本批次执行的用例 ID 和顺序                               |
+| [一键测试范围](example/quick-test.json)                      | 业务套件列表；多个套件时复制到 `.flutter-pilot/quick-test.json` |
 
 ### 第一次先跑通 UI
 
@@ -331,9 +336,21 @@ node dist/pilot-debug.mjs save-test --project "DIR" --file "FILE" --revision "HA
 3. 查看运行 ID、步骤、断言和清理结果。`applied` 表示环境已同步，`completed` 表示操作步骤已完成。用例全部通过的状态是 `passed`。
 4. 若需要中止，点击「取消测试」并等待清理结果。断线后先查本轮 UI 和请求，连接恢复后按提示「恢复测试环境」。清理只恢复测试环境，已发生的业务提交需要单独核对。
 
+## 一键测试
+
+工作台「测试」页和 Cursor 侧栏都可以按类别运行批量测试：业务测试、功能验证、完整测试。完成后打开 `.flutter-pilot/reports/quick-<ID>/report.html`。业务测试的范围写在 `.flutter-pilot/quick-test.json`。示例见 [一键测试范围](example/quick-test.json)。
+
+```json
+{"suites":["orders"],"functional":["preflight","storage","startup"]}
+```
+
+`suites` 按数组顺序列出本轮业务套件，至少一项。`functional` 配置功能验证套件；旧字段 `selfCheck` 仍可用，二者只保留一个。套件 ID 必须已在测试库中登记，组内和跨组不可重复。项目只有一个套件时，可以省略该文件，运行器会执行这一个套件。项目有两个或更多套件时，必须指定 `suites`。缺少该文件时，业务测试会提示：请在 `.flutter-pilot/quick-test.json` 的 suites 数组中指定业务套件。
+
+在工作台点击「选择业务套件」勾选后保存，会写入 `suites`。功能验证套件需单独写入 `functional`。未配置功能验证时，功能验证和完整测试会拒绝启动。
+
 ## 独立测试中心与批次
 
-独立运行器按套件启动专用 Flutter Debug 入口，适合需要控制启动请求、隔离数据、连续回归或查看历史报告的项目。只在当前 App 调试一条用例时，使用上一节的入口即可。
+独立运行器按套件启动专用 Flutter Debug 入口，适合需要控制启动请求、隔离数据、连续回归或查看历史报告的项目。只在当前 App 调试一条用例时，使用[单条调试](#单条调试)。
 
 ### 接入和登记套件
 
@@ -390,6 +407,7 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 | 等待超时或点不到            | 查看失败步骤、当前页面、Key 唯一性、滚动区域、键盘、禁用和遮挡状态                                    |
 | 模拟推送无效果              | 检查 URL、连接是否重建、订阅时机、实际消息格式，以及业务 ID 是否属于本轮                              |
 | 配置已改，运行仍用旧数据    | 先结束当前运行，再重载 Scene。出现 `runtime.stale` 时按诊断修复清单、规则或正文引用                   |
+| 业务测试提示指定业务套件    | 项目有多个套件时，在 `.flutter-pilot/quick-test.json` 的 `suites` 中列出要跑的套件，或在工作台点击「选择业务套件」后保存。只有一个套件时可省略该文件 |
 
 ## 通过 MCP 使用
 
@@ -435,6 +453,7 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 | `scenes/<目录>/http/`、`ws/`、`actions/`、`bodies/` | 各规则、操作和正文资源。每条规则或操作各占一个文件                     |
 | `tests/index.json`                                  | `cases` 和 `suites` 映射、用例格式版本及独立批次 `launch`              |
 | `tests/cases/`、`tests/suites/`                     | 正式用例和套件，每个 JSON 存一项                                       |
+| `quick-test.json`                                   | 一键测试范围。`suites` 指定业务套件；多个套件时必须配置。`functional` 指定功能验证套件 |
 | `reports/`                                          | 本地独立批次结果、时间线与可选截图                                     |
 
 手工修改 `scenes/` 后重载规则，修改 `tests/` 后刷新测试列表。导入交换包后，后续修改请落在正式目录。分享示例时使用合成数据，保留稳定的业务 ID，将运行时凭据、VM 认证地址和临时会话 ID 留在本机。

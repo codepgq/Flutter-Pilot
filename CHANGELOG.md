@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.53 — 文档入口与一键测试说明（2026-12-20）
+
+仓库文档收敛为当前使用入口。Scene 联调、操作格式、示例动作和目录存储统一写在 `docs/scene.md`。宿主手册补充一键测试和 `quick-test.json`：项目只有一个套件时可省略该文件，有两个或更多套件时必须指定 `suites`。MCP 离线指南同步这一范围。无需迁移 Scene 或用例定义。
+
 ## 0.0.52 — VM 接管与按需登录（2026-12-18）
 
 普通 Flutter Debug 入口支持 `vm_mock` + `after_attach`。启动流量可能访问真实网络，要求首请求隔离时请使用 `strict_mock`。套件可按身份执行登录，或逐例准备和释放宿主夹具。WS 推送可按本轮 outbound 文本定位唯一连接。
@@ -266,7 +270,7 @@ Flutter 独立严格 Mock 支持用 `connectionKey` 区分同一 URL 的多条 W
 - 新增 Flutter Pilot 独立活动栏入口，侧栏提供“打开工作台”按钮和标题栏快捷操作；复用现有工作台，可通过 IDE 的更多列表或活动栏菜单固定图标。
 - 插件、工作台、命令、设置、MCP 服务、指南资源、文档及安装包统一使用 Flutter Pilot。技术标识为 `flutter-pilot` / `flutterPilot`，扩展 ID 为 `flutter-pilot.flutter-pilot`，项目目录为 `.flutter-pilot/`。
 - 按直接切换方案实施：不兼容或自动迁移旧名称下的配置与规则，需重新配置项目并适配 MCP；旧扩展应先停用或卸载。
-- 下方历史版本说明中的路径按当前命名展示；历史验收报告和原始安装包名称以 [验收记录](docs/validation.md) 为准。
+- 下方历史版本说明中的路径按当前命名展示；历史验收报告和原始安装包名称以 [验收记录](.harness/momory/IMPLEMENTATION.md) 为准。
 
 ## 0.0.7 — MCP 全能力提示词（2026-11-10）
 
@@ -286,7 +290,7 @@ Flutter 独立严格 Mock 支持用 `connectionKey` 区分同一 URL 的多条 W
 - 统一压缩连接、API 历史、WebSocket、Mock 规则、断点和 MCP 六个 Tab 的共用顶部；项目、连接控制和设置收进“工作区与连接”，移除重复状态条和页脚。
 - 历史页保留搜索与方法筛选，高级筛选按需展开，收起仍保留条件并显示数量；请求列表和正文使用剩余窗口高度。
 - 规则模板、导入导出、项目文件、WS 采集说明及 MCP 诊断、配置维护默认收起；VM 已连接后收起地址输入，保留当前端点、断开和 Dio Mock。
-- 保留错误、配置冲突及独立采集 / Mock 开关，支持桌面和窄面板；验证范围见 [验收记录](docs/validation.md)。
+- 保留错误、配置冲突及独立采集 / Mock 开关，支持桌面和窄面板；验证范围见 [验收记录](.harness/momory/IMPLEMENTATION.md)。
 
 ## 0.0.4 — MCP 开发场景与双向 WS 消息（2026-11-09）
 
@@ -294,20 +298,20 @@ Flutter 独立严格 Mock 支持用 `connectionKey` 区分同一 URL 的多条 W
 - 新增 `inject_ws_message` 向 App 注入模拟服务端事件，以及 `send_ws_message` 经 App 当前真实 WS 连接发送给服务端；支持原始 `text` 或 `topic/data`，真实发送沿用出站规则和消息记录。
 - 完善消息大小限制、准确连接校验、队列取消和断线处理；采集与 WS Mock 需显式开启，发送结果通过新消息及业务响应验证。
 - 指南、模板及 README 突出下单成功/失败、资产信息等多状态开发场景，优先按 Key 精确操作组件并核对网络与页面证据。
-- 标准 SDK stdio、真实 Dart WS/WSS 双向消息验证通过；Flutter 设备及客户端界面验收边界见 [验收记录](docs/validation.md)。
+- 标准 SDK stdio、真实 Dart WS/WSS 双向消息验证通过；Flutter 设备及客户端界面验收边界见 [验收记录](.harness/momory/IMPLEMENTATION.md)。
 
 ## 0.0.3 — 业务 WebSocket（2026-11-09）
 
 - MCP 新增按主题读取的 `get_usage_guide` 和指南资源：介绍 HTTP/WS 规则编辑、Key 发现与 UI 操作、Mock 与网络验证闭环；初始化及工具描述引导 Agent 按任务主动使用，离线也可读取。
 - 新增 MCP Tab：服务开关、Claude Code CLI / Codex CLI / App 项目或全局适配，默认项目；配置与实际握手状态分开，保留其他 MCP 配置并提示同名覆盖。
 - 新增 stdio → 本地 Unix socket → 现有 Dart VM 桥接；按稳定 ValueKey 查找、点击、输入、滚动、等待及缺 Key 诊断，无需修改应用源码，不使用文本定位回退。
-- Agent 继续编辑现有 HTTP/WS 规则文件，通过 MCP 重载、控制采集和 Mock、查询网络结果；规则加载与运行时实际应用分开报告。真实已验证范围见 `docs/mcp.md`、`docs/validation.md`。
+- Agent 继续编辑现有 HTTP/WS 规则文件，通过 MCP 重载、控制采集和 Mock、查询网络结果；规则加载与运行时实际应用分开报告。真实已验证范围见 `docs/mcp.md`、`.harness/momory/IMPLEMENTATION.md`。
 
 - 新增独立 WebSocket Tab：连接列表、双向消息、正文与生效内容对比、JSON 格式化和摘要分页。
 - 新增手动开启的实验性 VM WS 采集和独立 Mock 开关，支持文本整条替换、丢弃与向 App 手动模拟推送；不修改应用源码或 TLS。
 - 项目 WS 规则独立保存到 `.flutter-pilot/ws-rules.json`；URL 未知时可创建当前连接临时规则，临时规则不落盘。
 - WS 历史使用工作区隔离的私有 SQLite；正文和队列有界，断线及租约到期自动旁路，关闭工作台后继续记录。
-- 新握手从 HTTP API 目录分离，旧 HTTP 历史保留；详细验证和支持边界见 `docs/v0.0.3-websocket.md` 与 `docs/validation.md`。
+- 新握手从 HTTP API 目录分离，旧 HTTP 历史保留；详细验证和支持边界见 `.harness/momory/IMPLEMENTATION.md`。
 
 ## 0.0.2 — VM Service（2026-11-08）
 
@@ -323,7 +327,7 @@ Flutter 独立严格 Mock 支持用 `connectionKey` 区分同一 URL 的多条 W
 - 新增主动开启的实验性 Debug/JIT Dio 运行时 Mock，支持已有 / 后续发现的多 Dio、本地 Mock、双向修改、转发、规则同步及 Hot Restart 重发现。VM 不支持手动断点。
 - VM 专用 SQLite 历史及独立 API 目录，无引擎也可查询；共用原规则文件，保留代理接入与原历史。
 - 新增 Mock 关闭 / 重新开启、异常断开租约旁路及重新开启冷却；明确新实例扫描窗口、正文上限、SDK profiling 内存和自定义拦截链边界。
-- 真实 iPhone 18 Pro / iOS 27.2 模拟器完成 8 项零源码验证；纯 Dart 真实 VM 实测 Dio 5.9.0 / 5.10.0 / 5.11.1。详细范围见 `docs/v0.0.2-vm-service.md` 和 `docs/validation.md`。
+- 真实 iPhone 18 Pro / iOS 27.2 模拟器完成 8 项零源码验证；纯 Dart 真实 VM 实测 Dio 5.9.0 / 5.10.0 / 5.11.1。详细范围见 `.harness/momory/IMPLEMENTATION.md`。
 
 ## 0.1.0
 

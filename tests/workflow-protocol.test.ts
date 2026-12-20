@@ -117,7 +117,7 @@ describe('Workflow MCP contracts', () => {
     expect(compiled.steps.filter((step) => step.target === 'confirmButton')).toHaveLength(1);
     expect(compiled.steps.some((step) => step.actionId === 'login')).toBe(true);
     expect(compiled.secrets).toContain('fixture-only-password');
-    const documentation = await readFile('docs/workflows.md', 'utf8');
+    const documentation = await readFile('docs/scene.md', 'utf8');
     const examples = [...documentation.matchAll(/```json\n([\s\S]*?)\n```/g)].map((match) =>
       JSON.parse(match[1]),
     );

@@ -144,6 +144,6 @@ AUTOMATION_RUNTIME_DIR='/tmp/flutter-pilot-automation-validation' \
 npm run test:automation:flutter
 ```
 
-未设置 `AUTOMATION_TEST_NATIVE=1` 时只验证 VM。可用 `FLUTTER` 指定 Flutter 二进制；脚本输出实际检查项目，报告保存到 `artifacts/automation-flutter-smoke-report.json`。四类设备逐项结果见 [移动交互验收表](mobile-automation-validation.md)。Android 与 iOS 的模拟器和真机分别验收；无设备、签名或权限准备的项目必须标为未验收。
+未设置 `AUTOMATION_TEST_NATIVE=1` 时只验证 VM。可用 `FLUTTER` 指定 Flutter 二进制；脚本输出实际检查项目，报告保存到 `artifacts/automation-flutter-smoke-report.json`。Android 与 iOS 的模拟器和真机分别验收；无设备、签名或权限准备的项目必须标为未验收。
 
 不包含动作录制回放、完整设备管理、中文输入法候选专项、WebView DOM 自动化、发布安装新版。WebView 可通过可访问节点或显式坐标操作；无法暴露的节点及操作系统限制不能绕过。

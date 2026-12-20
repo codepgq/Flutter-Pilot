@@ -13,13 +13,7 @@ import { createPilotBatch } from './pilot-test-batch.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const reportRoot = join(root, 'artifacts', 'test-dashboard');
-const experimentReportPath = join(
-  root,
-  'docs',
-  'roadmap',
-  'long-lifecycle-e2e',
-  'flutter-pilot-experiment.json',
-);
+const experimentReportPath = join(root, 'tests', 'fixtures', 'flutter-pilot-experiment.json');
 const port = Number(process.env.PILOT_TEST_DASHBOARD_PORT || 4189);
 const host = '127.0.0.1';
 

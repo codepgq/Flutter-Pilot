@@ -16,7 +16,7 @@ Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输�
 
 ## 示例：把空列表复现变成回归用例
 
-复用[首页刷新操作](scene-authoring.md#示例排查首页空列表)，在测试用例中引用已有操作，并配置本轮空列表 Mock。将以下两项分别作为验收条件：
+复用[首页刷新操作](scene.md#示例排查首页空列表)，在测试用例中引用已有操作，并配置本轮空列表 Mock。将以下两项分别作为验收条件：
 
 - HTTP：本轮列表请求命中指定规则，生效响应中的业务列表为空。使用项目实际的字段路径，不能只检查 HTTP 200。
 - UI：刷新结束后，空状态控件的稳定 Key 可见。若缺少可靠的定位依据，标记 UI 待验证。
@@ -24,8 +24,6 @@ Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输�
 已连接的应用可用 `list_tests` 找到用例，`run_test` 启动后通过 `get_test_run` 核对断言和清理结果。独立批次使用 `list_debug_tests`、`run_debug_suite` 和 `get_debug_batch`，从批次结果查看报告。不要用操作的 `completed` 代替测试的 `passed`。
 
 ## 流程图和用例迁移
-
-[性能矩阵、端到端测试与设备验收](test-flow-validation.md)
 
 目录模式中编辑一条已有用例或套件时按资源版本保存，其他条目的并发更新可保留。增删、重排、修改格式版本及批量编辑使用清单版本检查。跨页时点击“上游”回到父节点。选择共享节点后可比较关联用例的配置编号、环境与逐步执行统计，编号在当前查询内有效。
 
@@ -55,7 +53,7 @@ HTTP 环境先于 `setup` 应用。若登录等前置流程负责创建 WS 连�
 ## 保存与运行
 
 1. `get_usage_guide(topic="workflow")` 读取离线指南，`list_sessions` 选择项目。
-2. `list_scenes` 发现操作概要，`list_scene_actions({sessionId,sceneId})` 获取参数。首次探索并验证控件后在 `scenes/` 保存 targets/actions，再 `reload_rules`。起始页面、目标账号和按钮可操作条件应明确；完整格式见 [Scene 操作指南](workflows.md)。
+2. `list_scenes` 发现操作概要，`list_scene_actions({sessionId,sceneId})` 获取参数。首次探索并验证控件后在 `scenes/` 保存 targets/actions，再 `reload_rules`。起始页面、目标账号和按钮可操作条件应明确；完整格式见 [Scene 说明](scene.md)。
 3. `list_tests` 获取 `files.tests` 的准确绝对路径，使用 Agent 文件工具增量维护用例。缺文件返回空列表，不会写入默认测试或覆盖已有定义。
 4. 再次 `list_tests` 校验定义，`run_test` 显式启动，保存返回的 `runId`。
 5. `get_test_run` 查询终态和证据；需要停止时 `cancel_test_run`，继续查询直到资源释放与临时环境清理完成。
@@ -169,11 +167,11 @@ HTTP 断言 ID 唯一，`extract` 变量名不能重复；提取指针从包含 
 
 ## 本地 HTML 测试运行台
 
-在仓库根目录运行 `npm run test:dashboard`，然后打开终端输出的 `http://127.0.0.1:4189`。页面从 `package.json` 发现 `test` / `test:*` 脚本；点击“开始测试”即可运行对应脚本。运行台仅绑定 loopback，不接受自定义命令，并且同一时间只运行一个测试。首页提供 Flutter Pilot 批跑按钮及归档的 [Flutter/Pilot 实验结果](roadmap/long-lifecycle-e2e/flutter-pilot-experiment.json)。Pilot 批跑需以 `PILOT_DASHBOARD_WORKSPACE=/绝对路径 npm run test:dashboard` 启动，并在该工作区连接 Flutter Debug App。`exio_app` 使用现有 Debug 配置，登录前后均可通过「头像 → Develop → 交易实验台」进入模拟页面。按钮旁显示 Flutter 连接状态，VM 连接后即可点击。每批次有独立 HTML/JSON 报告。
+在仓库根目录运行 `npm run test:dashboard`，然后打开终端输出的 `http://127.0.0.1:4189`。页面从 `package.json` 发现 `test` / `test:*` 脚本；点击“开始测试”即可运行对应脚本。运行台仅绑定 loopback，不接受自定义命令，并且同一时间只运行一个测试。首页提供 Flutter Pilot 批跑按钮及归档的 [Flutter/Pilot 实验结果](../tests/fixtures/flutter-pilot-experiment.json)。Pilot 批跑需以 `PILOT_DASHBOARD_WORKSPACE=/绝对路径 npm run test:dashboard` 启动，并在该工作区连接 Flutter Debug App。`exio_app` 使用现有 Debug 配置，登录前后均可通过「头像 → Develop → 交易实验台」进入模拟页面。按钮旁显示 Flutter 连接状态，VM 连接后即可点击。每批次有独立 HTML/JSON 报告。
 
 每次执行会记录状态、退出码、耗时、失败原因及有界 stdout/stderr，并在 `artifacts/test-dashboard/` 生成一份 JSON 和一份独立 HTML 报告。刷新页面可查看运行历史；报告可直接在浏览器打开。测试脚本可能操作 IDE、模拟器或本机服务，运行前仍应确认其具体范围。
 
-Pilot 批跑固定运行 `.flutter-pilot/tests.json` 中经白名单核对的 3 条实验 Test Case，不接受浏览器提交命令、目标或用例 ID。批次开始时检查唯一 Flutter target、实验页是否可操作及固定的 Test Case 清单。看板展示每条正在执行的操作步骤，并在 `artifacts/test-dashboard/` 保存逐例状态、操作步骤、失败断言、清理状态、耗时及 Run ID；可归因的断言失败后继续下一条，环境错误、取消、不确定或清理失败则停止。它不启动 App；需预先连接正确工作区中的实验 VM。此实验使用内存数据的交易实验台，不覆盖真实业务 API/WS Mock、认证或业务交易链路。详细边界见[路线图](roadmap/long-lifecycle-e2e/README.md)。
+Pilot 批跑固定运行 `.flutter-pilot/tests.json` 中经白名单核对的 3 条实验 Test Case，不接受浏览器提交命令、目标或用例 ID。批次开始时检查唯一 Flutter target、实验页是否可操作及固定的 Test Case 清单。看板展示每条正在执行的操作步骤，并在 `artifacts/test-dashboard/` 保存逐例状态、操作步骤、失败断言、清理状态、耗时及 Run ID；可归因的断言失败后继续下一条，环境错误、取消、不确定或清理失败则停止。它不启动 App；需预先连接正确工作区中的实验 VM。此实验使用内存数据的交易实验台，不覆盖真实业务 API/WS Mock、认证或业务交易链路。
 
 ### 从 HTML 或 CLI 运行现有 Flutter Integration Test
 
@@ -235,7 +233,7 @@ npm run pilot-debug -- center --project examples/flutter --device '<精确设备
 
 点击「选择业务套件」可勾选项目中的套件。回车保存并刷新计划，Esc 取消。已选套件保留原顺序，新增套件按项目定义顺序追加。功能验证套件单独配置。若同时选择总套件和子套件，重叠用例会重复执行。
 
-默认「业务测试」按 `.flutter-pilot/quick-test.json` 的 `suites` 顺序执行。通过 `functional` 配置功能验证套件。配置示例为 `{"suites":["orders"],"functional":["preflight","storage","startup"]}`。旧配置字段 `selfCheck` 仍可使用。套件 ID 必须存在，组内和跨组不可重复。原有仅含 `suites` 的配置沿用原顺序，单套件可省略配置。
+默认「业务测试」按 `.flutter-pilot/quick-test.json` 的 `suites` 顺序执行。通过 `functional` 配置功能验证套件。配置示例为 `{"suites":["orders"],"functional":["preflight","storage","startup"]}`。旧配置字段 `selfCheck` 仍可使用。套件 ID 必须存在，组内和跨组不可重复。原有仅含 `suites` 的配置沿用原顺序。项目只有一个套件时可以省略该文件。项目有两个或更多套件时必须指定 `suites`；缺少该文件时，业务测试会提示「请在 `.flutter-pilot/quick-test.json` 的 suites 数组中指定业务套件。」
 
 - `node dist/pilot-debug.mjs quick --project <项目根目录> --mode business` 只运行业务。省略 `--mode` 同效。
 - `--mode selfCheck` 仅执行功能验证。`--mode all` 先执行功能验证，再执行业务。断言失败或执行错误且清理完成后继续，汇总报告保留失败原因。取消、结果不确定或清理未确认时停止，并标记未执行项。未配置功能验证时拒绝这两种模式。
@@ -295,7 +293,6 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 - `npm run test:ide:center` 用隔离 VS Code 配置验证真正的 Webview、用例编辑和浏览器端共享报告，不修改日常 IDE。
 - `PILOT_E2E_DEVICE=<专用示例模拟器 ID> npm run test:debug:center:device` 验证中心派发、调整下一例、关闭中心后从 CLI 查询并保持一次冷启动，以及中心取消。不要使用日常调试设备。
 - `PILOT_E2E_DEVICE=<专用 iOS 模拟器 ID> npm run test:debug:network:device` 在临时工程故意制造启动、热重启和惰性请求漏 Mock，并用独立监听端验证没有连接。
-- [示例验收与报告索引](debug-runner-validation.md) 分开记录协议测试、模拟器和真实业务宿主验收。
 
 ### 单次启动的 UI 批次
 
@@ -368,7 +365,6 @@ macOS 未指定设备时，使用唯一已启动的专用 iOS 模拟器「Flutte
 ## Web HTML 报告
 
 Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用例卡片、步骤耗时、截图预览和 JSON。交付时保留完整批次目录。单独调用 run_test 后需先汇总 get_test_run 的最终记录再导出，关闭页面前逐例采集截图并关联 runId。Web 批次默认按 case_end 保存成功页或失败现场，显式设置 reportScreenshots 为 false 可禁用。敏感输入保护仍生效。
-
 
 ### 严格 Mock 批次的截图与续跑
 

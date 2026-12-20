@@ -1,5 +1,11 @@
 # 实现与验证结论
 
+## 0.0.53 文档入口与一键测试说明（2026-12-20）
+
+- 仓库文档收敛为当前使用入口。Scene 联调、操作格式、示例动作和目录存储统一写在 `docs/scene.md`。宿主手册补充一键测试和 `quick-test.json`，并随包同步示例 `example/quick-test.json`。MCP overview、workflow 和 capabilities 同步多个套件必须指定 `suites` 的范围。
+- 类型、格式、构建通过。Vitest 74 个文件 / 1,081 项通过；首次全量运行中 `vm-ui-unicode` 因当前 shell 的 `GIT_CONFIG_VALUE_0` 缺失失败，清除该环境后全量复跑通过。工作台 Playwright 124 项通过。宿主初始化夹具验证示例、手册同步和差异备份；随包 `quick-test.json` 经生产 schema 校验。
+- 本地 VSIX `artifacts/flutter-pilot-0.0.53.vsix`（SHA-256 `be56a36598b61510f277d373250b4cd304fd497ba979769004a8e934ae2cec62`）。Cursor CLI `--force` 安装后列表为 `flutter-pilot.flutter-pilot@0.0.53`。84 个分发文件与源码 / 构建、VSIX、安装目录一致（清单忽略 Cursor `__metadata`）。构建与安装桥接经真实 SDK stdio 离线核验 0.0.53、70 工具、78 Prompts、6 资源，overview / workflow / capabilities 均可读到 `quick-test.json`。未重载活动窗口，未跑真机业务回归。分支 `codex/zero-intrusion-vm` 与附注标签 `v0.0.53` 的远端核验结果见 `artifacts/v0.0.53-install-report.json`。
+
 ## 0.0.51 统一测试报告模板（2026-12-18）
 
 - 修复一键测试自动打开旧版汇总页。批次、逐例、一键测试、独立看板与 E2E 会话共用新版 HTML 页面，保留执行范围、诊断和按批次编号的证据。已加入仓库核心约束。
@@ -22,7 +28,7 @@
 ## 0.0.40 独立回归运行环境复用与点击提速（2026-12-15）
 
 - 类型、格式、构建、1,048 项 Vitest 和 122 项工作台 Playwright 测试通过。
-- 专用 iOS 模拟器连续三轮 EXIO 46/46，每轮一次冷启动、174 张截图、HTTP 全部命中 Mock，逐例清理确认。平均 4.284 秒，仍有 8～10 条超过 5 秒。逐轮数据见 [独立 Runner 验收](../../docs/debug-runner-validation.md#常驻运行与规模验证2026-12-15)。
+- 专用 iOS 模拟器连续三轮 EXIO 46/46，每轮一次冷启动、174 张截图、HTTP 全部命中 Mock，逐例清理确认。平均 4.284 秒，仍有 8～10 条超过 5 秒。逐轮数据见 [CHANGELOG](../../CHANGELOG.md)。
 - Cursor 安装、包文件一致性、离线 MCP 发现和远端引用核验记录见 artifacts/v0.0.40-install-report.json。
 
 ## 0.0.39 回归提速与分阶段计时（2026-12-15）
@@ -44,7 +50,7 @@
 
 ## 0.0.36 测试目录、流程图与宿主手册（2026-12-14）
 
-- 类型、格式、1,033 项 Vitest 和 122 项工作台测试通过。万条用例压测及 IDE 联动见 docs/test-flow-validation.md。本轮未重跑真机业务测试。
+- 类型、格式、1,033 项 Vitest 和 122 项工作台测试通过。万条用例压测及 IDE 联动见本文件同日记录。本轮未重跑真机业务测试。
 - Cursor 安装、离线 MCP 发现、发布分支与附注标签推送的核验结果见 artifacts/v0.0.36-install-report.json。
 
 ## 0.0.35 分类批量测试与时间线（2026-12-14）
@@ -64,7 +70,7 @@
 - 从 0.0.32 递增到 0.0.33。核对打包清单时发现 dist 里另有本机诊断脚本，保留原文件，改用 `.vscodeignore` 限定 8 个正式构建产物。后续新增构建入口时同步维护分发清单。
 - 本轮 66 个文件 / 1,005 项 Vitest、120 项工作台 Playwright、54 项代理测试全部通过。类型、工作台严格索引、格式、构建与 diff 检查通过。
 - Cursor CLI 强制安装 `artifacts/flutter-pilot-0.0.33.vsix` 并确认扩展版本。104 个文件与源码或构建及安装目录一致（清单忽略 `__metadata`）。核对原用户级桥接文件和旧版安装文件一致后，原子更新 `~/.flutter-pilot/mcp/bridge.cjs`。构建、Cursor、用户级入口均离线返回 0.0.33、66 个工具、74 个 Prompts 和 6 个资源，全部 Prompt 可读取。未重载活动窗口。
-- 安装核验见 `artifacts/v0.0.33-install-report.json`。本次推送的分支 `codex/flutter-pilot-independent-test-runner` 与附注标签 `v0.0.33` 的远端引用及提交核验见 `artifacts/v0.0.33-release-report.txt`。验收边界见 `docs/validation.md`。
+- 安装核验见 `artifacts/v0.0.33-install-report.json`。本次推送的分支 `codex/flutter-pilot-independent-test-runner` 与附注标签 `v0.0.33` 的远端引用及提交核验见 `artifacts/v0.0.33-release-report.txt`。验收边界见本文件。
 
 ## 独立运行器的截图报告
 
@@ -73,7 +79,7 @@
 ## 0.0.32 发布 Web Scene 工作台修复（2026-12-01）
 
 - 发布前远端 main 和最新标签为 0.0.31，本地 Cursor 安装 0.0.30；合并远端启动器修复后补丁递增至 0.0.32，同步清单、lockfile、README、CHANGELOG 和 VSIX 路径。
-- 本轮 59 个文件 / 908 项 Vitest、114 项工作台 Playwright，类型、格式、构建和 diff 检查通过。分发包 `artifacts/flutter-pilot-0.0.32.vsix`；安装与离线 MCP 核验、远端 main 与附注标签核验分别记录在 `artifacts/v0.0.32-install-report.json` 和 `artifacts/v0.0.32-release-report.txt`，验收边界见 `docs/validation.md`。
+- 本轮 59 个文件 / 908 项 Vitest、114 项工作台 Playwright，类型、格式、构建和 diff 检查通过。分发包 `artifacts/flutter-pilot-0.0.32.vsix`；安装与离线 MCP 核验、远端 main 与附注标签核验分别记录在 `artifacts/v0.0.32-install-report.json` 和 `artifacts/v0.0.32-release-report.txt`，验收边界见本文件。
 - Cursor CLI 已强制安装并确认 `flutter-pilot.flutter-pilot@0.0.32`；96 个扩展文件与源码或构建及安装目录一致（清单忽略 Cursor `__metadata`），两份 MCP bridge 离线均发现 62 工具、70 Prompts、6 资源且版本为 0.0.32。远端引用由本轮发布报告核验；不重载活动 Cursor 窗口。
 
 ## 0.0.30 本地 Web Scene 工作台修复（2026-12-01）
@@ -84,23 +90,23 @@
 ## 0.0.31 Web 启动 Node.js 兼容性修复（2026-11-26）
 
 - Web 启动读取 `engines.node` 并使用匹配版本，支持机器级用户设置 `flutterPilot.webNodePath`。pnpm 脚本参数直接传递。
-- 用 Admin 的 `dev:mock` 和真实 Node 22.22.2 验证启动、首页和原生 Mock 收件箱。发布和 Cursor 安装的核验记录见 `docs/validation.md`。
+- 用 Admin 的 `dev:mock` 和真实 Node 22.22.2 验证启动、首页和原生 Mock 收件箱。发布和 Cursor 安装的核验记录见本文件。
 
 ## 0.0.30 Web 启动项接入普通浏览器 HTTP Mock（2026-11-25）
 
 - `mockSceneId` 显式绑定已有 HTTP Scene，启动器在服务器就绪后创建专用 Mock 地址，工作台及侧栏可打开或复制；停止、退出及关闭会话时关闭入口。
 - Admin 的真实 Cursor 工作台加载 0.0.30 后点击启动，原用户 Chrome 标签页访问该地址，演示管理员登录成功并展示四条待审核申请。Flutter Pilot 输出确认登录、申请列表和详情规则均返回 200；原端口登录 POST 为 404。
-- 类型、格式、904 项 Vitest、111 项 Playwright 与 VSIX 打包通过。安装及远端核验见 `docs/validation.md`。
+- 类型、格式、904 项 Vitest、111 项 Playwright 与 VSIX 打包通过。安装及远端核验见本文件。
 
 ## 0.0.29 普通浏览器本机 HTTP Mock（2026-11-25）
 
 - 命令面板显式选择本机 HTTP 开发 URL 和 Scene 快照，专用 loopback 端口按上游 hostname 使用项目规则，独立持有 JSONata 状态。未命中转发到固定开发服务器；不改系统代理、证书、业务源码或原有运行目标。
-- Google Chrome 158（无浏览器拦截）复验 Admin 正常登录及申请列表、邀请、跨标签页模拟收件箱、设密与首次登录。直连原端口登录 API 为 404。901 项 Vitest、111 项工作台 Playwright、类型、格式、构建、VSIX 与 Cursor 安装一致性和离线 MCP 通过。发布证据见 docs/validation.md。
+- Google Chrome 158（无浏览器拦截）复验 Admin 正常登录及申请列表、邀请、跨标签页模拟收件箱、设密与首次登录。直连原端口登录 API 为 404。901 项 Vitest、111 项工作台 Playwright、类型、格式、构建、VSIX 与 Cursor 安装一致性和离线 MCP 通过。发布证据见本文件。
 
 ## 0.0.28 发布（2026-11-25）
 
 - 补丁版本包含 Web / Flutter 启动端口冲突恢复和插件版本显示。896 项 Vitest、111 项 Playwright、类型、格式与构建通过。发布前修正了规则防覆盖集成测试的代理启动同步竞态。
-- 本地 VSIX、Cursor 安装、离线 MCP 核验与远端引用记录见 `docs/validation.md` 对应版本。活动 Cursor 窗口在调试方便时重载。
+- 本地 VSIX、Cursor 安装、离线 MCP 核验与远端引用记录见本文件对应版本。活动 Cursor 窗口在调试方便时重载。
 
 ## 插件版本显示（2026-11-25）
 
@@ -116,7 +122,7 @@
 
 - Scene 规则使用 JSONata 2.2.2 生成响应并可更新 Context 内的 JSON 状态。工作台可维护规则，MCP 可激活和读取实际命中。VSIX 提供生产 HTTP 拦截器的独立 Playwright 测试入口。
 - Admin 项目迁移了登录、邀请设密、账号管理、审批、资格、暂停恢复和 CMA 读取。独立 Admin MCP 使用同一规则和 Chromium Worker 核对三种可用身份、停用账号、错误密码和跨入口拒绝。新请求验收需要核对实际响应、命中规则及最终 UI，并排除导航取消的请求。
-- 分发包、Cursor 安装核对与附注标签核验的记录见 `docs/validation.md`。活动 Cursor 窗口在调试方便时重载。
+- 分发包、Cursor 安装核对与附注标签核验的记录见本文件。活动 Cursor 窗口在调试方便时重载。
 
 ## 0.0.26 发布、Cursor 安装与推送（2026-11-25）
 
@@ -158,14 +164,12 @@
 - 当前发布分支为 `codex/web-flutter-unified-runtime`，以附注标签 `v0.0.23` 常规推送；远端分支、标签解引用与 HEAD 的核验结果保存 `artifacts/v0.0.23-release-report.json`。本地 VSIX 发布，不涉及扩展商店或合并 main；活动 IDE 由用户方便时重载并重连 MCP。
 - 此轮审核重新验证受控 Chromium 与代理夹具，未复跑 Flutter 模拟器、Android / 真机及真实模型客户端；先前 phase-07 设备 / Agent 证据保留历史范围，不计入本轮复验。不修改业务项目、用户设备、系统代理或系统 CA。
 
-
 ## 指定 0.0.23 本地安装（2026-11-17）
 
 - 用户要求将 0.0.23 安装到本地，沿用 Cursor CLI 安装约定。当前 main 仍为 0.0.21，从已有 v0.0.23 标签（`b02fdeabc00c152a257d9a832ca1b6d643c3132b`）导出临时源码，保留工作区及既有修改。
 - 临时目录 npm ci、类型检查、构建和 VSIX 打包通过；Cursor CLI --force 安装成功，列表确认 `flutter-pilot.flutter-pilot@0.0.23`。94 个分发文件与标签源码 / 构建、VSIX、安装目录一致（清单排除 Cursor 元数据，LICENSE 按 VSIX 命名映射）。
 - 安装桥接经真实 SDK stdio 离线验证版本 0.0.23、61 工具、69 Prompts，capabilities 和全部资源读取成功。证据 `artifacts/cursor-install-2026-11-17.json`，包为 `artifacts/flutter-pilot-0.0.23.vsix`。
 - 未重载活动 Cursor 窗口；用户方便时执行 Developer: Reload Window 加载新版，并按需重连 MCP。本轮未提交、推送或进行业务 App / 设备验收。
-
 
 ## 项目启动入口与 Web 浏览器接通修复（2026-11-17，源码未发布）
 
@@ -185,7 +189,7 @@
 ## Flutter / Web 路线图建档（2026-11-16，尚未实现）
 
 - 从干净的 main / `efc65160703fdf44aef200751a2dd1dfbb5292df` 创建并切换至 `codex/web-flutter-unified-runtime`。按用户要求保存最终目标、阶段目标、固定验收和 phase 文件，未启动产品实现。
-- [路线图](../../docs/roadmap/web-flutter-runtime/README.md) 共 13 个文件，包含 G01–G10、架构取舍、支持范围、验收报告模板、7 个 phase 和 `progress.json`；36 项实施任务、53 条必需验收，基线 v1。全部 phase 为 `not_started`，下一阶段 phase-01，未创建通过报告。
+- 当时路线图共 13 个文件，包含 G01–G10、架构取舍、支持范围、验收报告模板、7 个 phase 和进度文件；36 项实施任务、53 条必需验收，基线 v1。全部 phase 为 `not_started`，下一阶段 phase-01，未创建通过报告。
 - 校验通过：7 阶段依赖顺序、阶段/文档/状态一致性、53 个验收 ID 唯一且与 JSON 一致、10 个目标映射、17 个路线图内链接及 npm 命令分类；7 个拟新增脚本明确标为尚不存在。新增 Markdown / JSON 的 Prettier 检查及 `git diff --check` 通过。
 - README 与项目记忆补充规划入口。此次为文档改动，未运行产品回归，也不宣称 Web、真实浏览器或双端业务验收通过；未提交、推送、发布或安装。
 
@@ -195,7 +199,7 @@
 - 发布验证：49 文件 / 802 项 Vitest、105 项 Playwright、类型、格式与构建通过；Python 代理 51 项检查结束，23 项因环境条件跳过。日志 `artifacts/v0.0.22-{unit,ui,typecheck,format,package,proxy}.log`。同规模复验 1000 Scenes / 20000 规则 / 5000 actions / 84,000,000 字节正文，冷加载 4236.7 ms、热加载 1766.7 ms、搜索 1.24 ms，列表正文读取 0；本机实测，无 SLA。
 - `artifacts/flutter-pilot-0.0.22.vsix` 经 Cursor CLI --force 安装成功；68 个分发文件与当前源码 / 构建、安装目录一致。生产构建、安装构建及固定 bridge 均用真实 MCP SDK stdio 在隔离注册目录离线核验 0.0.22、51 工具、59 Prompts、6 指南；读取全部 Prompts、分页 schema、指南资源一致性和 v2 迁移 / 事务 / 分页产物标记。核验报告 `artifacts/v0.0.22-install-report.json`，固定 bridge 原子更新，无需重启既有客户端。
 - 发布使用 main 提交及 v0.0.22 附注标签，常规推送后核验远端引用，执行结果记录于 `artifacts/v0.0.22-release-report.json`；不发布扩展商店。活动 Cursor 窗口和现有 MCP 客户端保持运行，由用户方便时重载窗口并重连加载新版。
-- 旧业务 `scenes.json` 不会自动转换；运行命令“Flutter Pilot: 迁移 Scene v1 到 v2”显式预检 / 迁移，保留旧文件，新工作区首次由用户选择激活。详见 `docs/scene-storage.md`。本轮安装不修改业务项目配置、不启动业务 App、真实 IDE GUI 或设备；协议验证不等于实际业务设备验收。
+- 旧业务 `scenes.json` 不会自动转换；运行命令“Flutter Pilot: 迁移 Scene v1 到 v2”显式预检 / 迁移，保留旧文件，新工作区首次由用户选择激活。详见 `docs/scene.md`。本轮安装不修改业务项目配置、不启动业务 App、真实 IDE GUI 或设备；协议验证不等于实际业务设备验收。
 
 ## Scene v2 子代理审核与异常修复（2026-11-16）
 
@@ -214,8 +218,7 @@
 - 跨进程写锁、关联正文指纹、多文件事务日志 / 临时文件 / 原子替换与恢复已覆盖外部编辑冲突、双进程竞争、写进程在日志发布后退出、部分替换中断及恢复中人工修改。删除 Scene 只移除清单映射，旧目录与旧正文保留供 Git 恢复，未引用文件不参与运行。调用深度、单次展开、设备锁与秘密脱敏保持。
 - 验证：47 文件 / 770 项 Vitest 全量通过；102 项 Playwright 全量通过（含 3 项真实 v2 消息夹具）；TypeScript / Webview 类型、全仓格式、构建与 diff 检查通过。冻结测试快照后相关控制器 / 扩展整合 132 项复验通过；Python 代理 51 项检查结束，23 项因环境条件跳过。迁移 CLI 在隔离临时目录完成 --check / --apply（4 Scenes、7 actions），保留源文件；不修改业务项目。
 - 规模数据：1000 Scenes、20000 HTTP 规则、5000 actions、外置正文 84,000,000 字节（约 80.1 MiB）；本机该轮冷加载 2922.5 ms、热加载 1563.4 ms、搜索 1.20 ms。列表正文读取 0；默认页 JSON 23,460 字节；单项编辑读取 8 个源资源，无关资源及根清单未重写；动作闭包仅 2 Scenes。耗时为本地文件系统实测，不承诺 SLA；冷 / 热阶段仍需核对元数据签名和文件状态。
-- 证据：`artifacts/scene-storage-{unit,ui,typecheck,format,build,proxy}.log`、`artifacts/scene-storage-scale.json`、`artifacts/scene-storage-immutable.log`；规范及迁移入口见 `docs/scene-storage.md`。版本保持 0.0.21，未提交、推送、发布或安装；未启动业务 App、真实 IDE GUI 或设备，运行行为依据控制器 / 协议与合成工作台验收，不宣称实际设备业务通过。历史设备和安装证据不代替本轮验证。
-
+- 证据：`artifacts/scene-storage-{unit,ui,typecheck,format,build,proxy}.log`、`artifacts/scene-storage-scale.json`、`artifacts/scene-storage-immutable.log`；规范及迁移入口见 `docs/scene.md`。版本保持 0.0.21，未提交、推送、发布或安装；未启动业务 App、真实 IDE GUI 或设备，运行行为依据控制器 / 协议与合成工作台验收，不宣称实际设备业务通过。历史设备和安装证据不代替本轮验证。
 
 ## 最新源码安装到 Cursor（2026-11-16）
 
@@ -289,7 +292,7 @@
 - `wait_for_widget` 失败保留执行时的实际选择器、条件、期限、检查次数及最后观测；仅 `NOT_FOUND` 表示不存在，其他定位错误保留原码且立即失败。原生抛错同样附带诊断，取消和未知异常保持原路径；不收集完整控件、候选、边界或实际 / 期望文字。
 - Workflow 按白名单传递诊断并脱敏，嵌套 Test Case 继续按外层秘密参数递归脱敏。工作台显示可读失败步骤、真实 Key、状态和排查提示；旧记录不从现配置推断历史目标。等待耗时包含定位耗时，不能相加。
 - 本次现场失败前资料 / refresh 均未 Mock 且返回 401；App 已停在最近账号登录页，`open_home` 的已登录前提不满足。重载已有规则后显式运行现有登录入口 15/15，原操作再验 4/4，独立确认主页及本轮新请求全部 Mock。漏拦截的具体触发原因仍未确定，不扩展为冷启动全覆盖结论。
-- 全量 754 项 Vitest 已通过；最终原生诊断补修后相关 5 文件 135 项、14 项工作台 UI、类型、格式、构建与 diff 检查通过。工作台使用合成数据验证 390 / 1280px 布局；现场恢复沿用已安装扩展，新诊断源码未安装到活动 IDE。证据与边界见 `docs/validation.md` 的同日记录。
+- 全量 754 项 Vitest 已通过；最终原生诊断补修后相关 5 文件 135 项、14 项工作台 UI、类型、格式、构建与 diff 检查通过。工作台使用合成数据验证 390 / 1280px 布局；现场恢复沿用已安装扩展，新诊断源码未安装到活动 IDE。证据与边界见本文件的同日记录。
 
 ## MCP 能力查阅与 Prompt 路由（2026-11-14）
 
@@ -301,8 +304,8 @@
 
 - 0.0.17 已将 Workflow 合并进 Scene；旧章节的独立 `workflows.json` 为历史格式，当前配置、工具和测试均以 `scenes.json` / Scene actions / Test Case v2 为准。
 - 0.0.18 修复 Scene 嵌套滚动、手动操作入口、Widget Key 预览、启动配置身份、键盘确认及真实 VM 注入兼容。此前基线 734 项 Vitest、86 项工作台测试通过；iPhone 17 登录 15/15 步约 4.4 秒完成，工作台返回主页 4/4 步完成。
-- Wali 最终 40 条规则、6 个 Dio 接入后，本轮新请求全部 Mock，无真实 401 / refresh 循环；地址 probe 有意 Mock 503 退避，完整地址恢复和资金操作未验收。证据和边界见 [validation](../../docs/validation.md)。
-- 根 `AGENTS.md` 与 [联调流程](../../docs/scene-authoring.md) 固化先复用、最少发现、真实 Key、运行前网络基线及运行后 UI / 请求确认。MCP 初始化、同名 Prompt 和离线指南同步；随包示例归档公共邮箱登录核心和不同入口，动作目录仅索引，不增加配置来源。
+- Wali 最终 40 条规则、6 个 Dio 接入后，本轮新请求全部 Mock，无真实 401 / refresh 循环；地址 probe 有意 Mock 503 退避，完整地址恢复和资金操作未验收。证据和边界见本文件。
+- 根 `AGENTS.md` 与 [Scene 说明](../../docs/scene.md) 固化先复用、最少发现、真实 Key、运行前网络基线及运行后 UI / 请求确认。MCP 初始化、同名 Prompt 和离线指南同步；随包示例归档公共邮箱登录核心和不同入口，动作目录仅索引，不增加配置来源。
 - 业务 Scene 重构前后比较展开步骤、选择器、参数和秘密值传播；Wali 原三个入口保持 15/15/4，40 条 Mock 与激活状态逐项保留。归档后全量 740 项 Vitest、类型、格式、构建通过，直接公共操作与业务入口跨 Scene 调用各 4/4 完成且保持当前 Mock；具体边界见最新验收章节。
 
 ## 0.0.16 API 请求合并与发布验证（2026-11-13）
@@ -315,7 +318,7 @@
 
 ## 0.0.15 审核与发布验证（2026-11-13）
 
-- 本轮全量审核包含全部未提交修改和新增文件，三组并行审查工作流、业务测试和有状态 Mock，主控审查扩展及 MCP 集成。8 项问题已修复，详情见 docs/review-0.0.15.md。
+- 本轮全量审核包含全部未提交修改和新增文件，三组并行审查工作流、业务测试和有状态 Mock，主控审查扩展及 MCP 集成。8 项问题已修复，详情见本文件。
 - 修复布局与计时混淆、秘密参数默认值、嵌套凭据证据脱敏、空 HTTP 匹配、在途重复 Dio 请求观察、状态 Mock 接入覆盖、MCP 预检取消和清理失败后外部操作保护。
 - 最终 664 项 Vitest / 42 文件、74 项 Playwright、28 项 Python 代理测试通过；23 项缺 MITMDUMP 跳过。类型、格式、构建和 diff 检查通过；独立 Dart / Dio 5.11.1 smoke 32 项检查通过，临时依赖目录已清理。
 - 递增为 0.0.15，发布包包含此前未发版的移动交互增量。VSIX、安装一致性与构建/安装桥接 SDK stdio 证据保存于 artifacts/v0.0.15-install-report.json；不自动重载用户窗口。
@@ -328,7 +331,7 @@
 - Test Case 复用同一流程内核，支持 setup、临时 Scene、有状态 HTTP Mock、App 原始请求断言、响应提取、关联 WS 注入与订单行 UI 断言。状态转换先于 Mock 响应，观察保留到最终 UI 检查；重复请求、采集遗漏和容量溢出不能通过。
 - 测试要求已连接的 Debug VM；观察使用 App 源时钟及独立有界内存窗口，排除旧在途请求和历史保留策略影响。有状态 Mock 在同一 isolate 的 Dio 实例间共享，跨 isolate 编排不支持。HTTP 先于 setup 生效，登录创建 WS 后先确认接入再运行主流程。
 - 测试结束恢复自身 Scene/采集状态，恢复失败保留清理记录并阻止新操作污染环境；工作台及 cancel_test_run 可重试清理。取消、断线或 confirm 超时不重放动作；MCP 在异步预检阶段关闭也阻止后续操作。
-- 新增业务流程/业务测试页面、8 个 MCP 工具及同名 Prompt，合计 50 工具/54 Prompts；示例与指南见 docs/workflows.md、docs/testing.md。示例 Key/URL 为占位，需实际探索后调整。
+- 新增业务流程/业务测试页面、8 个 MCP 工具及同名 Prompt，合计 50 工具/54 Prompts；示例与指南见 docs/scene.md、docs/testing.md。示例 Key/URL 为占位，需实际探索后调整。
 - 最终 650 项 Vitest / 42 文件、73 项 Playwright、类型检查、构建及改动格式通过；Python 28 项通过、23 项缺 MITMDUMP 跳过。独立 Dart/Dio 状态机与源时钟、headless Flutter 动作耗时 smoke 已通过；没有操作用户业务 App、真实订单或后端，也未完成物理设备业务 E2E。
 - 保持 0.0.14，未提交、推送、打包、安装或发布本轮改动。验证子代理误用 `dart --disable-analytics --version` 关闭了全局 Dart analytics，原状态未知，未擅自启用；已向用户说明。
 
@@ -359,7 +362,7 @@
 - 私有 XCUITest / WDA 连接适配器 v2 跳过模拟器启动／GUI／偏好修改及其他 XCTest 进程清理，并清理自身 WDA。原生附着不重启、不清数据、不自动接受权限；真机需要用户预签名 WDA，不操作钥匙串。
 - 工作台设备自动化区、42 个 MCP 工具和 46 个 Prompts、离线指南、README 和 docs/mobile-automation.md 已更新。分平台／动作能力与具体限制可读，真实 stdio 返回 PNG 图片块。
 - 最终类型检查、477 项 Vitest / 31 文件、70 项 Playwright、构建、格式及 diff 检查通过；Python 21 项通过、21 项缺 MITMDUMP 跳过。分发枚举确认独立 lockfile 入包，未生成新 VSIX。
-- 初始独立 iPhone 17 / iOS 26.5 fixture 经真实 MCP stdio → IPC → VM / Appium，107 / 107 项通过；Dart main SHA-256 ad6537d221519f549e011e6e10623ebe6d37999759fa6cd49da749b8b426f08e。artifacts/automation-flutter-smoke-report.json 已由上节修复后 152 项结果更新，四设备矩阵见 docs/mobile-automation-validation.md。
+- 初始独立 iPhone 17 / iOS 26.5 fixture 经真实 MCP stdio → IPC → VM / Appium，107 / 107 项通过；Dart main SHA-256 ad6537d221519f549e011e6e10623ebe6d37999759fa6cd49da749b8b426f08e。artifacts/automation-flutter-smoke-report.json 已由上节修复后 152 项结果更新，四设备矩阵见本文件。
 - Android 无可用设备，iOS 真机未提供专用验收设备和签名 WDA，均未验收；已配对的用户真机未连接或操作。硬件组合键／方向键、其他语言菜单、物理断线仍未现场验收。
 - 保持 0.0.14，不提交、推送、发布、安装扩展或启动 IDE GUI；只清理本轮独立模拟器、fixture 及其进程。
 
@@ -551,7 +554,7 @@
 - proxy.start/stop 只切流量监听。新增后台会话生命周期：关闭工作台后继续记录；退出 IDE / 移除对应工作区时才关闭引擎。
 - history.list 返回摘要，history.get 返回三快照，避免大量正文通过 TCP/Webview 反复发送。
 - 流式、二进制、上传、超限和 br/zstd 正文仅直通；gzip/deflate 有界解压。
-- 已实际通过 VS Code/Cursor 独立扩展宿主 HTTPS Mock，以及 Android USB 真机和 iOS 模拟器最小开发接入。完整测试统计见 docs/validation.md。
+- 已实际通过 VS Code/Cursor 独立扩展宿主 HTTPS Mock，以及 Android USB 真机和 iOS 模拟器最小开发接入。完整测试统计见本文件。
 - 尚未实际验收 Android 模拟器、iOS 真机 LAN、Intel 运行、系统代理零代码路线；不得宣传已全覆盖。
 
 ## 可复用修复经验
@@ -571,7 +574,7 @@
 - history.apis 查询独立目录，累计次数不等于现存历史条数；旧历史只迁移一次，防止用户删除目录后被旧记录复活。
 - api.delete 仅删除目录项，不删除历史或规则；未来新调用会重新发现。历史过期、删除或清空不删除目录。
 - breakpoint.setInteractive 控制人工暂停：后台默认关闭，打开工作台开启，关闭 / 断连时释放等待断点并关闭；自动规则始终按当前配置执行。
-- 增量已通过 59 项 TypeScript、36 项 Python、12 项强制 SQLite CLI 和 9 项 UI 测试；真实 IDE 与设备验收范围以 docs/validation.md 为准，不能用首版测试统计替代。
+- 增量已通过 59 项 TypeScript、36 项 Python、12 项强制 SQLite CLI 和 9 项 UI 测试；真实 IDE 与设备验收范围以本文件为准，不能用首版测试统计替代。
 
 ## EXIO 实际接入与复用（2026-11-08）
 
@@ -583,7 +586,7 @@
 - 自动发现修复：根 pubspec 的显式 Dart workspace 成员识别 Flutter，最多 256 项，不递归、不展开 glob，拒绝根外路径，按 IDE 根目录建立单会话。TypeScript 全套 59 项通过。
 - 覆盖主 API Dio；下载临时 Dio、WebView、原生插件和 WebSocket 未计入覆盖。首轮超时后重试、登录恢复 401 已如实记录，没有登录或交易操作。
 - 换电脑或 CA 重建需更新公钥证书；恢复常规开发先停止当前调试，切回原 `exio_app` 启动项，再停止代理。
-- [完整图文教程与 12 张截图](../../docs/exio-cursor-guide/README.md)；[验证结论](../../docs/validation.md)。EXIO 仓库内同步保存教程 `docs/api-mocks/README.md`，接入约束位于 `.harness/memory/rules/runtime-services.md`。
+- 接入与验证结论见本文件。EXIO 仓库内同步保存教程 `docs/api-mocks/README.md`，接入约束位于 `.harness/memory/rules/runtime-services.md`。
 
 ## API 工作台布局与正文阅读（2026-11-08）
 
@@ -604,7 +607,7 @@
 - VM 注入单正文上限 256 KiB；上传、流、自定义正文不主动读取。SDK profiling 的 App 内缓存无插件强制容量上限，不能用本地历史限制替代内存边界。Dio 层快照不是 wire 数据，App 其他拦截器仍会加工或短路。
 - `storage.ts` 直接用 `/usr/bin/sqlite3`，无引擎 / Python 依赖；`vm-history.sqlite3` 与原 `history.sqlite3` 分离，目录 700 / DB 600。SQL 经 stdin，字符串 hex literal，不用 shell 拼接，不在错误里回显凭证。API 目录不随历史清理删除。
 - 真实 Flutter iPhone 18 Pro / iOS 27.2 模拟器 8 项通过：观察 POST、已有 Dio HTTPS 本地 Mock、请求/响应修改、真实 503→200、Hot Restart、关闭再开启、异常观察断线后重连恢复 SDK 开关、应用入口 SHA-256 不变；noProxy/noHelper/noCA。纯 Dart 实测 Dio 5.9.0 / 5.10.0 / 5.11.1。
-- 本轮 TypeScript / Webview 检查、构建和 UI 20 项通过；最终单测及 IDE 统计统一维护在 `docs/validation.md`，不复用旧版代理统计。VM 说明见 `docs/v0.0.2-vm-service.md`。
+- 本轮 TypeScript / Webview 检查、构建和 UI 20 项通过；最终单测及 IDE 统计统一维护在本文件，不复用旧版代理统计。
 
 ### VM 注入可复用审计经验
 
@@ -617,7 +620,7 @@
 - 最终审计：运行中的代理与 VM 共用规则，VM 页保存也必须同步旧代理，避免 UI 已停用而旧代理继续旧规则；代理控制重连在 VM 页不得恢复人工断点。慢心跳仅允许一个在运行 / 排队，避免多次 RPC 超时延迟停用。
 - SDK profiling 异常断线后恢复失败的 ownership 保留在内存；仅 VM pid + startTime + isolate 一致时重认领，成功恢复后消费记录，不能关闭后续外部工具开启的采集。连接断开后无法立即关闭 App 开关，需提示重连再断开或 Hot Restart；严禁自动 clear SDK 缓存。
 - 二进制编辑资格按规则改头前原始 Content-Type 判断：非 JSON 的 List<int> 和非文本 Content-Type 只读，JSON 数字数组仍可修改。Dio 既有请求头匹配键先收集再逐个 remove，避免大小写无关 Map 的 removeWhere 动态类型错误。纯 Dart Dio 5.9.0/5.10.0/5.11.1 各 21 项真实 VM 验证通过。
-- v0.0.2 最终：116 项 Vitest、20 项 UI、36 项真实代理回归通过；真实 Flutter 模拟器 8 项、Dio 三版本各 21 项通过。VSIX 包含模板，解包产物在 VS Code/Cursor 的隔离 VM 宿主 smoke 均退出 0；未替换用户当前安装，未提交或推送。详见 docs/validation.md。
+- v0.0.2 最终：116 项 Vitest、20 项 UI、36 项真实代理回归通过；真实 Flutter 模拟器 8 项、Dio 三版本各 21 项通过。VSIX 包含模板，解包产物在 VS Code/Cursor 的隔离 VM 宿主 smoke 均退出 0；未替换用户当前安装，未提交或推送。详见本文件。
 
 ## EXIO VM Mock 实际 UI 验证（2026-11-08）
 
@@ -647,11 +650,11 @@
 - 配置非法、未知版本、符号链接越界均报错并保留原文件；外部编辑后先读取，再允许工作台继续保存规则，避免用旧内存规则覆盖磁盘改动。UUID 改变需重载建立新会话。
 - 连接页项目绑定卡提供名称与 UUID，以及“项目配置”“规则文件”“读取项目文件”入口。当前规则启停按用户最终反馈只保留 switch、悬停提示和无障碍状态，不显示冗余启停说明文字。
 - 项目文件是否纳入 Git 由用户决定，不自动 git add、提交或推送。专题文档为 `docs/project-binding.md`。
-- 已执行构建及隔离配置的 Cursor VM IDE smoke：项目 UUID/名称、项目配置和规则路径、私有目录隔离、规则保存、外部编辑防覆盖、读取后切换规则、VM 连接及工作台关闭后保持连接均通过；认证 WS 未写入项目文件。此项使用合成 JSON-RPC 服务，不替代真实 Flutter 注入或设备验收。完整测试统计见 `docs/validation.md`。
+- 已执行构建及隔离配置的 Cursor VM IDE smoke：项目 UUID/名称、项目配置和规则路径、私有目录隔离、规则保存、外部编辑防覆盖、读取后切换规则、VM 连接及工作台关闭后保持连接均通过；认证 WS 未写入项目文件。此项使用合成 JSON-RPC 服务，不替代真实 Flutter 注入或设备验收。完整测试统计见本文件。
 
 ### 项目绑定最终整合验证
 
-- 159 项 Vitest、23 项 Playwright 通过，类型、格式、构建与 diff 检查通过；Cursor 隔离 VM / 真实代理 smoke 通过。详见 docs/validation.md。
+- 159 项 Vitest、23 项 Playwright 通过，类型、格式、构建与 diff 检查通过；Cursor 隔离 VM / 真实代理 smoke 通过。详见本文件。
 - 项目卡长名称换行、顶部项目名称省略，680px 无横向溢出；规则启停仅保留 switch。截图为合成数据。
 - 本轮不自动提交，不强制重载用户 Cursor；覆盖安装后由用户在调试方便时 Reload Window，再输入本次 Flutter VM WS。
 
@@ -662,7 +665,7 @@
 - 用户确认成功连接后禁用地址输入，显示“已连接 · 当前端点”，仅留断开，换地址先断开；前后端均防重复连接，不重置当前 Mock。
 - VmServiceClient 支持最多两次字面 loopback 间 DDS 跳转，不使用不受限自动重定向；WSS 不得降级，不携带凭证到外站。VmConnectionError 对端口、超时、认证、路径和跳转分类，未知初始化错误仍脱敏兜底。
 - VmSession 在初始化提交前检查真实 socket / 状态 / generation，意外断开立即失效本次初始化，清旧 endpoint 和计数；成功状态使用实际 DDS 端点。
-- 174 项 Vitest、24 项 Playwright、类型 / 格式 / 构建通过；真实 Flutter 从原始 WS 经过 DDS 跳转后 getVM 只读验证通过。未改 EXIO 源码、未发业务请求、未保存认证地址；完整验证见 docs/validation.md。
+- 174 项 Vitest、24 项 Playwright、类型 / 格式 / 构建通过；真实 Flutter 从原始 WS 经过 DDS 跳转后 getVM 只读验证通过。未改 EXIO 源码、未发业务请求、未保存认证地址；完整验证见本文件。
 - 最新 VSIX 解包后的 Cursor VM 隔离宿主退出 0；已强制覆盖安装，安装的扩展和 Webview JS/CSS 与构建 SHA-256 一致。未自动重载用户窗口，需重载后输入本次有效 WS；未提交或推送。
 
 ## 0.0.3 WebSocket 实现与验收（2026-11-09）
@@ -674,7 +677,7 @@
 - 233项Vitest、28项UI、TypeScript/Webview类型检查、格式检查、构建通过；Cursor与VS Code隔离VM宿主新WS规则/查询/详情/冲突保护链路均退出0。Python代理规则/存储17项通过，19项引擎集成因未指定MITMDUMP跳过；本轮未宣称全部代理实测。
 - Dart3.13.7真实隔离WS/WSS：双向replace/drop/push、UTF8/流、二进制、pingpong、pause/resume、租约旁路、未发送close、SDK握手→URL规则、外部handler所有权、500burst全部业务送达且400遗漏计数。每种保存115消息。
 - Flutter3.47.8/Dart3.13.7，iPhone18 Pro/iOS27.2模拟器一次性fixture四连接：dart:io WS/WSS及web_socket_channel3.0.3 WS/WSS，双向规则/推送不串线、addUtf8Text/addStream、卸载恢复、Hot Restart新isolate/新ID/旧推送拒绝和采集恢复均通过，25消息，无warning，fixture源码SHA不变。未连接或修改用户EXIO App。
-- SDK HTTP profiling会缓存HTTP正文，App内无本插件强制容量上限；本机历史上限不能替代该边界。Android/iOS真机、其他SDK、Socket.IO/原生插件/WebView未验收。具体见docs/v0.0.3-websocket.md、docs/validation.md。代码未自动提交，未覆盖用户当前安装。
+- SDK HTTP profiling会缓存HTTP正文，App内无本插件强制容量上限；本机历史上限不能替代该边界。Android/iOS真机、其他SDK、Socket.IO/原生插件/WebView未验收。具体见本文件。代码未自动提交，未覆盖用户当前安装。
 
 - 最终0.0.3 VSIX已生成，解包逐项核对extension.js、webview.js/css及两份Dart模板与构建一致；使用解包产物在Cursor隔离宿主执行新增WS消息链路验收退出0。SHA-256记录于忽略目录artifacts/v0.0.3-package-report.json。未覆盖当前安装。
 
@@ -713,7 +716,7 @@
 
 - 本地 HTML 和 `npm run e2e-session` 共用 `createFlutterBatch`。`PILOT_E2E_CONFIG` 从可信磁盘配置加载项目和设备；页面只传套件 ID。原生套件仅消费 Flutter JSON reporter；联跑套件冻结 v2 Scene 并核对独立 HTTP/WS 观察窗口；不通过当前 IDE 或持久激活场景。
 - 用例 ID 与 Dart 的完整名称匹配；Loader、全局夹具事件不计为正常业务用例。CLI 和看板跨进程锁同一设备与 App 目录；结果未确认、Mock 错误或进程丢失时不重放。复用进程的边界是一个 Flutter 测试文件；真正的页面与持久状态要由业务测试显式重置。
-- 执行和归档见 `docs/testing.md` 和 `docs/roadmap/long-lifecycle-e2e/README.md`。本轮证据只覆盖专用 iOS 模拟器上的本机夹具。
+- 执行和归档见 `docs/testing.md`。本轮证据只覆盖专用 iOS 模拟器上的本机夹具。
 
 ## 独立 Flutter Debug runner MVP（2026-12-12）
 
@@ -723,20 +726,19 @@
 
 ### 独立 Debug runner：系统权限和控制端验证（2026-12-12）
 
-- 协议测试不能替代设备：示例 iOS 正序、反序和单跑均已通过；独立 WS 用例先验证挂单 UI 再单次推送并关联同订单。四个首次权限用例分别在 iOS 27.2 简体中文、Android 14 `en_US` 专用模拟器通过。另验证已授权不触发真实权限动作。批次 ID 和验证范围见 [验收索引](../../docs/debug-runner-validation.md)。
+- 协议测试不能替代设备：示例 iOS 正序、反序和单跑均已通过；独立 WS 用例先验证挂单 UI 再单次推送并关联同订单。四个首次权限用例分别在 iOS 27.2 简体中文、Android 14 `en_US` 专用模拟器通过。另验证已授权不触发真实权限动作。批次 ID 和验证范围见本文件。
 - 浏览器或 IDE 的启动请求只派发独立 CLI 子进程；中心退出不取消。队列调整按实际用例 occurrence 核对，不凭位置跨例操作；持久化失败或恢复时不推断终态。隔离 VS Code 实测从 IDE 创建、独立浏览器读取同一用例和报告，未改日常 IDE。
 - 首次权限、批次运行和清理证据均区分模拟与真实系统；真实业务宿主需明确仓库、专用设备与授权，示例通过不能替代该阶段。
 
 ### EXIO 宿主预检与 monorepo 启动（2026-12-12）
 
 - EXIO 的 `.flutter-pilot/` 位于 Git 根，而 Flutter app 位于 `apps/exio_app`。独立运行器以根目录冻结 Scene/用例、报告和项目锁；`flutterRoot` 仅改变 Flutter 子进程 cwd，`entry` 相对该子包。`flavor` 与非秘密 `dartDefines` 分开传 argv，不开放通用启动参数或网页编辑。解析真实路径后拒绝逃逸项目和包的 symlink。
-- 独立 EXIO worktree 的正式 Dio 工厂预检通过：`76674804-f27c-4438-aad1-159d7e7974a9`，一次冷启动、两例跨代次通过、两次本轮 Mock、模拟器退出确认。此入口不是业务 `main`，不证明 EXIO 认证、WS、持久化或原生后台隔离。报告索引见 `docs/debug-runner-validation.md`。
-
+- 独立 EXIO worktree 的正式 Dio 工厂预检通过：`76674804-f27c-4438-aad1-159d7e7974a9`，一次冷启动、两例跨代次通过、两次本轮 Mock、模拟器退出确认。此入口不是业务 `main`，不证明 EXIO 认证、WS、持久化或原生后台隔离。报告索引见本文件。
 
 ### EXIO 独立业务回归
 
 - 套件可独立叠加 `commonScenes`；依赖闭包包含项目及所选套件公共 Scene。`network.wsReplyRules` 只对列出的 outbound replace 规则在原连接回包；`textEquals` 支持 LF 精确匹配。独立 HTTP JSON body 的完整字符串 token `${fixture.unixSeconds}` 在逐例开始绑定为 Unix 秒数值，例内热重启保持不变。
-- v3 组合 UI 断言通过唯一祖先 Key 获取同帧子树，不因复杂页面的无关 Widget 数量大而截断。VM 对有异步按压回调的包装控件要求唯一已挂载指针识别器，仍做禁用、遮挡和命中检查；不直接调用回调。真实 EXIO 正序、反序和各单例报告见 `docs/debug-runner-validation.md`。
+- v3 组合 UI 断言通过唯一祖先 Key 获取同帧子树，不因复杂页面的无关 Widget 数量大而截断。VM 对有异步按压回调的包装控件要求唯一已挂载指针识别器，仍做禁用、遮挡和命中检查；不直接调用回调。真实 EXIO 正序、反序和各单例报告见本文件。
 - 独立测试中心只负责同项目的 FIFO 派发；关闭中心不撤销已派发的子进程。在线时 CLI 与 MCP 走同一入队入口；未确认清理则不继续派发。报告只存定义引用、Git 基准与冻结 SHA-256，恢复后通过 `verify-definition` 校验，不持久化凭据或敏感夹具副本。
 
 ## 独立 E2E 复用和规模验证（2026-12-15）
@@ -744,7 +746,7 @@
 - 插件、CLI 和测试中心共用独立运行器及有序合批。纯 UI 明确使用 `offline_ui` 时复用普通 Debug 启动项或 `lib/main.dart`，自动捕获 VM。macOS 可自动选择唯一已启动的专用模拟器。`ui_reset` 同套件复用 isolate，在真实 UI 恢复后验证起点。预检和清理失败阻断后续派发。
 - 默认严格 Mock 保留启动屏障。已声明 `residentReset` 的宿主逐例确认环境关闭，重新安装 Mock 凭证与运行 ID。EXIO 保持原 Debug 入口和热重启，未编辑其业务源文件及夹具。严格 Mock 的启动、例内热重启与惰性请求负例均跳过下一例，独立监听端连接数为零。适用范围按验证的传输通道记录。
 - 冻结 Scene 和可静态编译的 Action，按 isolate 复用 UI 注入。点击前在 Flutter 端验证两帧稳定性，实际派发依旧重新检查目标。大批次索引限频并保留摘要，逐例保留 JSON、JSONL 和 PNG，移除批次及逐例截图张数上限。旧报告继续读取。
-- 专用模拟器实测 2000 次离线 UI 执行全部通过，平均 340 ms，2000 个 PNG，清理确认。独立 Runner 将稳定 Key 可点击等待与指针派发合并到一次 VM 调用，带 `.dispatch` 断言锚点的流程保留派发前基线。EXIO 连续三轮 46/46，平均 4.284 秒，首次点击由 1.364 秒降到 1.057 秒，每轮保存 174 张截图。批次 ID、P95、漏 Mock 报告及性能缺口见 [设备验收](../../docs/debug-runner-validation.md#常驻运行与规模验证2026-12-15)。
+- 专用模拟器实测 2000 次离线 UI 执行全部通过，平均 340 ms，2000 个 PNG，清理确认。独立 Runner 将稳定 Key 可点击等待与指针派发合并到一次 VM 调用，带 `.dispatch` 断言锚点的流程保留派发前基线。EXIO 连续三轮 46/46，平均 4.284 秒，首次点击由 1.364 秒降到 1.057 秒，每轮保存 174 张截图。批次 ID、P95、漏 Mock 报告及性能缺口见本文件。
 - 通用严格 Mock 的自动入口及完整用例质量检查未落地。后续验收包括随机顺序复验和持续内存采样。
 
 ## 0.0.41（2026-12-16）

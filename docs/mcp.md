@@ -29,7 +29,7 @@ MCP 让 Claude Code CLI、Codex CLI、Codex App 和 Cursor 复用插件已经连
 
 无需启动 App 即可初始化。再次发送时核对变更是否保留了人工记录。要验证新对话能否主动调用工具，先确认 MCP 已连接并打开 Flutter Debug 页面，在新对话发送「请截取当前 Flutter 页面」。检查 Agent 是否通过 `list_sessions` 选中正确项目，并用 `take_screenshot` 返回实际画面。若没有调用，分别检查项目规则是否生效、客户端是否启用工具和 VM 是否在线。
 
-要排查「首页为什么没有数据」，从[场景联调示例](scene-authoring.md#示例排查首页空列表)开始。
+要排查「首页为什么没有数据」，从[场景联调示例](scene.md#示例排查首页空列表)开始。
 
 ## 项目与全局范围
 
@@ -70,7 +70,7 @@ VM 认证地址不写入 Agent 配置。桥接进程通过私有 Unix socket 访
 
 ## Agent 能力发现与使用指南
 
-MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务 → 工具 → 使用前提”指引，引导 Agent 收到适用任务时优先主动使用 Flutter Pilot。初始化说明、`overview.capabilityRoutes` 和 `capabilities` Prompt 共用 [功能映射](../src/mcp/capabilities.ts)，覆盖当前源码全部 66 个工具；`tools/list` 提供工具描述及实际参数 schema。
+MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务 → 工具 → 使用前提”指引，引导 Agent 收到适用任务时优先主动使用 Flutter Pilot。初始化说明、`overview.capabilityRoutes` 和 `capabilities` Prompt 共用 [功能映射](../src/mcp/capabilities.ts)，覆盖当前源码全部 70 个工具；`tools/list` 提供工具描述及实际参数 schema。
 
 | 用户任务示例                               | 功能与主要入口                                                                                                 |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
@@ -128,7 +128,7 @@ MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务
 
 同一份指南还可通过 `resources/list` 发现，URI 为 `flutter-pilot://guides/<topic>`，使用 `resources/read` 读取。工具入口兼容只使用 MCP tools 的 Agent，资源入口方便支持参考资料的客户端；两者返回相同内容。
 
-支持 MCP Prompts 的客户端可通过 `prompts/list` 发现、通过 `prompts/get` 读取 74 个模板：四个能力入口、原有 `http_mock`、`websocket_mock`、`flutter_ui`、`mock_workflow` 四个场景模板，以及全部 66 个工具的同名独立模板。`take_screenshot`、`start_app`、`hide_keyboard`、`hot_reload`、`hot_restart`、Scene 操作和测试工具可以直接按同名 Prompt 查找，无需先打开其他场景模板。
+支持 MCP Prompts 的客户端可通过 `prompts/list` 发现、通过 `prompts/get` 读取 78 个模板：四个能力入口、原有 `http_mock`、`websocket_mock`、`flutter_ui`、`mock_workflow` 四个场景模板，以及全部 70 个工具的同名独立模板。`take_screenshot`、`start_app`、`hide_keyboard`、`hot_reload`、`hot_restart`、Scene 操作和测试工具可以直接按同名 Prompt 查找，无需先打开其他场景模板。
 
 | Prompt                   | 查阅内容                                                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
@@ -166,17 +166,17 @@ MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务
 
 Agent 的可调用能力由 `tools/list` 提供，Prompts 是可选的使用指导；未读取 Prompts 不等于工具不存在。初始化说明已明确列出所有工具及同名 Prompt 入口。不支持 Prompts 的客户端仍可通过工具描述和 `get_usage_guide` 发现用法。新增工具必须补齐同名提示词；重要使用流程也需进入场景 Prompt 与 `overview` 导航，类型检查及真实 MCP stdio 测试校验完整覆盖、离线发现和可读性。
 
-指南明确由 Agent 文件工具增量编辑规则，先通过 `get_network_status` 获取准确路径并保留已有规则。HTTP Mock 响应正文必须序列化为字符串。原始 JSON 请求体可通过 `match.bodyJson` 完全匹配字段，通过 `match.bodyRegex` 对字符串字段做整值正则匹配，配置见[规则格式](scene-storage.md#匹配-json-请求体)；WS 规则针对业务连接，连接临时规则不能写入持久文件。保存后调用 `reload_rules`，检查所需域加载及客户端接入，再用 `activate_scene` 激活目标场景并验证本次新记录。先通过 `list_scenes` / `list_scene_actions` 复用已有操作；只有首次编写、Key 失效或起始页不匹配时才探索快照。无 Key 时可显式使用文字、语义、类型、祖先范围或快照引用；不静默更换定位方式。完整步骤与失败处理见 [Scene 联调流程](scene-authoring.md)。
+指南明确由 Agent 文件工具增量编辑规则，先通过 `get_network_status` 获取准确路径并保留已有规则。HTTP Mock 响应正文必须序列化为字符串。原始 JSON 请求体可通过 `match.bodyJson` 完全匹配字段，通过 `match.bodyRegex` 对字符串字段做整值正则匹配，配置见[规则格式](scene.md#匹配-json-请求体)；WS 规则针对业务连接，连接临时规则不能写入持久文件。保存后调用 `reload_rules`，检查所需域加载及客户端接入，再用 `activate_scene` 激活目标场景并验证本次新记录。先通过 `list_scenes` / `list_scene_actions` 复用已有操作；只有首次编写、Key 失效或起始页不匹配时才探索快照。无 Key 时可显式使用文字、语义、类型、祖先范围或快照引用；不静默更换定位方式。完整步骤与失败处理见 [Scene 说明](scene.md)。
 
 例如用户要求“模拟订单列表空数据并验证页面”，Agent 应先读取 `http`／`workflow` 指南，选择对应项目会话，读取并编辑规则，再完成重载、Mock、Key 操作和结果验证。具体是否主动调用仍由客户端 Agent 根据任务和上下文决定；MCP 说明提供发现与操作指引，不替代用户授权和客户端审批。
 
 ## 保存 Scene 操作并运行 Test Case
 
-固定登录、填表、下单确认操作可由 Agent 首次探索并验证，再保存到 `files.scenes` 的 Scene targets/actions 中，`reload_rules` 更新快照。`list_scenes` 发现概要，`list_scene_actions({sessionId,sceneId})` 查询 targets、操作说明与参数。`run_scene_action({sessionId,sceneId,actionId,inputs?,backend?})` 显式启动后台运行；公共操作不会切换当前 Mock，也允许无 Mock 执行。`get_scene_action_run` 查询进度，`cancel_scene_action_run` 请求取消。等待失败的 `failure.diagnostics` 保留实际选择器、条件、期限、次数和最后观测，区分未找到目标与状态未满足；先核对起始页面、登录前提及本轮 Mock 命中。流程只在显式启动时执行；Scene 激活、重连或重开 IDE 不会触发 UI。完整格式见 [操作指南](workflows.md)。
+固定登录、填表、下单确认操作可由 Agent 首次探索并验证，再保存到 `files.scenes` 的 Scene targets/actions 中，`reload_rules` 更新快照。`list_scenes` 发现概要，`list_scene_actions({sessionId,sceneId})` 查询 targets、操作说明与参数。`run_scene_action({sessionId,sceneId,actionId,inputs?,backend?})` 显式启动后台运行；公共操作不会切换当前 Mock，也允许无 Mock 执行。`get_scene_action_run` 查询进度，`cancel_scene_action_run` 请求取消。等待失败的 `failure.diagnostics` 保留实际选择器、条件、期限、次数和最后观测，区分未找到目标与状态未满足；先核对起始页面、登录前提及本轮 Mock 命中。流程只在显式启动时执行；Scene 激活、重连或重开 IDE 不会触发 UI。完整格式见 [Scene 说明](scene.md)。
 
 步骤的 `target` 是共享选择器名称。例如 `targets.emailInput = {"source":"flutter","key":"emailEntry.input"}`，`target:"emailInput"` 会编译为按该 Widget Key 精确定位。Agent 无需逐步截图或重新探索；运行时核对当前挂载控件的唯一性与可操作状态，避免沿用页面切换前的对象。工作台步骤预览展示对应 Widget Key 和来源。
 
-[动作目录](scene-actions-catalogue.md) 已归档不同登录起点和公共表单操作，步骤定义统一来自 [随包 Scene 示例](../resources/example.scenes.json)。业务项目采用同样的入口 → `call` → 公共操作结构，显式传递参数并保持秘密属性；修改后重载快照，每个动作使用独立 actions/*.json 文件。输入改变布局时显式 `hide_keyboard` 确认收起再继续。
+[示例动作目录](scene.md#示例动作目录) 已归档不同登录起点和公共表单操作，步骤定义统一来自 [随包 Scene 示例](../resources/example.scenes.json)。业务项目采用同样的入口 → `call` → 公共操作结构，显式传递参数并保持秘密属性；修改后重载快照，每个动作使用独立 actions/*.json 文件。输入改变布局时显式 `hide_keyboard` 确认收起再继续。
 
 执行前记录本轮请求基线，结束时分别检查操作终态、最终 UI 和新请求 Mock 命中。HTTP `applied` 不保证每个客户端或启动首请求被覆盖，`completed` 不保证后台初始化都成功；发现真实 401 / refresh 循环应停止触发、补齐实际漏接口再验证。有意模拟的 503 等失败应单独说明，不能当作完整业务通过，也不能与漏 Mock 混为一谈。
 
@@ -229,7 +229,7 @@ VM 连接未断时，已有采集／Mock 开关维持，并重新发现运行时
 
 ## 移动交互与设备自动化
 
-工作台 MCP Tab 提供设备自动化准备、设备选择、连接／断开、取消和诊断。VM 可独立使用，设备通道操作原生页面、权限弹窗、系统键盘和系统导航。Appium 3.9.0、UiAutomator2 8.7.3、XCUITest 12.22.8 由插件私有管理；首次准备才下载。iOS 真机使用用户预签名 WDA。完整接口、示例、坐标与取消约束见 [移动交互指南](mobile-automation.md)，设备验收范围见 [验收表](mobile-automation-validation.md)。
+工作台 MCP Tab 提供设备自动化准备、设备选择、连接／断开、取消和诊断。VM 可独立使用，设备通道操作原生页面、权限弹窗、系统键盘和系统导航。Appium 3.9.0、UiAutomator2 8.7.3、XCUITest 12.22.8 由插件私有管理；首次准备才下载。iOS 真机使用用户预签名 WDA。完整接口、示例、坐标与取消约束见 [移动交互指南](mobile-automation.md)。
 
 | 类别       | MCP 工具（均提供同名 Prompt）                                                                        |
 | ---------- | ---------------------------------------------------------------------------------------------------- |
@@ -316,34 +316,34 @@ auto 在设备连接后使用设备输入；失败不会换通道重放。device
 
 ## 工具列表
 
-| 工具                                               | 用途                                                                                                                          |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `get_usage_guide`                                  | 按主题读取规则编辑、UI 定位和验证指南，无需在线 IDE                                                                           |
-| `list_sessions`                                    | 获取已开启 MCP 的项目和能力                                                                                                   |
-| `start_app`                                        | 复用或启动当前项目已保存的命名 Debug 配置，可指定已确认的设备                                                                 |
-| `hot_reload` / `hot_restart`                       | 控制当前 VM 对应 IDE 调试会话的热重载／热重启                                                                                 |
-| `list_scene_actions` / `run_scene_action`          | 读取或显式运行保存的参数化操作流程                                                                                            |
-| `get_scene_action_run` / `cancel_scene_action_run` | 查询或取消流程；completed 仅代表操作完成                                                                                      |
-| `list_tests` / `run_test`                          | 读取或显式运行含本轮 HTTP/WS/UI 断言的 Test Case                                                                              |
-| `get_test_run` / `cancel_test_run`                 | 查询或取消测试；只有 passed 表示测试通过                                                                                      |
-| `get_ui_snapshot`                                  | 获取有界的已挂载 UI 结构                                                                                                      |
-| `find_widget`                                      | 按 Key 查询目标                                                                                                               |
-| `scroll` 无动画定位                                | Flutter 稳定 Key 配 `offset:240`、`offset:"max"` 或 `pageIndex:2`，三选一。参见 [Scene 示例](workflows.md#flutter-无动画定位) |
-| `tap` / `enter_text` / `scroll`                    | 点击、替换输入内容、滚动                                                                                                      |
-| `get_keyboard_state` / `hide_keyboard`             | 查询键盘状态或收起并确认稳定隐藏；之后再等待和点击目标                                                                        |
-| `wait_for_widget`                                  | 等待出现、消失或可操作                                                                                                        |
-| `inspect_key_issues`                               | 诊断当前界面交互目标的 Key                                                                                                    |
-| `list_screenshot_targets`                          | 查询当前可见的长图滚动区域                                                                                                    |
-| `take_screenshot`                                  | 截取当前 Flutter 屏幕或指定区域滚动长图，返回 MCP PNG 图片                                                                    |
-| `get_network_status`                               | 查询采集／Mock／规则加载状态和文件位置                                                                                        |
-| `get_requests` / `get_request`                     | 分页查询 HTTP 记录与详情                                                                                                      |
-| `get_ws_connections` / `get_ws_messages`           | 查询 WS 连接和消息；`includeBodies` 请求正文                                                                                  |
-| `inject_ws_message`                                | 向 App 注入模拟服务端消息，支持原始文本或 topic/data                                                                          |
-| `send_ws_message`                                  | 经 App 真实 WS 连接发送消息，受当前 outbound 规则影响                                                                         |
-| `reload_rules`                                     | 增量刷新目录摘要并装配当前激活 Scene，无 `domain` 参数                                                                        |
-| `list_scenes`                                      | 列出场景摘要（ID、名称、规则数量）、激活场景和 HTTP/WS 应用状态，支持 VM 离线查询                                             |
-| `activate_scene` / `deactivate_scene`              | 持久选择或停用场景；离线待应用，重连自动恢复                                                                                  |
-| `set_capture_enabled`                              | 控制指定 `http`／`ws` 域采集；关闭暂停该域 Mock，重新开启恢复                                                                 |
+| 工具                                               | 用途                                                                                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `get_usage_guide`                                  | 按主题读取规则编辑、UI 定位和验证指南，无需在线 IDE                                                                       |
+| `list_sessions`                                    | 获取已开启 MCP 的项目和能力                                                                                               |
+| `start_app`                                        | 复用或启动当前项目已保存的命名 Debug 配置，可指定已确认的设备                                                             |
+| `hot_reload` / `hot_restart`                       | 控制当前 VM 对应 IDE 调试会话的热重载／热重启                                                                             |
+| `list_scene_actions` / `run_scene_action`          | 读取或显式运行保存的参数化操作流程                                                                                        |
+| `get_scene_action_run` / `cancel_scene_action_run` | 查询或取消流程；completed 仅代表操作完成                                                                                  |
+| `list_tests` / `run_test`                          | 读取或显式运行含本轮 HTTP/WS/UI 断言的 Test Case                                                                          |
+| `get_test_run` / `cancel_test_run`                 | 查询或取消测试；只有 passed 表示测试通过                                                                                  |
+| `get_ui_snapshot`                                  | 获取有界的已挂载 UI 结构                                                                                                  |
+| `find_widget`                                      | 按 Key 查询目标                                                                                                           |
+| `scroll` 无动画定位                                | Flutter 稳定 Key 配 `offset:240`、`offset:"max"` 或 `pageIndex:2`，三选一。参见 [Scene 示例](scene.md#flutter-无动画定位) |
+| `tap` / `enter_text` / `scroll`                    | 点击、替换输入内容、滚动                                                                                                  |
+| `get_keyboard_state` / `hide_keyboard`             | 查询键盘状态或收起并确认稳定隐藏；之后再等待和点击目标                                                                    |
+| `wait_for_widget`                                  | 等待出现、消失或可操作                                                                                                    |
+| `inspect_key_issues`                               | 诊断当前界面交互目标的 Key                                                                                                |
+| `list_screenshot_targets`                          | 查询当前可见的长图滚动区域                                                                                                |
+| `take_screenshot`                                  | 截取当前 Flutter 屏幕或指定区域滚动长图，返回 MCP PNG 图片                                                                |
+| `get_network_status`                               | 查询采集／Mock／规则加载状态和文件位置                                                                                    |
+| `get_requests` / `get_request`                     | 分页查询 HTTP 记录与详情                                                                                                  |
+| `get_ws_connections` / `get_ws_messages`           | 查询 WS 连接和消息；`includeBodies` 请求正文                                                                              |
+| `inject_ws_message`                                | 向 App 注入模拟服务端消息，支持原始文本或 topic/data                                                                      |
+| `send_ws_message`                                  | 经 App 真实 WS 连接发送消息，受当前 outbound 规则影响                                                                     |
+| `reload_rules`                                     | 增量刷新目录摘要并装配当前激活 Scene，无 `domain` 参数                                                                    |
+| `list_scenes`                                      | 列出场景摘要（ID、名称、规则数量）、激活场景和 HTTP/WS 应用状态，支持 VM 离线查询                                         |
+| `activate_scene` / `deactivate_scene`              | 持久选择或停用场景；离线待应用，重连自动恢复                                                                              |
+| `set_capture_enabled`                              | 控制指定 `http`／`ws` 域采集；关闭暂停该域 Mock，重新开启恢复                                                             |
 
 除 `get_usage_guide`、`list_sessions` 外，工具均需 `sessionId`。正式参数及边界以客户端发现的工具 schema 为准。MCP 不提供任意 Dart 求值或规则增删改工具。
 
@@ -355,11 +355,11 @@ auto 在设备连接后使用设备输入；失败不会换通道重放。device
 
 > 分别构造接口成功、失败和空数据三个场景。每次只激活对应场景，保存后 `reload_rules`，确认采集和 Mock 状态，再用 `hot_restart` 重置页面状态。检查重启返回的网络状态及本次新请求；如果启动请求早于 Mock 接入，待接入后按 Key 再次触发。最后核对接口命中和对应 UI，不把热重启完成当作场景通过。
 
-HTTP 与 WS 规则使用 [Scene v2 目录存储](scene-storage.md)。`files.scenes` 返回 `scenes/index.json`；`list_scenes` 支持 `offset/limit/search`（默认50、最多200），列表不读正文；`list_scene_actions` 返回操作文件路径。`reload_rules` 增量刷新并隔离错误，激活 ID 保存到 IDE 项目私有存储。导入导出使用 v2 内联正文交换包，旧 scenes.json 需显式迁移。
+HTTP 与 WS 规则使用 [Scene v2 目录存储](scene.md#目录存储)。`files.scenes` 返回 `scenes/index.json`；`list_scenes` 支持 `offset/limit/search`（默认50、最多200），列表不读正文；`list_scene_actions` 返回操作文件路径。`reload_rules` 增量刷新并隔离错误，激活 ID 保存到 IDE 项目私有存储。导入导出使用 v2 内联正文交换包，旧 scenes.json 需显式迁移。
 
 ## 可用性与验证边界
 
-MCP 能连接不代表全部运行时能力均可用。请在 Tab 中查看 VM 状态和能力探测结果；不支持的 Flutter 运行时返回明确诊断。首次真实验证以 iOS 模拟器为基线，Android、真机及具体客户端版本通过范围以 [验收记录](validation.md) 为准，不能用传输层单测替代设备验收。
+MCP 能连接不代表全部运行时能力均可用。请在 Tab 中查看 VM 状态和能力探测结果；不支持的 Flutter 运行时返回明确诊断。首次真实验证以 iOS 模拟器为基线，Android、真机及具体客户端版本通过范围以 [CHANGELOG](../CHANGELOG.md) 和 `.harness/momory/IMPLEMENTATION.md` 为准，不能用传输层单测替代设备验收。
 
 未打开 IDE、当前工作区未开启 MCP 或 VM 尚未连接时，Agent 会获得可用性提示。配置已写入但工具尚未出现时，先按客户端卡片提示检查信任、加载及策略状态，再重新检测。
 

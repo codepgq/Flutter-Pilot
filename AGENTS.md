@@ -10,14 +10,14 @@
 
 ## 开始工作
 
-- Scene、UI 操作和 MCP 任务先读 [Scene 联调流程](docs/scene-authoring.md)，再按需读 [操作格式](docs/workflows.md)、[动作目录](docs/scene-actions-catalogue.md)、[MCP](docs/mcp.md) 和 [测试](docs/testing.md)。优先复用已有 Scene action。
+- Scene、UI 操作和 MCP 任务先读 [Scene 说明](docs/scene.md)，再按需读 [MCP](docs/mcp.md) 和 [测试](docs/testing.md)。优先复用已有 Scene action。
 - 当前决策保存在 `.harness/momory/PROJECT.md`，实现与失败经验分别在同目录的 `IMPLEMENTATION.md`、`FAILURES.md`。保留现有目录名；历史章节的旧 Workflow 配置格式以最新 Scene 约束为准。
 - 用户说“发布一个新版本”时，按项目 memory 的“默认发布流程”完成提交、插件版本更新、新 tag、远端推送和 Cursor 安装，并记录验证结果。
 - 保留工作区已有修改。修改业务调试项目时先读该仓库自己的规范，仅编辑用户任务需要的配置和源码。
 
 ## Scene 与操作
 
-- `.flutter-pilot/scenes/` 是每个业务项目唯一的持久 Mock / targets / actions 来源，根 `index.json` 使用 `version:2`，每个 Scene、规则和 action 独立资源，正文位于所属 Scene 的 `bodies/`。旧 `scenes.json` 仅由显式迁移工具读取；详见 [目录存储](docs/scene-storage.md)。不读取、创建或迁移 `workflows.json`，不为动作目录再建运行配置或独立 catalogue。
+- `.flutter-pilot/scenes/` 是每个业务项目唯一的持久 Mock / targets / actions 来源，根 `index.json` 使用 `version:2`，每个 Scene、规则和 action 独立资源，正文位于所属 Scene 的 `bodies/`。旧 `scenes.json` 仅由显式迁移工具读取；详见 [Scene 说明](docs/scene.md)。不读取、创建或迁移 `workflows.json`，不为动作目录再建运行配置或独立 catalogue。
 - 公共操作保存在同一目录库中的纯操作 Scene，业务入口使用 `call` 并显式映射参数。保持已有入口 ID 稳定；调用公共操作不激活或切换 Mock。Test Case 仍独立使用 v2 引用 Scene action。
 - Flutter 重复操作优先使用经过实际验证的 `ValueKey<String/int>`，显式 `source:flutter`。`target` 是 `targets` 别名；运行器按 Key 重新匹配当前挂载控件，不要求 Agent 每步截图或 `find_widget`。缺 Key 时在已授权源码范围补稳定 Key；不把文字、坐标或临时 ref 当作自动回退。
 - Key 放在真实可见、唯一且对应实际交互区域的控件上。保持实际指针输入、禁用和遮挡检查；不能为了让 `actionable` 成功直接调用业务回调。`wait_for_widget` 等待状态，不是模型探索或固定延时。

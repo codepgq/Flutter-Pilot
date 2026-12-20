@@ -1,5 +1,7 @@
 # Flutter Pilot
 
+**0.0.53 · 文档入口与一键测试说明**　仓库文档收敛为当前使用入口。Scene 联调、操作格式、示例动作和目录存储统一写在 `docs/scene.md`。宿主手册补充一键测试和 `quick-test.json`：项目只有一个套件时可省略该文件，有两个或更多套件时必须指定 `suites`。无需迁移 Scene 或用例定义。
+
 **0.0.52 · VM 接管与按需登录**　普通 Flutter Debug 入口支持 `vm_mock` + `after_attach`。启动流量可能访问真实网络，要求首请求隔离时请使用 `strict_mock`。套件可按身份执行登录，或逐例准备和释放宿主夹具。WS 推送可按本轮 outbound 文本定位唯一连接。
 
 **0.0.51 · 统一测试报告**　修复一键测试结束后自动打开旧版汇总页的问题。业务测试、功能验证、完整测试和独立批次共用新版报告，可按用例、错误信息和日志检索，按状态或耗时筛选。跨批次重复执行同一用例时，截图和日志按各自的执行序号关联。 在 Cursor 侧栏或工作台点击「测试」后，打开 `.flutter-pilot/reports/quick-<ID>/report.html` 即可查看。展开「测试范围」查看各套件和未选用例。升级后无需修改 `quick-test.json` 或用例定义；新版样式仅用于新生成的报告。
@@ -14,8 +16,9 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想跑可重复的 Flutter 回归：[构建 runner](#构建独立运行器) → [运行示例套件](#运行示例套件) → [接入自己的项目](#接入自己的-flutter-项目)。
 - 想用浏览器或 Agent 联调：[Web 运行时](#web-运行时) · [MCP 与编码 Agent](#mcp-与编码-agent)。
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
+- 当前仓库文档索引：[docs/README.md](docs/README.md)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.52`。Flutter Debug 支持[内部路由导航](docs/workflows.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.50` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.53`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.50` 对应的源码。
 
 调试时如果 Flutter 快照或截图失败，Agent 可通过 `list_sessions` 的 `recentIssues` 回看异常，继续核对网络等独立项目。MCP 独立批次默认在可恢复错误且清理完成后继续下一例。[查看调试策略](docs/mcp.md)。
 
@@ -87,8 +90,8 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.52.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.52.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.53.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.53.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -103,7 +106,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.52.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.53.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 
@@ -224,7 +227,7 @@ VM 运行时注入限 Debug/JIT。启动或懒加载的 Dio 首次请求可能�
 }
 ```
 
-HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求字段](docs/scene-storage.md#匹配-json-请求体)。`mock.body` 是序列化字符串，也可通过 `bodyFile` 引用同一 Scene 下的正文文件。独立 runner 的 HTTP 夹具只使用直接 Mock，不使用代理转发、人工断点或双向改写。
+HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求字段](docs/scene.md#匹配-json-请求体)。`mock.body` 是序列化字符串，也可通过 `bodyFile` 引用同一 Scene 下的正文文件。独立 runner 的 HTTP 夹具只使用直接 Mock，不使用代理转发、人工断点或双向改写。
 
 通过工作台导入整个 Scene 时，使用自包含的 v2 交换包。下面的示例返回空订单列表。交换包仅用于导入导出，请勿直接写入 `scenes/index.json`。
 
@@ -251,7 +254,7 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 }
 ```
 
-持久配置以 [Scene v2 目录](docs/scene-storage.md) 为准；可从 [示例目录](resources/example-scenes/index.json) 复制结构。HTTP/WS 规则、正文、Key selector 和 action 分文件保存。常用操作归档在纯操作 Scene，通过 `call` 复用，不随调用切换 Mock。详见 [联调工作流](docs/scene-authoring.md) 和 [动作格式](docs/workflows.md)。
+持久配置以 [Scene 说明](docs/scene.md) 为准；可从 [示例目录](resources/example-scenes/index.json) 复制结构。HTTP/WS 规则、正文、Key selector 和 action 分文件保存。常用操作归档在纯操作 Scene，通过 `call` 复用，不随调用切换 Mock。详见 [Scene 联调与操作](docs/scene.md)。
 
 ## HTTP/HTTPS 代理
 
@@ -261,7 +264,7 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 2. 按 [Mock 场景](#mock-场景) 添加规则。在请求页验证发出的调用经过代理并命中指定规则。需要人工拦截时从工作台启用断点并明确放行或终止；关闭工作台会释放等待中的断点。
 3. 结束后，停止 Debug 并移除启动参数，按向导撤销补丁，恢复设备代理设置和调试 CA，再停止代理。已有 HTTP 客户端不会自动改回直连，需重启 App。不要关闭 TLS 校验，不提交或分享 CA 私钥。
 
-直接 Mock 命中时不会请求上游；改写或转发与 Mock 是不同动作。转发可能保留原始认证头和 Cookie，勿把含真实凭据的流量转发到非受信任的目标。超限、二进制及流式内容只保留有界快照，不能据截断数据做完整正文断言。详见 [示例设备接入](examples/flutter/README.md)、[代理协议及正文限制](proxy/README.md) 和 [代理验证记录](docs/validation.md)。
+直接 Mock 命中时不会请求上游；改写或转发与 Mock 是不同动作。转发可能保留原始认证头和 Cookie，勿把含真实凭据的流量转发到非受信任的目标。超限、二进制及流式内容只保留有界快照，不能据截断数据做完整正文断言。详见 [示例设备接入](examples/flutter/README.md)、[代理协议及正文限制](proxy/README.md) 和 [版本变更](CHANGELOG.md)。
 
 ## Web 运行时
 
@@ -286,30 +289,32 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 
 ## 项目文件与升级
 
-| 文件                                                  | 用途                                                                                                     |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `.flutter-pilot/project.json`                         | 项目标识和工作台接入配置。                                                                               |
-| `.flutter-pilot/launch.json`                          | IDE 中 Web/Flutter 的命名启动项。                                                                        |
-| `.flutter-pilot/scenes/index.json`                    | Scene v2 根清单，引用规则、正文、targets 和 actions。                                                    |
-| `.flutter-pilot/docs/README.md`                       | [使用手册](resources/testing/docs/README.md)，工作台「测试 → 单条调试」可直接打开。                      |
-| `.flutter-pilot/tests/index.json`                     | [测试目录清单](docs/testing.md#流程图和用例迁移)，按 cases 和 suites 映射定位资源，launch 保存启动配置。 |
-| `.flutter-pilot/tests.json`                           | 旧版测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。                             |
-| `.flutter-pilot/suites.json`                          | 旧版独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                                                |
-| `.flutter-pilot/test-center.local.json` 与 `reports/` | 本机发现信息和运行产物，不进版本库。                                                                     |
+| 文件                                                  | 用途                                                                                                               |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `.flutter-pilot/project.json`                         | 项目标识和工作台接入配置。                                                                                         |
+| `.flutter-pilot/launch.json`                          | IDE 中 Web/Flutter 的命名启动项。                                                                                  |
+| `.flutter-pilot/scenes/index.json`                    | Scene v2 根清单，引用规则、正文、targets 和 actions。                                                              |
+| `.flutter-pilot/docs/README.md`                       | [使用手册](resources/testing/docs/README.md)，工作台「测试 → 单条调试」可直接打开。                                |
+| `.flutter-pilot/tests/index.json`                     | [测试目录清单](docs/testing.md#流程图和用例迁移)，按 cases 和 suites 映射定位资源，launch 保存启动配置。           |
+| `.flutter-pilot/quick-test.json`                      | 一键测试范围。`suites` 指定业务套件；项目有多个套件时必须配置。详见 [分类批量测试](docs/testing.md#分类批量测试)。 |
+| `.flutter-pilot/tests.json`                           | 旧版测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。                                       |
+| `.flutter-pilot/suites.json`                          | 旧版独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                                                          |
+| `.flutter-pilot/test-center.local.json` 与 `reports/` | 本机发现信息和运行产物，不进版本库。                                                                               |
 
 ### 升级现有项目
 
-配置仍使用 `.flutter-pilot/`。旧 `scenes.json` 不被运行时读取；先备份，再通过 **Flutter Pilot: 迁移 Scene v1 到 v2** 迁移，或用 `npm run scenes:migrate -- /绝对路径/.flutter-pilot --check` 预检，确认后改用 `--apply`。检查迁移后的定义与引用再启用。旧扩展名称下的设置、CA、历史和 Agent 配置不会自动迁移；停用旧扩展，必要时撤销旧代理接入，再加载新 MCP 配置。详见 [项目绑定](docs/project-binding.md) 与 [Scene 迁移](docs/scene-storage.md#迁移)。
+配置仍使用 `.flutter-pilot/`。旧 `scenes.json` 不被运行时读取；先备份，再通过 **Flutter Pilot: 迁移 Scene v1 到 v2** 迁移，或用 `npm run scenes:migrate -- /绝对路径/.flutter-pilot --check` 预检，确认后改用 `--apply`。检查迁移后的定义与引用再启用。旧扩展名称下的设置、CA、历史和 Agent 配置不会自动迁移；停用旧扩展，必要时撤销旧代理接入，再加载新 MCP 配置。详见 [项目绑定](docs/project-binding.md) 与 [Scene 迁移](docs/scene.md#迁移)。
 
 ## 常见问题
 
-| 现象                    | 检查                                                                                                                               |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| VM 没有请求记录         | 确认是本机 Debug 会话、VM 已连接、HTTP 采集开启，应用实际使用的 Dio 已接入。                                                       |
-| 规则已保存但未命中      | 确认选的是正确工作区、运行目标与 Scene，再比对**本轮**的请求方法、主机、路径、正文条件及命中规则。代理还要确认请求确实经过监听端。 |
-| 独立批次 `missing_mock` | 从报告首条未命中请求看发生阶段和候选规则。补齐启动、认证刷新、后台或惰性客户端需要的规则；不要用通配或直连掩盖缺口。               |
-| 测试失败后停批次        | `uncertain`、清理未确认或失锁时，先核对设备与已发送请求，不直接重放下单等操作。                                                    |
-| 截图或历史报告找不到    | 确认当前项目和 `--reports`；截图需显式开启。代理和 VM 采集历史按 IDE、项目与具体工作目录分别保存，不是独立 runner 的报告。         |
+| 现象                     | 检查                                                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| VM 没有请求记录          | 确认是本机 Debug 会话、VM 已连接、HTTP 采集开启，应用实际使用的 Dio 已接入。                                                       |
+| 规则已保存但未命中       | 确认选的是正确工作区、运行目标与 Scene，再比对**本轮**的请求方法、主机、路径、正文条件及命中规则。代理还要确认请求确实经过监听端。 |
+| 独立批次 `missing_mock`  | 从报告首条未命中请求看发生阶段和候选规则。补齐启动、认证刷新、后台或惰性客户端需要的规则；不要用通配或直连掩盖缺口。               |
+| 测试失败后停批次         | `uncertain`、清理未确认或失锁时，先核对设备与已发送请求，不直接重放下单等操作。                                                    |
+| 业务测试提示指定业务套件 | 项目有多个套件时，在 `.flutter-pilot/quick-test.json` 的 `suites` 中列出要跑的套件，或在工作台点击「选择业务套件」后保存。         |
+| 截图或历史报告找不到     | 确认当前项目和 `--reports`；截图需显式开启。代理和 VM 采集历史按 IDE、项目与具体工作目录分别保存，不是独立 runner 的报告。         |
 
 工作台历史可能保存请求头和正文，**不等同于脱敏的独立测试报告**。提交 issue 前移除认证地址、令牌、Cookie、业务正文与敏感截图；只提交必要的版本、目标类型、脱敏日志和复现步骤。
 
@@ -337,7 +342,7 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 - [ ] **等待队列跨中心服务重启（不支持）：** 仅已派发的批次独立于中心；未派发队列在内存里。历史报告不含敏感夹具，不能单靠它重建当时完整环境。
 - [ ] **独立 runner 的其他宿主环境（未验收）：** 不把本地 macOS 与上述原生 Debug 模拟器结果外推到 Flutter Web、Release、Windows/Linux、远程 IDE 或容器环境。
 
-复现环境、真实批次 ID 与证据见 [独立 runner 验收记录](docs/debug-runner-validation.md)。
+复现环境、真实批次 ID 与证据见 [版本变更](CHANGELOG.md) 和 `.harness/momory/IMPLEMENTATION.md`。
 
 ## 开发与验证
 
@@ -350,7 +355,7 @@ npm run test:ui -- tests/ui/debug-center.spec.ts
 npm run test:proxy
 ```
 
-在具备对应工具链的机器上，可运行 `npm run test:ide:center` 验证 IDE 与浏览器联动；使用 `PILOT_E2E_DEVICE` 指定专用设备后可运行 `npm run test:debug:center:device` 和 `npm run test:debug:network:device`。详见 [测试指南](docs/testing.md#验证与接入范围) 和 [Flutter 示例](examples/flutter/README.md)。历史版本变更见 [CHANGELOG](CHANGELOG.md)。
+在具备对应工具链的机器上，可运行 `npm run test:ide:center` 验证 IDE 与浏览器联动；使用 `PILOT_E2E_DEVICE` 指定专用设备后可运行 `npm run test:debug:center:device` 和 `npm run test:debug:network:device`。详见 [文档索引](docs/README.md)、[测试指南](docs/testing.md#验证与接入范围) 和 [Flutter 示例](examples/flutter/README.md)。历史版本变更见 [CHANGELOG](CHANGELOG.md)。
 
 ## 许可证与第三方组件
 

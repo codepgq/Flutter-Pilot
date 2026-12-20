@@ -34,4 +34,4 @@ VM 和 DTD 认证地址只保留在扩展宿主内存，不传给工作台，不
 - `FLUTTER_PILOT_TEST_IDE=cursor npm run test:ide:vm`（或 `vscode`）：隔离 IDE 内合成候选与 VM JSON-RPC 的消息链路验证。
 - `FLUTTER_PILOT_TEST_IDE=cursor node scripts/ide-vm-discovery-test.mjs`（或 `vscode`）：隔离 IDE、真实 Dart 扩展与 Flutter fixture 验收。可通过 `FLUTTER_PILOT_TEST_DEVICE`、`FLUTTER_PILOT_TEST_FLUTTER` 指定本机模拟器与 SDK；脚本只控制自己创建的调试会话。
 
-实际通过的环境与未验证范围统一记录在 [验收记录](validation.md)。合成服务不替代真实 Flutter 验收。
+实际通过的环境与未验证范围见 [CHANGELOG](../CHANGELOG.md) 和 `.harness/momory/IMPLEMENTATION.md`。合成服务不替代真实 Flutter 验收。

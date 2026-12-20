@@ -25,8 +25,8 @@
 ## Flutter / Web 统一运行时规划（2026-11-16）
 
 - 采用一个仓库、一个 IDE 插件、默认一个 MCP 服务入口；共享 Scene / Mock / actions / tests / 证据核心，Flutter 与 Web 独立适配，浏览器操作放独立 Worker，依赖显式按需准备。保留现有插件、MCP、项目 UUID 与 Scene v2 身份。
-- 规划分支为 `codex/web-flutter-unified-runtime`。最终目标、方案取舍和范围见 [路线图](../../docs/roadmap/web-flutter-runtime/README.md)，7 个 phase 及 53 条必需验收以该目录文件为准，执行状态统一保存于其 `progress.json`。
-- 2026-11-17 已实现七阶段，最终证据见 `docs/roadmap/web-flutter-runtime/evidence/final.md`，状态以 progress 为准。源码为 61 工具、69 Prompts；托管 Chromium/HTML/React/Vue、独立 iOS 模拟器与真实 Codex 客户端已实测。统一运行时曾发布 0.0.23；同日再发布 0.0.24（项目启动入口与浏览器准备修复），发布记录见 IMPLEMENTATION；历史阶段证据保留当时状态，活动 IDE 不自动重载。验收基线 v1 保留，未执行或跳过不能判通过。
+- 规划分支为 `codex/web-flutter-unified-runtime`。最终目标、方案取舍和范围见 [CHANGELOG](../../CHANGELOG.md)。
+- 2026-11-17 已实现七阶段，最终证据见 `IMPLEMENTATION.md`。源码为 61 工具、69 Prompts；托管 Chromium/HTML/React/Vue、独立 iOS 模拟器与真实 Codex 客户端已实测。统一运行时曾发布 0.0.23；同日再发布 0.0.24（项目启动入口与浏览器准备修复），发布记录见 IMPLEMENTATION；历史阶段证据保留当时状态，活动 IDE 不自动重载。验收基线 v1 保留，未执行或跳过不能判通过。
 - 浏览器使用独立 Worker、显式私有依赖和临时 Profile；target 固定 runtimeId/generation/pageId，同 Context 串行、跨 Context/Flutter 独立。HTTP 采用 CDP Fetch 双阶段以保留 CORS/预检/TLS；WS route 支持文本处理，Service Worker 阻止、cache 关闭，SSR/Flutter Web DOM 不在范围。
 - Flutter UI 也可显式 target 固定代次；proxy UI/Scene/Test 与失效目标执行前拒绝。浏览器取消只读等待不污染为未确认写锁；真实输入未确认仍保留 uncertain。测试终态在清理结束后发布；断线报告会话内最多 100 条，旧目标只读查询，不复活运行。
 
@@ -36,7 +36,7 @@
 - 激活 ID、派生摘要缓存属于按工作区隔离的 IDE 私有存储。列表分页50/最多200、搜索与健康状态；详情按需加载，普通事件不传定义。执行只装配依赖闭包，测试 setup/主动作/Mock 共用不可变快照。
 - 单资源指纹、跨进程项目写锁、事务日志和启动恢复；人工修改冲突保留文件。错误隔离，当前损坏保留最后有效快照并标 stale。
 - 旧 scenes.json 仅显式迁移，预检及转换使用生产校验器、正文与展开比对，保留旧文件，拒绝已有目标，新工作区不激活。交换包独立 v2、正文内联，包外依赖一并导出。
-- 详见 docs/scene-storage.md。本轮已获用户发布 0.0.22 授权；历史设备验收不替代本轮源码验证。
+- 详见 docs/scene.md。本轮已获用户发布 0.0.22 授权；历史设备验收不替代本轮源码验证。
 
 ## 默认发布流程（2026-11-14）
 
@@ -47,10 +47,10 @@
 - 沿用本地 VSIX 发布方式；扩展商店发布不属于此默认约定。活动 Cursor 窗口由用户在调试方便时 Reload Window，不自动重载。将当次版本、验证、安装和推送结果记录到 `IMPLEMENTATION.md` 与验收文档；失败时明确未完成步骤，不将历史验收作为本轮结果。
 - 本约定覆盖下方历史章节对未来发布授权的限制；历史“仅本地安装”“未提交 / 未推送”仍只描述当时状态。
 
-## 当前发布版本（2026-12-18）
+## 当前发布版本（2026-12-20）
 
-- 当前发布版本为 0.0.52，新增 VM 接管、按需登录和逐例宿主夹具。Flutter 和 Web 独立批次报告按用例展示执行时间线。失败时可查看失败步骤、断言和已记录的等待诊断，复制脱敏日志。支持按关键词、状态和耗时筛选，分项耗时用独立横条展示。独立严格 Mock 支持按 connectionKey 定向推送，Flutter 报告合并连续相同截图并保留检查点。MCP 使用 recentIssues 记录会话内工具异常，跳过依赖失败项的检查，继续独立任务。Flutter 路由工具和 navigate 动作遵循守卫，严禁秘密参数进入路径。严格 Mock 的 reuse 需 residentReuse 和起点验证。Web 批次支持逐例独立 Context 和最多四路并发。独立回归在 Flutter VM 内等待稳定 Key 并派发点击，离线 UI 可验证起点后复用运行环境，严格 Mock 的常驻模式由宿主能力启用。业务套件支持合批，Flutter scroll 支持 offset 与 pageIndex 两种定位方式。工作台支持业务套件选择与测试计时。显式 Flutter 目标点击、输入和滚动前检查连续帧的控件位置，异步业务结果按具体状态验证。测试定义保存在 .flutter-pilot/tests/，SQLite 缓存可重建。宿主手册与示例同步至 .flutter-pilot/docs/。iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。侧栏普通启动独立于 Scene 初始化，旧配置由用户明确迁移。
-- 0.0.33 包含独立 Flutter 运行器、测试中心、截图与证据报告、运行时稳定性修复和工作台响应式布局优化。0.0.31 为 Web 启动器补充项目 Node.js 版本兼容性，0.0.32 修复 Web Scene 工作台错误分流，支持显式选择或创建托管 Page 执行。此前 0.0.30 中，Web 启动项的可选 `mockSceneId` 自动创建普通 Chrome HTTP Mock 专用入口，侧栏和工作台直接提供可打开/复制的地址，生命周期跟随 Web 启动。已有开发服务器可继续使用命令面板独立入口。原开发端口不受影响。Web 和 Flutter 启动项支持端口冲突恢复，工作台顶部与侧栏底部显示当前加载的插件版本。托管 Chromium 支持本机 HTTP 的声明式响应和 Context 内 JSON 状态。`bodyJson` 精确匹配和 `bodyRegex` 整值正则匹配覆盖托管 Chromium、Flutter Dio 和 HTTP 代理。MCP 提供 66 个工具和 74 个 Prompts，包含 4 个独立批次工具。验收记录见 `IMPLEMENTATION.md` 和 `docs/validation.md`。
+- 当前发布版本为 0.0.53，仓库文档收敛为当前使用入口，宿主手册补充一键测试和 `quick-test.json`。项目只有一个套件时可省略该文件，有两个或更多套件时必须指定 `suites`。0.0.52 新增 VM 接管、按需登录和逐例宿主夹具。Flutter 和 Web 独立批次报告按用例展示执行时间线。失败时可查看失败步骤、断言和已记录的等待诊断，复制脱敏日志。支持按关键词、状态和耗时筛选，分项耗时用独立横条展示。独立严格 Mock 支持按 connectionKey 定向推送，Flutter 报告合并连续相同截图并保留检查点。MCP 使用 recentIssues 记录会话内工具异常，跳过依赖失败项的检查，继续独立任务。Flutter 路由工具和 navigate 动作遵循守卫，严禁秘密参数进入路径。严格 Mock 的 reuse 需 residentReuse 和起点验证。Web 批次支持逐例独立 Context 和最多四路并发。独立回归在 Flutter VM 内等待稳定 Key 并派发点击，离线 UI 可验证起点后复用运行环境，严格 Mock 的常驻模式由宿主能力启用。业务套件支持合批，Flutter scroll 支持 offset 与 pageIndex 两种定位方式。工作台支持业务套件选择与测试计时。显式 Flutter 目标点击、输入和滚动前检查连续帧的控件位置，异步业务结果按具体状态验证。测试定义保存在 .flutter-pilot/tests/，SQLite 缓存可重建。宿主手册与示例同步至 .flutter-pilot/docs/。iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。侧栏普通启动独立于 Scene 初始化，旧配置由用户明确迁移。
+- 0.0.33 包含独立 Flutter 运行器、测试中心、截图与证据报告、运行时稳定性修复和工作台响应式布局优化。0.0.31 为 Web 启动器补充项目 Node.js 版本兼容性，0.0.32 修复 Web Scene 工作台错误分流，支持显式选择或创建托管 Page 执行。此前 0.0.30 中，Web 启动项的可选 `mockSceneId` 自动创建普通 Chrome HTTP Mock 专用入口，侧栏和工作台直接提供可打开/复制的地址，生命周期跟随 Web 启动。已有开发服务器可继续使用命令面板独立入口。原开发端口不受影响。Web 和 Flutter 启动项支持端口冲突恢复，工作台顶部与侧栏底部显示当前加载的插件版本。托管 Chromium 支持本机 HTTP 的声明式响应和 Context 内 JSON 状态。`bodyJson` 精确匹配和 `bodyRegex` 整值正则匹配覆盖托管 Chromium、Flutter Dio 和 HTTP 代理。MCP 提供 66 个工具和 74 个 Prompts，包含 4 个独立批次工具。验收记录见 `IMPLEMENTATION.md`。
 - 当前仓库自动生成的 `.flutter-pilot/` 是本地项目状态，保留但不提交、不进入 VSIX；可复用分发示例仍位于 `resources/`。
 
 ## Cursor MCP 适配（2026-11-14，0.0.21 已发布）
@@ -64,7 +64,7 @@
 
 - Mock 场景页所有主要区块（运行状态、列表、详情、UI 操作、HTTP / WS 规则）均支持独立展开与收起，默认展开；折叠保持子内容挂载及搜索、参数、草稿。标题保留数量和状态摘要，新建规则自动展开；只改变展示，不激活场景或触发操作。
 - 场景操作运行结果支持点击标题或 Enter / Space 展开、收起；收起保留名称、状态、操作来源与本轮 Mock，运行中取消始终可用。同一 runId 的刷新保持折叠状态，新运行默认展开；仅为工作台展示行为，不影响执行。
-- 最新规范入口为根 `AGENTS.md`；快速联调见 [scene-authoring](../../docs/scene-authoring.md)，可复用操作见 [动作目录](../../docs/scene-actions-catalogue.md)。本节覆盖历史独立 Workflow 配置的描述；发布任务授权按上方“默认发布流程”，普通实现任务不自动发布。
+- 最新规范入口为根 `AGENTS.md`；快速联调见 [Scene 说明](../../docs/scene.md)。本节覆盖历史独立 Workflow 配置的描述；发布任务授权按上方“默认发布流程”，普通实现任务不自动发布。
 - `scenes/index.json` v2 目录库是业务项目唯一 Mock / targets / actions 来源，旧 scenes.json 只用于显式迁移，`workflows.json` 不再读取或创建。公共操作放目录库中的纯操作 Scene，入口通过 `call` 显式传参；当前 Mock 与操作来源独立，激活、重载、重连和 IDE 恢复不执行 UI。Test Case 使用 v2 引用 Scene action。
 - 后续类似任务先发现已有会话和动作，仅缺失或失效时探索。`target` 引用真实 Key，运行器自动匹配当前挂载控件；不要求 Agent 每步重新截图或 `find_widget`。键盘改变布局时确认收起，再等待按钮可操作。
 - 输入和秘密参数逐层显式映射；操作起始状态不同要保留不同入口，禁止盲目重试。运行前建立网络基线，运行后确认 UI、新请求及 Mock 命中；`applied` / `completed` 不等于业务通过。
@@ -103,7 +103,7 @@
 - 用户在充分 code feature review 后明确要求 `fix all`，授权修复报告中的六项问题及必要回归、文档和复验。
 - 范围为 WDA 所有权、iOS 编辑菜单归属、MCP 长操作超时、Unicode 字符簇边界、原生追加语义和 Flutter 长图设备租约。无法可靠定位末尾光标的设备追加在输入前明确拒绝，Flutter 追加保持显式可用。
 - 继续保持版本 0.0.14，不自动提交、推送、发布、安装扩展或启动 IDE GUI。仅使用本轮新建的独立 `FlutterPilot-Automation-Fix-Fixture`（`3AE60D98-E037-47B0-8844-70D02F1825C4`）和测试 App；不操作用户已启动模拟器、已配对真机或业务 App。
-- 本轮 152 项设备检查通过后，已删除该独立模拟器、fixture 及私有验证运行时，无本轮进程残留；用户已有模拟器仍为 Booted。清理证据 artifacts/automation-fix-cleanup-report.json，完整验证 docs/mobile-automation-validation.md。
+- 本轮 152 项设备检查通过后，已删除该独立模拟器、fixture 及私有验证运行时，无本轮进程残留；用户已有模拟器仍为 Booted。清理证据 artifacts/automation-fix-cleanup-report.json，完整验证见 IMPLEMENTATION.md。
 
 ## 移动交互扩展授权（2026-11-13，源码未发布）
 
@@ -287,7 +287,7 @@
 
 ## 实际项目接入记录入口
 
-- EXIO 已完成 Cursor + iPhone 18 Pro 模拟器实际接入。配置、操作截图、Mock 演示和恢复步骤见 [EXIO 图文教程](../../docs/exio-cursor-guide/README.md)，实际通过范围见 [验收记录](../../docs/validation.md)。
+- EXIO 已完成 Cursor + iPhone 18 Pro 模拟器实际接入。配置、操作截图、Mock 演示和恢复步骤见 [IMPLEMENTATION](IMPLEMENTATION.md) 中的接入记录，实际通过范围见该文件。
 - Dart workspace 根目录即使没有直接声明 Flutter，也应根据显式 workspace 成员识别 Flutter 项目，并以 IDE 根目录维护一个后台会话；不递归扫描、不展开 glob，最多检查 256 项。
 - 遇到自定义 Dio 适配器时先检查项目已有开发接入口；EXIO 通过独立开发入口复用 API installer，加入当前代理 CA 公钥证书并保留 TLS 校验，不沿用无条件放行证书的代理设置。
 
@@ -301,7 +301,7 @@
 - VM 与代理共用规则，API 目录和历史分库，VM 历史不依赖引擎。沿用独立 API 目录、历史事实不改写和规则草稿机制。
 - VM 不支持人工断点，需使用代理；不承诺 Profile/Release、所有网络库、Dio 版本或自定义拦截链。
 - 用户指定版本号 0.0.2 比旧版 0.1.0 小，覆盖安装需要 `--force`；不擅自改成 0.1.1。
-- VM 真实 Flutter 验收为 iPhone 18 Pro / iOS 27.2 模拟器，源码 SHA 未变、无代理/helper/CA；尚未通过 Android 和 iOS 真机 VM 验收，EXIO MFA 问题未修复。详见 `docs/v0.0.2-vm-service.md` 与 `docs/validation.md`。
+- VM 真实 Flutter 验收为 iPhone 18 Pro / iOS 27.2 模拟器，源码 SHA 未变、无代理/helper/CA；尚未通过 Android 和 iOS 真机 VM 验收，EXIO MFA 问题未修复。详见 `IMPLEMENTATION.md`。
 
 ## 项目 UUID 绑定确认（2026-11-08）
 
@@ -350,7 +350,7 @@
 - 正式 Widget 选择器仅精确 ValueKey<String/int>，支持父范围，不回退文本；缺 Key 由运行时诊断并交编码 Agent 修复。未找到与缺 Key 分开；静态全仓审计和插件自动源码补丁不在首版范围。
 - Codex CLI/App 配置可共享，覆盖来源明确提示；未知客户端名不推断具体 CLI/App，信任/批准/组织策略未探测时明确未知。
 - 用户明确指出隔离 Cursor 验收反复触发钥匙串提示。不得继续自动启动 Cursor/VSCode GUI 验收，不访问/修改钥匙串；MCP 配置仅文件和 stdio，无需钥匙串。IDE smoke 默认跳过，并增加双层显式运行开关。
-- 本次不自动提交、合并、覆盖安装当前扩展或修改真实 Agent 配置；保留已有未提交修改。最终已验证范围及证据见 docs/validation.md 和 docs/mcp.md。
+- 本次不自动提交、合并、覆盖安装当前扩展或修改真实 Agent 配置；保留已有未提交修改。最终已验证范围及证据见 IMPLEMENTATION.md 和 docs/mcp.md。
 - 用户随后要求安装到 Cursor，并在不在 main 时合并 main，覆盖前述不安装/不提交/不合并约束。本轮检查已在 main，直接提交本次 MCP 与此前已确认 Dio Mock 控件简化改动，无需分支合并；不推送、不强制重载用户窗口，不修改 Agent 配置。
 
 ## 全工作台内容优先布局确认（2026-11-10）
@@ -382,4 +382,4 @@
 - 本轮在 `codex/flutter-pilot-independent-test-runner` 上实现；复用实验分支的集成测试路径但不更改其语义。独立 `pilot-debug` 与它分开：一次 `flutter run --machine --debug`，直接发 `app.restart`，VM 负责 UI 与宿主启停握手，不依赖 IDE。v2 用例语义保留；v3 新增有序检查点、同快照组合 UI、计数和独立 runner 热更新步骤。Scene v2 仍是持久 Mock、targets、actions 的唯一来源。
 - 初版只支持宿主声明的测试 HTTP 插槽、显式权限夹具和 Flutter Widget 操作。宿主对真实系统权限、WS、native/后台 isolate 和持久化依赖负责。遇不支持的 Scene 配置在冷启动前停；原生真实权限、宿主工程验收和完整可视化编排不应由示例结果代替。
 
-- 独立 runner 的示例宿主从真实 Dio client factory 将启动、交易与惰性 deposit 请求切换到回环 Mock adapter；不得把该例的 UTF-8 HTTP transport、原生通知权限或真实模拟器证据外推到其他业务 SDK。测试中心不拥有批次进程，关闭中心与关闭 IDE 均不影响批次。证据索引见 `docs/debug-runner-validation.md`。
+- 独立 runner 的示例宿主从真实 Dio client factory 将启动、交易与惰性 deposit 请求切换到回环 Mock adapter；不得把该例的 UTF-8 HTTP transport、原生通知权限或真实模拟器证据外推到其他业务 SDK。测试中心不拥有批次进程，关闭中心与关闭 IDE 均不影响批次。证据索引见 `IMPLEMENTATION.md`。

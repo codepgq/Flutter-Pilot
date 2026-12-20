@@ -84,7 +84,7 @@ Admin 默认 `3102` 只提供前端，未进入托管 Context 的登录 POST 对
 - 已修复：VM 模板在 `editable_text.dart` 注入时不可见 umbrella 导入的类型。回归夹具必须模拟真实 imports，另在业务 SDK 验证；异步测试用事件 / 条件等待，不能依赖极短固定 sleep。
 - 已补齐：登录后账号、地址、资产及恢复通知漏 Mock，导致假 token 请求真实后端并产生 401 → refresh → 429。动作成功不能证明后台 Mock 完整；先停止重复触发，按实际本轮接口补齐，重新验证 UI 和网络。
 - 保留边界：启动首请求和惰性 Dio 首请求可能早于接入；地址 probe 当前明确 Mock 503 退避，不宣称地址恢复成功。取消 / uncertain 不自动重放，App 启动 TIMEOUT 先查现有会话。
-- 预防规则集中于 [Scene 联调流程](../../docs/scene-authoring.md)，验证与证据见 [validation](../../docs/validation.md)。本节提炼已验证经验，后续任务不得将旧成功记录当作本轮证据。
+- 预防规则集中于 [Scene 说明](../../docs/scene.md)，验证与证据见 [IMPLEMENTATION](IMPLEMENTATION.md)。本节提炼已验证经验，后续任务不得将旧成功记录当作本轮证据。
 
 ## 移动交互代码审查六项修复（2026-11-13）
 
@@ -176,7 +176,6 @@ Admin 默认 `3102` 只提供前端，未进入托管 Context 的登录 POST 对
 ### EXIO 干净 worktree：已禁用 SwiftPM 但 Xcode 仍解析 Swift 包（2026-12-12）
 
 - CLI 在首次 VM 握手前退出，两例均未执行。独立 `flutter build ios` 证实原生工程还引用 `FlutterGeneratedPluginSwiftPackage`，令 `xcodebuild -list` 尝试解析 SwiftPM。保持项目既定 CocoaPods 模式，清理残留工程引用及 scheme pre-action，在 App 子包执行锁定依赖解析再安装 CocoaPods；没有改全局 SDK 配置或依赖锁定版本。修复后专用模拟器预检通过，原失败证据保留；不据此推断业务 E2E 通过。
-
 
 ### EXIO 真实控件与严格 Mock 联调（2026-12-12）
 

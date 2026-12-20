@@ -65,4 +65,4 @@ node dist/pilot-debug.mjs run --project examples/flutter --suite trading --devic
 node dist/pilot-debug.mjs center --project examples/flutter --device <专用模拟器ID>
 ```
 
-[独立 runner 接入与用例格式](../../docs/testing.md#独立-debug-runner终端和宿主测试中心) · [示例验收](../../docs/debug-runner-validation.md)
+[独立 runner 接入与用例格式](../../docs/testing.md#独立-debug-runner终端和宿主测试中心)

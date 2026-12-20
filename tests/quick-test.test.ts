@@ -6,6 +6,7 @@ import {
   canContinue,
   caseProgress,
   confirmed,
+  quickGroups,
   quickPlan,
   saveBusinessSuites,
   renderQuickReport,
@@ -16,6 +17,14 @@ it('uses the explicit suite order without automatically running unrelated specia
   expect(quickPlan('{"suites":["a","b"]}', ['b', 'special', 'a'])).toEqual(['a', 'b']);
   for (const raw of [undefined, '{"suites":[]}', '{"suites":["a","a"]}', '{"suites":["missing"]}'])
     expect(() => quickPlan(raw, ['a', 'b'])).toThrow();
+});
+it('validates the shipped quick-test example against the production schema', async () => {
+  const raw = await readFile('resources/testing/docs/example/quick-test.json', 'utf8');
+  expect(quickGroups(raw, ['navigation_smoke'])).toEqual({
+    business: ['navigation_smoke'],
+    selfCheck: [],
+    all: ['navigation_smoke'],
+  });
 });
 it('saves selected business suites in order and rejects stale or overlapping selections', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pilot-quick-'));
