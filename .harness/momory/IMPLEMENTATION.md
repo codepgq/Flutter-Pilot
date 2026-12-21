@@ -1,5 +1,16 @@
 # 实现与验证结论
 
+## 0.0.54 发布验收（2026-12-21）
+
+- 修复 Flutter 预检、热重启采集和普通 VM WS 投递。首轮 VM 会话测试替身缺少 resume，补齐暂停、恢复方法及断言后全量复验通过：Vitest 75 文件 1086 项、Playwright 124 项、类型、格式、构建与打包。项目初始化夹具覆盖示例校验、手册同步和差异备份。
+- Cursor CLI 强制安装 0.0.54，核对 VSIX 与安装目录 84 个文件（忽略清单安装元数据）以及构建和随包资源。空注册目录验证已安装 MCP：70 工具、78 提示词、6 资源，读取 capabilities 成功。未重载活动窗口，未重跑设备业务批次。
+- origin/codex/zero-intrusion-vm 与附注标签 v0.0.54 的推送核验结果见本地 `artifacts/v0.0.54-install-report.json`。
+
+## OTC 预检与同 URL WS 推送修复（2026-12-20，未发布）
+
+- 修复不完整 `GIT_CONFIG_*` 导致的 Flutter/git 预检失败，并保留命令失败详情。普通 VM 的 `outboundContains` 可在握手尚未给出 URL 时选定唯一聊天连接；投递成功后记录事件 URL，供本轮 WS 断言匹配。热重启前暂停 VM 采集，失败时带上 Flutter 返回原因。
+- 类型、相关单元测试和构建通过。EXIO 专用模拟器两轮全量 OTC 批次 `769aa1cb-7478-4b48-a81e-cb3ccf97c8f4` 与 `856c0f3c-4a01-4bbb-ba01-4dcabb6b6d55` 均为 24/24 通过，清理 `simulator_confirmed`。未升版、未安装、未重载活动窗口。
+
 ## 0.0.53 文档入口与一键测试说明（2026-12-20）
 
 - 仓库文档收敛为当前使用入口。Scene 联调、操作格式、示例动作和目录存储统一写在 `docs/scene.md`。宿主手册补充一键测试和 `quick-test.json`，并随包同步示例 `example/quick-test.json`。MCP overview、workflow 和 capabilities 同步多个套件必须指定 `suites` 的范围。

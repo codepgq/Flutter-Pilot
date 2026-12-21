@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { flutterProcessEnv } from '../flutter-env';
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -76,7 +77,7 @@ export async function launchDebugProcess({ workspace, entry, node }: DebugLaunch
     stdio: 'ignore',
     windowsHide: true,
     detached: true,
-    env: process.env,
+    env: flutterProcessEnv(),
   });
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve);

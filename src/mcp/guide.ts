@@ -539,7 +539,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
         ws: 'expect.ws:[{id,url?,direction?,json?,contains?,outcome?,timeoutMs?}]。至少设置 URL、JSON 或文字条件；json 使用有效消息 JSON Pointer，outcome 为 original/replaced/dropped/synthetic。以 ${vars.orderId} 关联当前订单，真实事件不能用 synthetic 注入替代。',
         ui: 'expect.ui:[{id,selector,state,text?,timeoutMs?,stableForMs?}]。使用稳定选择器，state 为 present/absent/visible/enabled/actionable/text_equals/text_contains；文字条件需要 text。订单行用 orderId 祖先范围，分别核对价格、数量和 pending。',
         events:
-          'events:[{id,after,url,text}]。after 引用本例 HTTP 断言 id；该断言验证成功并提取变量后，才向唯一准确的在线 WS 连接注入 JSON text 一次。它证明 App 处理模拟事件，不能证明真实服务端会推送。',
+          'events:[{id,after,url,text,outboundContains?}]。after 引用本例 HTTP 或 UI 断言 id；该断言验证成功并提取变量后，才向唯一准确的在线 WS 连接注入 JSON text 一次。同 URL 多连接时，普通 VM 可用 outboundContains 匹配本轮完整 outbound 原文；URL 已知须一致，握手未关联时仍可按该原文选定，投递成功后把事件 URL 记到该连接供断言匹配。它证明 App 处理模拟事件，不能证明真实服务端会推送。',
         mock: 'mock:{initialState,states:[{id,httpRules:[...]}]}；只支持直接 HTTP Mock，规则可有 nextState 指向其他状态。运行生成唯一场景标识，初始状态独立；命中下单规则后在返回响应前转换状态，避免立即 GET 读到旧列表。',
       },
       execution: [

@@ -309,6 +309,34 @@ export class WsSession extends EventEmitter {
       this.changed();
     });
   }
+  handshakeCount() {
+    return this.handshakes.length;
+  }
+  claimSummary() {
+    return { ...this.injector.lastClaim, stored: this.handshakes.length, miss: this.injector.miss };
+  }
+  suspendBackground() {
+    return this.enqueue(async () => {
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = undefined;
+    });
+  }
+  resumeBackground() {
+    if (this.online && this.state.captureEnabled && !this.timer) this.schedule();
+  }
+  associateUrl(connectionId: string, url: string) {
+    return this.enqueue(async () => {
+      this.injector.associateUrl(connectionId, url);
+      const connection =
+        this.state.connections.find((item) => item.id === connectionId) ??
+        (await this.store.connections()).find((item) => item.id === connectionId);
+      if (!connection || connection.url) return;
+      const next = { ...connection, url };
+      await this.store.putConnection(next);
+      this.rememberConnection(connection.id, this.connectionSignature(next));
+      await this.refresh();
+    });
+  }
   rescan() {
     return this.enqueue(async () => {
       if (!this.online || !this.state.captureEnabled) throw new Error('请先开启 WS 采集');

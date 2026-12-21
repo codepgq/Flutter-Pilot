@@ -318,6 +318,16 @@ export class VmSession extends EventEmitter {
       await this.syncInternal();
     });
   }
+  /** Drain in-flight VM reads before Flutter replaces the isolate. */
+  suspendForRestart(): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.timer) clearInterval(this.timer);
+      this.timer = undefined;
+      await this.websocket.suspendBackground();
+      await this.profiler.suspend();
+    });
+  }
+
   /** Re-discovers new isolates and reapplies only controls that are still explicitly enabled. */
   refreshAfterLifecycle(signal: AbortSignal): Promise<void> {
     const generation = this.generation;
@@ -329,6 +339,8 @@ export class VmSession extends EventEmitter {
       };
       check();
       this.state.instances = 0;
+      this.profiler.resume();
+      if (this.state.mockEnabled && !this.timer) this.timer = setInterval(() => void this.tick(), 4000);
       await this.profiler.rediscover();
       check();
       if (this.state.mockEnabled) {
@@ -337,7 +349,10 @@ export class VmSession extends EventEmitter {
         await this.syncInternal();
         check();
       }
-      if (this.websocket.state.captureEnabled) await this.websocket.rescan();
+      if (this.websocket.state.captureEnabled) {
+        await this.websocket.rescan();
+        this.websocket.resumeBackground();
+      }
       check();
       this.changed();
     });

@@ -36,6 +36,7 @@ class FakeVm implements VmRpc {
   startTime: number | undefined = 1000;
   restoreFails = false;
   requests = [profile()];
+  filterUpdatedSince = false;
   async call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     this.calls.push({ method, params });
     let result: unknown = {};
@@ -47,8 +48,14 @@ class FakeVm implements VmRpc {
       if (params.enabled === false && this.restoreFails) throw new Error('synthetic disconnected socket');
       result = { enabled: this.initiallyEnabled };
     }
-    if (method === 'ext.dart.io.getHttpProfile')
-      result = { timestamp: now + 100000, requests: this.requests };
+    if (method === 'ext.dart.io.getHttpProfile') {
+      const since = typeof params.updatedSince === 'number' ? params.updatedSince : undefined;
+      const requests =
+        this.filterUpdatedSince && since !== undefined
+          ? this.requests.filter((request) => (request.response?.endTime ?? request.startTime) >= since)
+          : this.requests;
+      result = { timestamp: now + 100000, requests };
+    }
     if (method === 'ext.dart.io.getHttpProfileRequest')
       result = this.requests.find((request) => request.id === params.id);
     return result as T;
@@ -254,6 +261,26 @@ describe('VM profiling lifecycle', () => {
     await profiler.start();
     await profiler.stop();
     expect(vm.calls.some((call) => call.params.enabled !== undefined)).toBe(false);
+  });
+  it('keeps the profile cursor behind an in-flight request until it completes', async () => {
+    const vm = new FakeVm();
+    const pending = profile('late', { response: undefined });
+    vm.requests = [pending];
+    vm.filterUpdatedSince = true;
+    const profiler = new VmNetworkProfiler(vm, { sessionId: 'test', intervalMs: 60000 });
+    const entries: unknown[] = [];
+    profiler.on('history', (entry) => entries.push(entry));
+    await profiler.start();
+    expect(entries).toHaveLength(0);
+    pending.response = {
+      statusCode: 201,
+      headers: { 'content-type': ['application/json'] },
+      startTime: now + 4000,
+      endTime: now + 18000,
+    };
+    await profiler.pollNow();
+    expect(entries).toHaveLength(1);
+    await profiler.stop();
   });
   it('does not lose a batch when the detail budget is exhausted', async () => {
     const vm = new FakeVm();

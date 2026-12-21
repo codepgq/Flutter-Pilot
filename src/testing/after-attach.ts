@@ -69,16 +69,22 @@ export class AfterAttach {
     signal: AbortSignal,
   ) {
     signal.throwIfAborted();
-    this.dir = await mkdtemp(join(tmpdir(), 'pilot-attach-'));
-    this.session = new VmSession(
-      this.dir,
-      { retentionDays: 1, maxRecords: 10000, maxBodyBytes: 1048576 },
-      join(this.resources, 'vm', 'interceptor.dart.txt'),
-    );
     this.rules = ws;
     this.needsWs = needs.ws || !!ws.length;
     this.needsHttp = needs.http || !!http.length;
-    await this.vm.connect(endpoint, http);
+    if (this.session?.state.status === 'connected') {
+      await this.vm.updateRules(http);
+      await this.vm.refreshAfterLifecycle(signal);
+    } else {
+      if (this.session) await this.close();
+      this.dir = await mkdtemp(join(tmpdir(), 'pilot-attach-'));
+      this.session = new VmSession(
+        this.dir,
+        { retentionDays: 1, maxRecords: 10000, maxBodyBytes: 1048576 },
+        join(this.resources, 'vm', 'interceptor.dart.txt'),
+      );
+      await this.vm.connect(endpoint, http);
+    }
     signal.throwIfAborted();
     if (this.needsHttp) {
       await this.vm.setCaptureEnabled(true);
@@ -125,17 +131,57 @@ export class AfterAttach {
       signal.throwIfAborted();
       const ids =
         pattern && baseline ? matchingOutboundPeers(await this.observer.ws(baseline), pattern) : undefined;
-      const peers = this.peers().filter((c) => c.url === url && (!ids || ids.has(c.id)));
+      // A socket that connected before handshake capture has no URL. The outbound
+      // selector still identifies the chat connection that sent the subscription.
+      const peers = this.peers().filter((c) => {
+        if (ids && !ids.has(c.id)) return false;
+        if (c.url === url) return true;
+        return !!ids && !c.url;
+      });
       if (peers.length > 1) throw new TestError('WS_TARGET', '匹配多条连接，未投递。');
       if (peers[0]) {
         const connectionId = peers[0].id;
-        await this.vm.websocket.push(connectionId, text, signal);
-        return { connectionId };
+        try {
+          await this.vm.websocket.push(connectionId, text, signal);
+          // The assertion matches the event URL. A socket whose handshake was
+          // missed still delivered the frame, so record the declared URL.
+          if (!peers[0].url) {
+            await this.vm.websocket.associateUrl(connectionId, url);
+            await this.vm.websocket.rescan();
+          }
+          return { connectionId };
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : '';
+          // The Dart hook throws closed before the frame is added. The socket
+          // died during selection, so wait for the next matching connection.
+          if (!/已经关闭|Bad state: closed/.test(detail)) throw error;
+        }
       }
-      await delay(150, undefined, { signal });
+      await delay(50, undefined, { signal });
       await this.vm.websocket.rescan();
     } while (Date.now() < end);
-    throw new TestError('WS_TARGET', '未找到指定连接。');
+    const open = this.peers();
+    const matched = open.filter((c) => c.url === url).length;
+    const unknown = open.filter((c) => !c.url).length;
+    const claim = this.vm.websocket.claimSummary();
+    let selector = '';
+    if (pattern && baseline) {
+      const observed = await this.observer.ws(baseline);
+      const ids = matchingOutboundPeers(observed, pattern);
+      selector = ` 订阅匹配 ${ids.size}，匹配连接 ${[...ids].map((id) => id.split(':').at(-1)).join(',') || '无'}。`;
+    }
+    throw new TestError(
+      'WS_TARGET',
+      `未找到指定连接。在线 ${open.length}，URL 匹配 ${matched}，URL 未知 ${unknown}，握手 ${claim.stored}，本轮扫描套接字 ${claim.sockets}，已关联 ${claim.claimed}。${selector}${claim.miss ? ` ${claim.miss}` : ''}`,
+    );
+  }
+  async quiesce() {
+    if (this.session?.state.status !== 'connected') return;
+    await this.vm.suspendForRestart();
+  }
+  async refreshAfterRestart(signal: AbortSignal) {
+    if (this.session?.state.status !== 'connected') return;
+    await this.vm.refreshAfterLifecycle(signal);
   }
   async close() {
     this.observer.close();

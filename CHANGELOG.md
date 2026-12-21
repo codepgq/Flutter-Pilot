@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.54 — Flutter 预检与 VM WebSocket 投递修复（2026-12-21）
+
+Flutter 启动时忽略不完整的 `GIT_CONFIG_*` 配置，预检和热重启失败时显示具体原因。普通 VM 测试可用 `events[].outboundContains` 匹配主流程内唯一在线连接的出站原文；握手 URL 未知时，投递成功后记录事件 URL，已知时仍须一致。无需迁移 Scene 或用例。
+
 ## 0.0.53 — 文档入口与一键测试说明（2026-12-20）
 
 仓库文档收敛为当前使用入口。Scene 联调、操作格式、示例动作和目录存储统一写在 `docs/scene.md`。宿主手册补充一键测试和 `quick-test.json`：项目只有一个套件时可省略该文件，有两个或更多套件时必须指定 `suites`。MCP 离线指南同步这一范围。无需迁移 Scene 或用例定义。

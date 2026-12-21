@@ -1,12 +1,12 @@
 # Flutter Pilot 宿主项目使用手册
 
-**0.0.53 · 文档入口与一键测试说明**　宿主手册补充一键测试和 `quick-test.json`。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 `suites`。可参考 [一键测试示例](example/quick-test.json)。无需迁移 Scene 或用例定义。
+**0.0.54 · Flutter 预检与 VM WebSocket 投递修复**　Flutter 启动时忽略不完整的 `GIT_CONFIG_*` 配置，预检和热重启失败时显示具体原因。普通 VM 测试可用 `events[].outboundContains` 匹配主流程内唯一在线连接的出站原文；握手 URL 未知时，投递成功后记录事件 URL，已知时仍须一致。无需迁移 Scene 或用例。
 
 **0.0.52 · VM 接管与按需登录**　普通 Flutter Debug 入口支持 `vm_mock` + `after_attach`。启动流量可能访问真实网络，要求首请求隔离时请使用 `strict_mock`。套件可按身份执行登录，或逐例准备和释放宿主夹具。WS 推送可按本轮 outbound 文本定位唯一连接。
 
 **0.0.51 · 统一测试报告**　修复一键测试结束后自动打开旧版汇总页的问题。业务测试、功能验证、完整测试和独立批次共用新版报告，可按用例、错误信息和日志检索，按状态或耗时筛选。跨批次重复执行同一用例时，截图和日志按各自的执行序号关联。 在 Cursor 侧栏或工作台点击「测试」后，打开 `.flutter-pilot/reports/quick-<ID>/report.html` 即可查看。展开「测试范围」查看各套件和未选用例。升级后无需修改 `quick-test.json` 或用例定义；新版样式仅用于新生成的报告。
 
-适用于 Flutter Pilot `0.0.53`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+适用于 Flutter Pilot `0.0.54`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 **从 0.0.52 升级：** 无需修改 Scene 或用例。若项目有两个或更多套件，请确认 `.flutter-pilot/quick-test.json` 的 `suites` 已列出本轮业务套件；也可在工作台点击「选择业务套件」后保存。只有一个套件时可省略该文件。
 

@@ -47,6 +47,8 @@ vi.mock('../src/vm/profiler', async () => {
         fixtures.order.push('profiler.start');
         this.emit('isolates', this.isolateIds);
       });
+      suspend = vi.fn(async () => {});
+      resume = vi.fn();
       rediscover = vi.fn(async () => {
         this.emit('isolates', this.isolateIds);
       });
@@ -203,14 +205,18 @@ describe('VM session without a proxy engine', () => {
     const rescan = vi.spyOn(session.websocket, 'rescan').mockResolvedValue();
     await session.refreshAfterLifecycle(new AbortController().signal);
     expect(profiler.rediscover).toHaveBeenCalledOnce();
+    expect(profiler.resume).toHaveBeenCalledOnce();
     expect(injector.sync).not.toHaveBeenCalled();
     expect(rescan).not.toHaveBeenCalled();
     await session.setMockEnabled(true);
     await session.setCaptureEnabled(false);
     session.websocket.state.captureEnabled = true;
+    await session.suspendForRestart();
+    expect(profiler.suspend).toHaveBeenCalledOnce();
     profiler.isolateIds = ['isolates/restarted'];
     await session.refreshAfterLifecycle(new AbortController().signal);
     expect(injector.heartbeat).toHaveBeenCalled();
+    expect(profiler.resume).toHaveBeenCalledTimes(2);
     expect(injector.sync).toHaveBeenLastCalledWith('isolates/restarted', [originalRule]);
     expect(session.state).toMatchObject({ mockEnabled: true, captureEnabled: false, instances: 1 });
     expect(profiler.setCaptureEnabled).toHaveBeenLastCalledWith(false);

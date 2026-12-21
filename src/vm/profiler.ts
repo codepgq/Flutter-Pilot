@@ -162,6 +162,7 @@ export function normalizeHttpProfile(
 /** Read-only network collection. It never changes adapters, TLS trust or requests. */
 export class VmNetworkProfiler extends EventEmitter {
   private running = false;
+  private suspended = false;
   private timer?: ReturnType<typeof setTimeout>;
   private work?: Promise<void>;
   private states = new Map<string, IsolateState>();
@@ -222,7 +223,12 @@ export class VmNetworkProfiler extends EventEmitter {
 
   private notification = (message: any): void => {
     if (message.method !== 'streamNotify') return;
-    if (message.params?.streamId === 'Isolate') this.lastDiscovery = 0;
+    if (message.params?.streamId === 'Isolate') {
+      this.lastDiscovery = 0;
+      // Hot restart creates the isolate before the next scheduled poll. Enable
+      // HTTP logging immediately so the first WebSocket handshake is recorded.
+      void this.pollNow().catch(() => undefined);
+    }
   };
 
   private warn(kind: string, message: string): void {
@@ -283,8 +289,23 @@ export class VmNetworkProfiler extends EventEmitter {
     if (!pending?.size) this.pendingRestores.delete(vmIdentity);
   }
 
+  /** Stop VM reads before a hot restart so an in-flight profile cannot reject the restart. */
+  async suspend(): Promise<void> {
+    this.suspended = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    await this.work?.catch(() => undefined);
+  }
+
+  resume(): void {
+    if (!this.suspended) return;
+    this.suspended = false;
+    if (this.running) this.schedule();
+  }
+
   /** Public for deterministic testing and an explicit UI refresh; concurrent calls share a poll. */
   pollNow(): Promise<void> {
+    if (this.suspended) return Promise.resolve();
     if (this.work) return this.work;
     this.work = this.poll().finally(() => {
       this.work = undefined;
@@ -361,12 +382,16 @@ export class VmNetworkProfiler extends EventEmitter {
         });
         const references: ObjectMap[] = Array.isArray(profile.requests) ? profile.requests : [];
         let exhausted = false;
+        let pending = false;
         for (const reference of references) {
           if (!this.running) break;
           const key = `${state.id}:${reference.id}`;
           if (this.completed.has(key)) continue;
           const complete = reference.response?.endTime != null || reference.request?.error != null;
-          if (!complete) continue;
+          if (!complete) {
+            pending = true;
+            continue;
+          }
           if (remaining <= 0) {
             exhausted = true;
             break;
@@ -391,7 +416,9 @@ export class VmNetworkProfiler extends EventEmitter {
             }
           }
         }
-        if (!exhausted && Number.isFinite(profile.timestamp))
+        // An in-flight upgrade is absent from the next updatedSince page if the
+        // cursor moves past it before the 101 response completes.
+        if (!exhausted && !pending && Number.isFinite(profile.timestamp))
           state.cursor = Math.max(state.cursor ?? 0, profile.timestamp - 1);
       } catch {
         this.warn(`poll:${state.id}`, '读取 VM 网络记录失败；应用可能已重启，正在等待重新发现');
@@ -402,7 +429,7 @@ export class VmNetworkProfiler extends EventEmitter {
   }
 
   private schedule(): void {
-    if (!this.running) return;
+    if (!this.running || this.suspended) return;
     this.timer = setTimeout(async () => {
       try {
         await this.pollNow();

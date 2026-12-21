@@ -55,6 +55,7 @@ import {
 import { TestController, type TestRun } from './controller';
 import { WorkflowController } from '../workflows/controller';
 import { compileSceneAction, freezeSceneActions } from '../workflows/model';
+import { commandFailureDetail, flutterProcessEnv } from '../flutter-env';
 import { FlutterMachine } from './flutter-machine';
 import { TestError, testActionReferences, validateTestDocument } from './model';
 import { compileTestMock } from './mock-model';
@@ -758,7 +759,7 @@ export async function prepareDebugPermissions(resources: string, signal?: AbortS
   }
 }
 async function probeDevice(flutter: string, root: string, device: string, signal: AbortSignal) {
-  const options = { cwd: root, signal, timeout: 30000, maxBuffer: 1024 * 1024 };
+  const options = { cwd: root, signal, timeout: 30000, maxBuffer: 1024 * 1024, env: flutterProcessEnv() };
   try {
     const findDevice = async (seconds: number) => {
       const devices = await sdkCommand(
@@ -790,7 +791,13 @@ async function probeDevice(flutter: string, root: string, device: string, signal
     };
   } catch (error) {
     if (error instanceof TestError) throw error;
-    throw new TestError('SDK_PREFLIGHT_FAILED', 'Flutter SDK 或设备枚举失败；检查 SDK 路径和设备连接。');
+    const detail = commandFailureDetail(error);
+    throw new TestError(
+      'SDK_PREFLIGHT_FAILED',
+      detail
+        ? `Flutter SDK 或设备枚举失败：${detail}`
+        : 'Flutter SDK 或设备枚举失败；检查 SDK 路径和设备连接。',
+    );
   }
 }
 
@@ -1644,8 +1651,10 @@ export async function runDebugSuite(options: {
       : 'cold_start';
     if (report.isolationMode === 'hot_restart') {
       ui.invalidate();
+      if (attached) await attached.quiesce();
       await machine.restart(true, until);
       metrics.restartMs = Math.round(performance.now() - start);
+      if (attached) await attached.refreshAfterRestart(until);
     }
     if (report.isolationMode === 'ui_reset') {
       const probe = await ui.probe();
@@ -1745,11 +1754,7 @@ export async function runDebugSuite(options: {
           }
         } finally {
           lastBaseline = undefined;
-          try {
-            await releaseFixture();
-          } finally {
-            await attached.close();
-          }
+          await releaseFixture();
         }
       } catch {
         blocked = true;
@@ -2439,6 +2444,7 @@ export async function runDebugSuite(options: {
       cwd: root,
       timeout: 3000,
       maxBuffer: 4096,
+      env: flutterProcessEnv(),
     }).then(
       ({ stdout }) => (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(stdout.trim()) ? stdout.trim() : undefined),
       () => undefined,

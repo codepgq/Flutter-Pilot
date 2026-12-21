@@ -896,7 +896,12 @@ export class TestController {
           throw error;
         }
         result.status = 'uncertain';
-        throw new TestError('WS_INJECTION_UNCONFIRMED', 'WS 事件投递结果未确认，不自动重试。', true);
+        const detail = error instanceof Error ? error.message.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+        throw new TestError(
+          'WS_INJECTION_UNCONFIRMED',
+          detail ? `WS 事件投递结果未确认：${detail}` : 'WS 事件投递结果未确认，不自动重试。',
+          true,
+        );
       } finally {
         result.finishedAt = Date.now();
         this.changed();
@@ -1093,7 +1098,20 @@ export class TestController {
           ) {
             record.status = 'failed';
             record.finishedAt = Date.now();
-            throw new TestError('ASSERTION_TIMEOUT', '未观察到本轮关联的 WS 消息。');
+            const inbound = freshWs.filter((entry) => entry.direction === 'inbound');
+            const synthetic = inbound.filter((entry) => entry.outcome === 'synthetic');
+            const text = (entry: (typeof freshWs)[number]) => entry.effective ?? entry.original ?? '';
+            const contained = expectation.contains
+              ? synthetic.filter((entry) => text(entry).includes(expectation.contains!))
+              : synthetic;
+            const missingUrl = contained.filter((entry) => !entry.url).length;
+            const urlMismatch = contained.filter(
+              (entry) => !!entry.url && !!expectation.url && !wsUrlMatches(expectation.url, entry.url),
+            ).length;
+            throw new TestError(
+              'ASSERTION_TIMEOUT',
+              `未观察到本轮关联的 WS 消息。入站 ${inbound.length}，synthetic ${synthetic.length}，正文匹配 ${contained.length}，URL 缺失 ${missingUrl}，URL 不符 ${urlMismatch}。`,
+            );
           }
         }
       }

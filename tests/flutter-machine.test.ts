@@ -100,6 +100,25 @@ it('handles Flutter output errors without losing the unconfirmed stop status', a
   await expect(machine.stop()).rejects.toMatchObject({ code: 'APP_STOP_UNCONFIRMED', uncertain: true });
 });
 
+it('keeps the Flutter restart reason when the tool rejects hot restart', async () => {
+  const { machine, child, send, signal } = fixture();
+  const ready = machine.start('main.dart', 'device', signal);
+  send('app.start', 'app.debugPort', 'app.started');
+  await ready;
+  const restart = machine.restart(true, signal);
+  const written = child.stdin.read()?.toString() ?? '';
+  const id = JSON.parse(written)[0].id;
+  child.stdout.write(JSON.stringify([{ id, result: { code: 1, message: 'setupHotRestart failed' } }]) + '\n');
+  await expect(restart).rejects.toMatchObject({
+    code: 'MACHINE_RESTART_FAILED',
+    message: 'Flutter 工具未确认热更新成功：setupHotRestart failed',
+  });
+  send('app.stop');
+  const stop = machine.stop();
+  child.emit('close');
+  await stop;
+});
+
 it('stops waiting for restart on app.stop and does not dispatch another restart', async () => {
   const { machine, child, send, signal } = fixture();
   const ready = machine.start('main.dart', 'device', signal);

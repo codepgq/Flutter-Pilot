@@ -27,36 +27,44 @@ export function matchWsHandshake(
   socket: SocketIdentity,
   handshakes: WsHandshake[],
 ): WsHandshake | undefined {
-  const candidates = handshakes.filter(
-    (item) =>
-      item.isolateId === isolateId &&
-      item.localPort === socket.localPort &&
-      item.remotePort === socket.remotePort &&
-      normalizeAddress(item.remoteAddress) === normalizeAddress(socket.remoteAddress),
-  );
+  const candidates = handshakes.filter((item) => socketMatchesHandshake(isolateId, socket, item));
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 /** Prevents a reused TCP port from assigning an old handshake to another WS object. */
 export class WsHandshakeOwnership {
   private readonly owners = new Map<string, number>();
   private readonly sockets = new Map<string, WsHandshake>();
+  lastMiss = '';
   claim(isolateId: string, socket: SocketIdentity, handshakes: WsHandshake[]): WsHandshake | undefined {
     const socketKey = `${isolateId}:${socket.serviceId}`;
     const existing = this.sockets.get(socketKey);
     if (existing) return existing;
-    const candidate = matchWsHandshake(isolateId, socket, handshakes);
-    if (!candidate || this.owners.size >= 10000 || this.sockets.size >= 10000) return;
-    const key = JSON.stringify([
-      candidate.isolateId,
-      candidate.localPort,
-      candidate.remotePort,
-      normalizeAddress(candidate.remoteAddress),
-      candidate.timestamp,
-      candidate.entry?.id ?? candidate.url,
-    ]);
-    const owner = this.owners.get(key);
-    if (owner !== undefined && owner !== socket.serviceId) return;
-    this.owners.set(key, socket.serviceId);
+    if (this.owners.size >= 10000 || this.sockets.size >= 10000) return;
+    // Historical upgrades stay in the session list. After TCP port reuse the
+    // coordinates match more than one handshake, so claim the newest unowned one.
+    const available = handshakes.filter((item) => {
+      if (!socketMatchesHandshake(isolateId, socket, item)) return false;
+      const owner = this.owners.get(handshakeKey(item));
+      return owner === undefined || owner === socket.serviceId;
+    });
+    if (!available.length) {
+      const samePort = handshakes.filter(
+        (item) => item.localPort === socket.localPort && item.remotePort === socket.remotePort,
+      );
+      this.lastMiss = `套接字 ${socket.localPort}->${socket.remotePort} ${normalizeAddress(socket.remoteAddress)} ${isolateId}; 同端口 ${samePort.length}; 握手 ${handshakes
+        .slice(-6)
+        .map(
+          (item) =>
+            `${item.localPort}->${item.remotePort} ${normalizeAddress(item.remoteAddress)} ${item.isolateId === isolateId ? '同isolate' : item.isolateId}`,
+        )
+        .join(' | ')}`;
+      return;
+    }
+    const latest = Math.max(...available.map((item) => item.timestamp));
+    const newest = available.filter((item) => item.timestamp === latest);
+    if (newest.length !== 1) return;
+    const candidate = newest[0]!;
+    this.owners.set(handshakeKey(candidate), socket.serviceId);
     this.sockets.set(socketKey, candidate);
     return candidate;
   }
@@ -76,18 +84,38 @@ const urlRegex = (pattern: string) =>
     .join('') +
   '$';
 const normalizeAddress = (value: string) => value.replace(/^::ffff:/i, '').replace(/^\[|\]$/g, '');
+const handshakeKey = (candidate: WsHandshake) =>
+  JSON.stringify([
+    candidate.isolateId,
+    candidate.localPort,
+    candidate.remotePort,
+    normalizeAddress(candidate.remoteAddress),
+    candidate.timestamp,
+    candidate.entry?.id ?? candidate.url,
+  ]);
+const socketMatchesHandshake = (isolateId: string, socket: SocketIdentity, item: WsHandshake) =>
+  item.isolateId === isolateId &&
+  item.localPort === socket.localPort &&
+  item.remotePort === socket.remotePort &&
+  normalizeAddress(item.remoteAddress) === normalizeAddress(socket.remoteAddress);
 
 /** Experimental Debug/JIT WebSocket interception. Network callbacks never wait for IDE RPC. */
 export class WsVmInjector extends EventEmitter {
   private session = randomUUID();
   private readonly anchors = new Map<string, Anchor>();
   private readonly connections = new Map<string, WsConnection>();
+  private readonly associatedUrls = new Map<string, string>();
   private operation: Promise<unknown> = Promise.resolve();
   private template?: string;
   private unsafeUntil = 0;
   private disposed = false;
   private generation = 0;
   private readonly handshakes = new WsHandshakeOwnership();
+  lastClaim = { sockets: 0, claimed: 0, handshakes: 0 };
+  lastMiss = '';
+  get miss() {
+    return this.handshakes.lastMiss;
+  }
   readonly maxBodyBytes: number;
   private readonly listener: (notification: any) => void;
 
@@ -155,11 +183,48 @@ export class WsVmInjector extends EventEmitter {
       disableBreakpoints: true,
       ...(idZoneId ? { idZoneId } : {}),
     });
-    if (['@Error', 'Error', 'Sentinel'].includes(value.type))
-      throw new Error('当前 VM 的 WebSocket 运行时结构不支持此操作（仅支持兼容的 Debug / JIT）');
+    if (['@Error', 'Error', 'Sentinel'].includes(value.type)) {
+      const detail = await this.errorDetail(isolateId, value);
+      throw new Error(
+        detail
+          ? `当前 VM 的 WebSocket 操作失败：${detail}`
+          : '当前 VM 的 WebSocket 运行时结构不支持此操作（仅支持兼容的 Debug / JIT）',
+      );
+    }
     if (value.valueAsStringIsTruncated && value.id)
       return this.rpc.call<ObjectMap>('getObject', { isolateId, objectId: value.id });
     return value;
+  }
+
+  private async errorDetail(isolateId: string, value: ObjectMap) {
+    const texts: string[] = [];
+    const take = async (ref: unknown) => {
+      if (typeof ref === 'string' && ref.trim()) {
+        texts.push(ref);
+        return;
+      }
+      if (!ref || typeof ref !== 'object') return;
+      const item = ref as ObjectMap;
+      if (typeof item.valueAsString === 'string' && item.valueAsString.trim()) {
+        texts.push(item.valueAsString);
+        return;
+      }
+      if (typeof item.id !== 'string') return;
+      const object = await this.rpc
+        .call<ObjectMap>('getObject', { isolateId, objectId: item.id })
+        .catch(() => undefined);
+      if (typeof object?.valueAsString === 'string' && object.valueAsString.trim())
+        texts.push(object.valueAsString);
+      else if (typeof object?.class?.name === 'string') texts.push(object.class.name);
+    };
+    await take(value.message);
+    await take(value.exception);
+    if (typeof value.valueAsString === 'string') texts.push(value.valueAsString);
+    if (typeof value.kind === 'string') texts.push(value.kind);
+    return texts
+      .map((item) => item.replace(/\s+/g, ' ').trim())
+      .find((item) => item && item !== 'UnhandledException')
+      ?.slice(0, 160);
   }
 
   private async loadTemplate(): Promise<string> {
@@ -224,6 +289,7 @@ export class WsVmInjector extends EventEmitter {
       }
     let succeeded = 0;
     let failed = false;
+    this.lastClaim = { sockets: 0, claimed: 0, handshakes: handshakes.length };
     for (const isolateId of live) {
       try {
         const isolate = await this.rpc.call<ObjectMap>('getIsolate', { isolateId });
@@ -255,8 +321,10 @@ export class WsVmInjector extends EventEmitter {
         const sockets: SocketIdentity[] = JSON.parse(metadata.valueAsString);
         const config: ObjectMap = {};
         const linked = new Map<string, WsHandshake>();
+        this.lastClaim.sockets += sockets.length;
         for (const socket of sockets) {
           const handshake = this.handshakes.claim(isolateId, socket, handshakes);
+          if (handshake) this.lastClaim.claimed++;
           const controlPort =
             this.rpc instanceof VmServiceClient ? Number(this.rpc.endpoint?.split(':').at(-1)) : undefined;
           const isLoopback = ['127.0.0.1', '::1'].includes(normalizeAddress(socket.remoteAddress));
@@ -328,6 +396,10 @@ export class WsVmInjector extends EventEmitter {
           const serviceId = connection.id.split(':').at(-1)!;
           const handshake = linked.get(serviceId);
           if (handshake?.entry) connection.handshake = handshake.entry;
+          if (!connection.url) {
+            const associated = this.associatedUrls.get(connection.id);
+            if (associated) connection.url = associated;
+          }
           this.connections.set(connection.id, connection);
         }
         succeeded++;
@@ -349,6 +421,14 @@ export class WsVmInjector extends EventEmitter {
         this.connections.delete(connection.id);
     }
     return [...this.connections.values()].map((item) => ({ ...item }));
+  }
+
+  /** Handshake capture can miss a socket that is already open. Keep a URL proven by this session. */
+  associateUrl(connectionId: string, url: string) {
+    if (!url || this.associatedUrls.size >= 10000) return;
+    this.associatedUrls.set(connectionId, url);
+    const current = this.connections.get(connectionId);
+    if (current && !current.url) this.connections.set(connectionId, { ...current, url });
   }
 
   push(connectionId: string, text: string, signal?: AbortSignal): Promise<void> {
@@ -385,9 +465,10 @@ export class WsVmInjector extends EventEmitter {
           { state: anchor.stateId },
         );
         if (generation !== this.generation || signal?.aborted) throw new Error('invalidated');
-      } catch {
+      } catch (error) {
+        const detail = error instanceof Error ? error.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
         throw new Error(
-          `${action === 'push' ? '模拟推送' : '向服务端发送'}未确认：请检查 WS 采集、当前连接及消息记录；动作可能已执行，请勿自动重试`,
+          `${action === 'push' ? '模拟推送' : '向服务端发送'}未确认${detail ? `：${detail}` : ''}；请检查 WS 采集、当前连接及消息记录；动作可能已执行，请勿自动重试`,
         );
       }
     });
@@ -408,6 +489,7 @@ export class WsVmInjector extends EventEmitter {
       }
       this.anchors.clear();
       this.connections.clear();
+      this.associatedUrls.clear();
       this.handshakes.clear();
       this.session = randomUUID();
       if (failed) {
@@ -422,6 +504,7 @@ export class WsVmInjector extends EventEmitter {
     if (this.anchors.size) this.unsafeUntil = Date.now() + 16000;
     this.anchors.clear();
     this.connections.clear();
+    this.associatedUrls.clear();
     this.handshakes.clear();
     this.session = randomUUID();
   }

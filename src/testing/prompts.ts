@@ -49,7 +49,7 @@ export const testPromptPlans = {
       '先 list_tests 选择已保存用例，list_scene_actions 传入 action.sceneId 核对操作参数、明确起始页面和登录账号。需要登录时显式配置 setup 操作并验证目标账号，不能把 Mock token 等同 App 已登录。',
       '独立 Flutter Debug 批次与 v3 runtime 步骤不使用 IDE 或 MCP 的 run_test；构建 Pilot 后使用 npm run pilot-debug -- list/run/center --project DIR，详情见 testing 文档。',
       '调用 run_test 传 testId、字符串 inputs 和可选 backend。运行器在触发主流程前建立网络观察基线，持有操作权；临时 Scene 和有状态 Mock 不写入持久激活状态，结束恢复自身环境。',
-      '保存 runId，使用 get_test_run 查询终态。事件必须等待指定本轮 HTTP 断言成功再注入，以同一 orderId 关联响应、WS 和订单行；仅存在 pending 或收到工具成功返回不能算通过。',
+      '保存 runId，使用 get_test_run 查询终态。事件必须等待指定本轮断言成功再注入，以同一 orderId 关联响应、WS 和订单行；同 URL 多连接时普通 VM 用 outboundContains 匹配本轮 outbound 原文。仅存在 pending 或收到工具成功返回不能算通过。',
       '只有 passed 才报告测试通过，同时说明 Mock/真实后端范围。failed、环境错误、cancelled 或 uncertain 逐项报告证据和清理结果；不修改失败步骤后继续沿用原结论，不自动重试提交、注入或整个测试。',
     ],
   },

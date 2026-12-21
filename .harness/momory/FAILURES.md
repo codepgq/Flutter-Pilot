@@ -1,5 +1,11 @@
 # 问题与验证记录
 
+## 不完整 GIT_CONFIG 导致 Flutter 预检失败，以及同 URL 私有连接推送（2026-12-20）
+
+- 宿主 shell 若设置了 `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_*` 却缺少对应 `GIT_CONFIG_VALUE_*`，git 以 128 退出。Flutter 启动会调用 git，设备预检因此失败，界面只显示「Flutter SDK 或设备枚举失败」。运行器现在丢弃不完整的 GIT_CONFIG 覆盖，并在预检失败时保留命令输出。
+- EXIO 公私 WS 共用同一 feeds URL。只按 URL 推送会打到公共连接；私有连接握手未关联时 URL 为空，消息虽已投递，WS 断言仍失败。`outboundContains` 按本轮 outbound 原文选定唯一在线连接；投递成功后把事件声明的 URL 记到该连接。热重启前先暂停 VM 采集，避免在途 profile 让 Flutter 拒绝重启。
+- 专用模拟器 `64CFBDF2-A795-4232-BC55-1893F342D77B` 上，EXIO trade-otc-01 至 trade-otc-05 连续两轮 24/24 通过。活动 Cursor 仍是已安装的 0.0.53，这些修复尚未重新打包安装。
+
 ## Flutter Runner 的表达式注入与逐例 WS 接入（2026-12-11）
 
 - `flutter test` 能返回 VM PID，但默认集成测试未初始化用于表达式注入的编译器，Pilot `evaluate` 返回 113。Flutter 3.47.8 的专用模拟器联跑使用 `--start-paused` 保留表达式编译器，通过本轮 DDS 恢复 Runner。使用 `--no-dds` 会破坏 Flutter Runner 的内部 golden 事件订阅。

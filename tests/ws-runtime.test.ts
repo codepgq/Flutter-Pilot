@@ -38,6 +38,9 @@ describe('WebSocket VM runtime boundaries', () => {
     expect(ownership.claim('isolates/main', { ...socket, serviceId: 2 }, [later])).toBe(later);
     expect(ownership.claim('isolates/main', socket, [later])).toBe(handshake);
     ownership.clear();
+    expect(ownership.claim('isolates/main', socket, [handshake])).toBe(handshake);
+    expect(ownership.claim('isolates/main', { ...socket, serviceId: 2 }, [handshake, later])).toBe(later);
+    ownership.clear();
     expect(ownership.claim('isolates/main', { ...socket, serviceId: 2 }, [handshake])).toBe(handshake);
   });
   it('reports unsupported VM structure without exposing raw RPC details', async () => {

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { flutterProcessEnv } from '../flutter-env';
 import { TestError } from './model';
 
 export class FlutterMachine {
@@ -45,6 +46,7 @@ export class FlutterMachine {
       {
         cwd: this.cwd,
         stdio: 'pipe',
+        env: flutterProcessEnv(),
       },
     ));
     child.stdin.on('error', () => {});
@@ -147,9 +149,16 @@ export class FlutterMachine {
   }
 
   async restart(fullRestart: boolean, signal: AbortSignal) {
-    const result = await this.command('app.restart', { fullRestart, pause: false }, signal);
-    if ((result as { code?: unknown })?.code !== 0)
-      throw new TestError('MACHINE_RESTART_FAILED', 'Flutter 工具未确认热更新成功。');
+    const result = (await this.command('app.restart', { fullRestart, pause: false }, signal)) as
+      { code?: unknown; message?: unknown } | undefined;
+    if (result?.code !== 0) {
+      const detail =
+        typeof result?.message === 'string' ? result.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+      throw new TestError(
+        'MACHINE_RESTART_FAILED',
+        detail ? `Flutter 工具未确认热更新成功：${detail}` : 'Flutter 工具未确认热更新成功。',
+      );
+    }
   }
 
   async stop() {

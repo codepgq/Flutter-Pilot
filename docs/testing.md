@@ -386,7 +386,7 @@ Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用
 
 ### 普通 VM 测试的同地址 WS 事件
 
-已连接 VM 的 run_test 可在 events[] 中设置 outboundContains（1–512 字符，去除首尾空格），匹配主观察窗口内完整 outbound 文本原文。仅在同 URL、已接入且在线的连接中唯一匹配时推送；setup 之前的订阅不参与匹配，不支持与 connectionKey 混用。用例须在主流程内触发可识别的订阅。
+已连接 VM 的 run_test 可在 events[] 中设置 outboundContains（1–512 字符，去除首尾空格），匹配主观察窗口内完整 outbound 文本原文。仅在已接入且在线的连接中唯一匹配时推送；连接 URL 已知时必须与事件 URL 一致，握手尚未关联时仍可按该出站原文选定，并在投递成功后把事件声明的 URL 记到该连接，供本轮 WS 断言匹配。setup 之前的订阅不参与匹配，不支持与 connectionKey 混用。用例须在主流程内触发可识别的订阅。选定后若连接在投递前关闭，则继续等待下一条匹配连接，不把未发出的帧记为已投递。
 
 独立批次在 launch 中声明 `"runtime":"vm_mock","startupPolicy":"after_attach","readyTimeoutMs":30000`，使用普通 Debug 入口。先正常启动，按用例安装场景并等待 Dio，前置动作后再检查所需连接；主观察窗口不计启动流量。启动和未被接管的连接仍可能访问真实网络，不能用于要求完全离线的用例。独立批次自行启动；已连接 VM 使用 run_test。严格宿主的应答规则、connectionKey 和权限夹具不能直接复用。
 
