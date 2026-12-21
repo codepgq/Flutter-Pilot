@@ -57,7 +57,9 @@ MCP 只读指南与 Prompts 无在线会话前提，入口为 `capabilities`、`
 
 ## 操作与测试
 
-Web selector 使用 `{source:"web",testId:"submit"}` 或显式 `{source:"web",role:"button",name:"Submit"}`；frame 可用 `{testId:"checkout"}` 限定。缺失和重复目标明确失败，不退回坐标或任意 JavaScript。输入、点击、按键和滚动均通过真实浏览器输入；禁用、不可见、被遮挡控件不能触发业务回调。
+用 `list_browser_pages` 选定页面，传 `source:"web"` 和 `target:{runtimeId,generation,pageId}` 调用 `get_interactive_elements`。它列出主文档的可见交互候选。保持 target 不变，将返回的 `selector` 用于 `tap`、`enter_text` 或 `scroll`。重新发现、导航或节点替换后应重新获取引用。遇到 `STALE_REFERENCE` 先确认页面状态，不按相同文字猜测替代目标。iframe 内的控件、等待和持久化操作使用稳定选择器。
+
+稳定 Web selector 使用 `{source:"web",testId:"submit"}` 或显式 `{source:"web",role:"button",name:"Submit"}`；frame 可用 `{testId:"checkout"}` 限定。缺失和重复目标明确失败，不退回坐标或任意 JavaScript。输入、点击、按键和滚动均通过真实浏览器输入；禁用、不可见、被遮挡控件不能触发业务回调。
 
 `take_screenshot` 支持 `source:web, mode:screen/full_page`，返回 PNG；上限单边 16384、3200 万像素、PNG 12 MiB。Flutter 继续使用其 VM/设备截图和 Widget Key，Web DOM selector 不映射 Flutter Key。
 

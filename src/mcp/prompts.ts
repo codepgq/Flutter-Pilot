@@ -50,7 +50,8 @@ const templates = {
     topics: ['ui'],
     steps: [
       debugProgressGuide,
-      '先按任务分流：仅截图直接读取 app_screenshot / screenshot 指南并使用 take_screenshot；需要重复交互时先 list_scenes / list_scene_actions 检查已有操作，满足需求时直接按说明运行。首次探索、选择器失效或结果异常时才 get_ui_snapshot，读取 key、ancestorKeys、type、bounds、enabled/actionable 与 source，保留 Key 类型且不猜测。',
+      '先按任务分流：仅截图直接读取 app_screenshot / screenshot 指南并使用 take_screenshot；需要重复交互时先 list_scenes / list_scene_actions 检查已有操作，满足需求时直接按说明运行。首次探索、选择器失效或结果异常时才用 get_interactive_elements 获取可操作 selector，或用 get_ui_snapshot，读取 key、ancestorKeys、type、bounds、enabled/actionable 与 source，保留 Key 类型且不猜测。',
+      '只要求列出元素时读完即停。需要操作时检查 elements 中的 enabled、actionable 与 actions，保留原会话和 target，将 selector 原样传给 tap、enter_text 或 scroll。STALE_REFERENCE 时重新发现，核对业务结果后再决定下一步。临时 ref 不写入 Scene。',
       '开发联调与多状态测试优先使用结构化快照和 Key 操作；用户要求当前 App 截图、截屏或视觉样式/布局验收时优先 take_screenshot 获取 PNG。普通截图无需 Key/Scene/Mock/Appium，只有长图先 list_screenshot_targets；系统 UI 截图显式 source=device。',
       '手动探索时用 find_widget 确认唯一，重复 Key 用祖先范围限定。已保存操作的 target 自动解析为 targets 中的真实 Key 并逐步匹配，无需每步额外查找。Key 优先，也可显式用文字、语义或类型；失败不静默回退，不直接执行按钮回调。',
       instantPositionGuide +

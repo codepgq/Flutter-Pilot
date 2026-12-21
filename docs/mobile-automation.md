@@ -55,6 +55,10 @@ IDE 调试会话提供的设备 ID 用于绑定 VM。手动输入 VM 地址时�
 
 Flutter 支持 `key`、`text`、`semantics`、Widget `type`、`ref` 和 `ancestor`；设备支持 `accessibilityId`、`resourceId`、原生 `text`、控件 `type`、`semantics`、`ref` 和 `ancestor`。文字和类型等条件匹配节点本身；所有提供的条件按 AND 组合。原生字段不能和 Flutter Key 混用。优先使用稳定 Key，但查找失败不会自动改成文字或坐标。一个操作只能指定一种目标；多个匹配返回候选摘要，进一步限定后再操作。
 
+首次探索用 `get_interactive_elements`。Flutter 默认读取当前 Debug VM 的挂载控件并检查中心命中，系统弹窗用已绑定的 `source:"device"`。原生结果根据 Appium XML、控件属性和窗口范围估算，无法仅凭 XML 判断遮挡。输入框返回可用标签和焦点状态，密码内容不返回。
+
+从 `elements` 选出符合预期且 `actionable:true` 的控件，确认 `actions` 包含目标动作，再原样传递 `selector`。无 Key 也可以临时操作。新快照可能使旧引用失效，收到 `STALE_REFERENCE` 后重新发现并核对结果。需要层级和祖先信息时再读完整快照。
+
 `get_ui_snapshot` 的 `source` 为 `flutter`（默认）或 `device`。快照返回节点类型、文字、语义、层级引用、启用／可见／可操作状态、边界及可执行动作；唯一 Flutter 输入框还包含焦点、文本长度和选区状态。Flutter 快照包含当前挂载树中的相关节点；未挂载列表项需滚动查找。原生快照覆盖系统界面、权限弹窗与键盘，敏感输入内容不返回。
 
 ```jsonl

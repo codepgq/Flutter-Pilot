@@ -322,7 +322,9 @@ export class BrowserController extends EventEmitter {
               if (
                 error instanceof BrowserError &&
                 error.uncertain &&
-                !['wait_for_widget', 'get_ui_snapshot', 'find_widget'].includes(tool)
+                !['wait_for_widget', 'get_interactive_elements', 'get_ui_snapshot', 'find_widget'].includes(
+                  tool,
+                )
               )
                 c.busy = 'uncertain';
               throw error;
@@ -411,7 +413,13 @@ export class BrowserController extends EventEmitter {
       return this.exclusive(
         c,
         () => this.worker.request('ui', { target: parsed.target, tool, args: parsed }, signal),
-        ['wait_for_widget', 'get_ui_snapshot', 'find_widget', 'take_screenshot'].includes(tool),
+        [
+          'wait_for_widget',
+          'get_interactive_elements',
+          'get_ui_snapshot',
+          'find_widget',
+          'take_screenshot',
+        ].includes(tool),
       );
     }
     if (tool === 'close_browser_context' && c.busy === 'uncertain') c.busy = undefined;
@@ -576,6 +584,7 @@ export class BrowserController extends EventEmitter {
             error instanceof BrowserError &&
             error.uncertain &&
             tool !== 'wait_for_widget' &&
+            tool !== 'get_interactive_elements' &&
             tool !== 'get_ui_snapshot'
           )
             c.busy = 'uncertain';

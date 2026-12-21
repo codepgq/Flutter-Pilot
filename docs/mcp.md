@@ -70,7 +70,7 @@ VM 认证地址不写入 Agent 配置。桥接进程通过私有 Unix socket 访
 
 ## Agent 能力发现与使用指南
 
-MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务 → 工具 → 使用前提”指引，引导 Agent 收到适用任务时优先主动使用 Flutter Pilot。初始化说明、`overview.capabilityRoutes` 和 `capabilities` Prompt 共用 [功能映射](../src/mcp/capabilities.ts)，覆盖当前源码全部 70 个工具；`tools/list` 提供工具描述及实际参数 schema。
+MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务 → 工具 → 使用前提”指引，引导 Agent 收到适用任务时优先主动使用 Flutter Pilot。初始化说明、`overview.capabilityRoutes` 和 `capabilities` Prompt 共用 [功能映射](../src/mcp/capabilities.ts)，覆盖当前源码全部 71 个工具；`tools/list` 提供工具描述及实际参数 schema。
 
 | 用户任务示例                               | 功能与主要入口                                                                                                 |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
@@ -79,7 +79,7 @@ MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务
 | “查接口报错”“模拟空数据、失败或资产数据”   | `get_network_status`、`get_requests`／`get_request`，需要 Mock 时重载并激活 Scene                              |
 | “查所有 WS 推送正文”“模拟推送”“发送消息”   | `get_ws_connections`／`get_ws_messages`（`includeBodies:true` 并分页）、`inject_ws_message`／`send_ws_message` |
 | “清理当前 HTTP/WS 历史”                    | `clear_network_history`（显式确认，限定当前 target）                                                           |
-| “找控件”“点击”“滚动”“拖拽”“检查 Key”       | `get_ui_snapshot`／`find_widget`、交互工具及 `inspect_key_issues`                                              |
+| “找控件”“点击”“滚动”“拖拽”“检查 Key”       | `get_interactive_elements`／`get_ui_snapshot`／`find_widget`、交互工具及 `inspect_key_issues`                                              |
 | “输入”“清空”“复制粘贴”“收起键盘”           | `enter_text`／`edit_text`、`get_keyboard_state`／`hide_keyboard` 等键盘工具                                    |
 | “权限弹窗”“通知栏”“返回”“旋转设备”         | 按需检查设备通道，使用原生快照、交互或 `device_action`                                                         |
 | “登录到主页”“执行已有操作”“保存复用流程”   | `list_scenes` → `list_scene_actions` → `run_scene_action`，查询或取消运行                                      |
@@ -128,7 +128,7 @@ MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务
 
 同一份指南还可通过 `resources/list` 发现，URI 为 `flutter-pilot://guides/<topic>`，使用 `resources/read` 读取。工具入口兼容只使用 MCP tools 的 Agent，资源入口方便支持参考资料的客户端；两者返回相同内容。
 
-支持 MCP Prompts 的客户端可通过 `prompts/list` 发现、通过 `prompts/get` 读取 78 个模板：四个能力入口、原有 `http_mock`、`websocket_mock`、`flutter_ui`、`mock_workflow` 四个场景模板，以及全部 70 个工具的同名独立模板。`take_screenshot`、`start_app`、`hide_keyboard`、`hot_reload`、`hot_restart`、Scene 操作和测试工具可以直接按同名 Prompt 查找，无需先打开其他场景模板。
+支持 MCP Prompts 的客户端可通过 `prompts/list` 发现、通过 `prompts/get` 读取 79 个模板：四个能力入口、原有 `http_mock`、`websocket_mock`、`flutter_ui`、`mock_workflow` 四个场景模板，以及全部 71 个工具的同名独立模板。`take_screenshot`、`start_app`、`hide_keyboard`、`hot_reload`、`hot_restart`、Scene 操作和测试工具可以直接按同名 Prompt 查找，无需先打开其他场景模板。
 
 | Prompt                   | 查阅内容                                                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
@@ -326,6 +326,7 @@ auto 在设备连接后使用设备输入；失败不会换通道重放。device
 | `get_scene_action_run` / `cancel_scene_action_run` | 查询或取消流程；completed 仅代表操作完成                                                                                  |
 | `list_tests` / `run_test`                          | 读取或显式运行含本轮 HTTP/WS/UI 断言的 Test Case                                                                          |
 | `get_test_run` / `cancel_test_run`                 | 查询或取消测试；只有 passed 表示测试通过                                                                                  |
+| `get_interactive_elements` | 发现可交互控件，返回可直接操作的临时 selector |
 | `get_ui_snapshot`                                  | 获取有界的已挂载 UI 结构                                                                                                  |
 | `find_widget`                                      | 按 Key 查询目标                                                                                                           |
 | `scroll` 无动画定位                                | Flutter 稳定 Key 配 `offset:240`、`offset:"max"` 或 `pageIndex:2`，三选一。参见 [Scene 示例](scene.md#flutter-无动画定位) |
@@ -416,3 +417,13 @@ HTTP direct 使用 Chromium 请求和响应拦截，保留真实 OPTIONS/CORS/TL
 用 `get_router_info` 查当前路径、框架与能力，`list_routes` 列出 GoRouter 嵌套路径及参数或 Navigator 静态名称。动态生成的名称无法穷举。两个工具只读，传 `sessionId` 和可选运行目标。通过 `navigate` 传应用内绝对 `path`、可选 `router`（`auto`、`go_router`、`navigator`）和 `timeoutMs`。只调用当前框架的正式接口。实例歧义、守卫重定向、未匹配或未确认时停止，保留现场。路径返回省略查询参数。无支持时另行编写公共 UI 操作。
 
 Scene 中可保存 `{"id":"open","type":"navigate","path":"/orders/${inputs.orderId}","router":"auto","timeoutMs":10000}`。先声明非敏感字符串参数，按路径片段编码。调用后用 `wait_for_widget` 验证目标页的 Flutter Key 和业务状态。相同路径不触发刷新。要验证本轮首请求时在网络观察开始后执行跳转，用 `open.dispatch` 关联 v3 主操作的请求，核对实际命中。测试入口点击本身时保留指针动作。
+
+## 发现当前页面可交互元素
+
+首次探索时调用 `get_interactive_elements`。已有可复用业务流程时先查 Scene action。三个通道均返回 `source`、`snapshotId`、`total`、`truncated` 和 `elements`。默认只列交互候选，包含禁用控件。传 `interactiveOnly:false` 可补充静态内容，`detailed:true` 增加位置，`maxNodes` 默认 200，范围 1–1000。截断时 total 仅代表已扫描范围。
+
+1. 从 `list_sessions` 确认会话，调用 `get_interactive_elements({"sessionId":"demo","source":"flutter"})`。Flutter 默认使用 Debug VM，原生系统界面用已绑定的 `source:"device"`。Web 使用 `source:"web"` 并固定 `target:{runtimeId,generation,pageId}`。
+2. 根据 `type`、可用的 `label`、`key`、`testId`、`checked`、`selected`、`focused` 判断目标。检查 `enabled`、`actionable` 与 `actions`。将该项的 `selector` 原样传给同会话的 `tap`、`enter_text` 或 `scroll`，Web 保留相同 target。无需额外 find_widget。发现结果不返回输入值。
+3. 页面变化或 `STALE_REFERENCE` 时重新发现并确认业务状态，不重放操作。临时 ref 不能写入 Scene。持久流程用稳定 Key 或 Web testId、role/name。
+
+Flutter 依据挂载控件和中心命中测试，Web 扫描主文档可见 DOM，iframe 内仍使用显式 frame 选择器。原生候选依据 Appium XML 的类型、属性和窗口范围估计，不能仅靠 XML 确认遮挡。自绘区域及未暴露交互信息的控件可能无法识别。

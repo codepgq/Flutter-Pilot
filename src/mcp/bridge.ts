@@ -29,7 +29,11 @@ function readFailureHint(name: string, args: Record<string, unknown>, code: unkn
   if (
     args.source === 'web' ||
     args.source === 'device' ||
-    !(name === 'get_ui_snapshot' || (name === 'take_screenshot' && args.mode === 'screen')) ||
+    !(
+      name === 'get_interactive_elements' ||
+      name === 'get_ui_snapshot' ||
+      (name === 'take_screenshot' && args.mode === 'screen')
+    ) ||
     !['UI_UNAVAILABLE', 'TIMEOUT', 'VM_DISCONNECTED'].includes(String(code))
   )
     return {};
@@ -93,6 +97,7 @@ export function createMcpBridge(options: BridgeOptions): { server: Server; close
           'list_sessions',
           'get_router_info',
           'list_routes',
+          'get_interactive_elements',
           'get_ui_snapshot',
           'list_screenshot_targets',
           'get_browser_ws_message',

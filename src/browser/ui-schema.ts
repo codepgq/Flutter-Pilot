@@ -15,8 +15,25 @@ const common = {
   backend: z.literal('auto').optional(),
   timeoutMs: z.number().int().min(100).max(30000).optional(),
 };
+export const discoveryOptions = {
+  interactiveOnly: z.boolean().optional(),
+  detailed: z.boolean().optional(),
+  maxNodes: z.number().int().min(1).max(1000).optional(),
+};
+const direct = {
+  ...common,
+  selector: z.union([
+    webSelectorSchema,
+    z.object({ source: z.literal('web'), ref: z.string().regex(/^web:[a-f0-9-]+:\d+$/) }).strict(),
+  ]),
+};
 const selected = { ...common, selector: webSelectorSchema };
 export const webUiTools = {
+  get_interactive_elements: {
+    description:
+      'Web: discover visible controls on the explicit Page. Use the temporary selector for tap, enter_text or scroll.',
+    schema: z.object({ ...common, ...discoveryOptions, source: z.literal('web') }).strict(),
+  },
   get_ui_snapshot: {
     description: 'Web: read bounded DOM structure on an explicit Page; no stored refs.',
     schema: z
@@ -31,12 +48,12 @@ export const webUiTools = {
   tap: {
     description:
       'Web: real pointer click; disabled, obscured or ambiguous targets fail. Never force or replay.',
-    schema: z.object(selected).strict(),
+    schema: z.object(direct).strict(),
   },
   enter_text: {
     description: 'Web: fill the unique editable DOM control through browser input events.',
     schema: z
-      .object({ ...selected, text: z.string().max(16384), mode: z.enum(['replace', 'append']).optional() })
+      .object({ ...direct, text: z.string().max(16384), mode: z.enum(['replace', 'append']).optional() })
       .strict(),
   },
   press_key: {
@@ -56,7 +73,7 @@ export const webUiTools = {
     description: 'Web: wheel only the uniquely selected scrollable region; no fallback to the document.',
     schema: z
       .object({
-        ...selected,
+        ...direct,
         direction: z.enum(['up', 'down', 'left', 'right']).optional(),
         distance: z.number().min(1).max(2000).optional(),
         durationMs: z.number().int().min(40).max(10000).optional(),

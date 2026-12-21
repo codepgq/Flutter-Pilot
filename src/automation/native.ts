@@ -20,6 +20,7 @@ export type WebDriverRequest = (
 export interface NativeNode extends UiNode {
   xpath: string;
   packageName?: string;
+  supported?: string[];
 }
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
@@ -86,7 +87,20 @@ export function parseNativeSource(xml: string, snapshotId: string): NativeNode[]
         enabled = a.enabled !== 'false';
       const visible = a.visible !== 'false' && a.displayed !== 'false' && !!bounds && validRect(bounds);
       const secure = /SecureTextField|password/i.test(type) || a.password === 'true';
-      const editable = /EditText|TextField|TextView|SearchField/i.test(type);
+      const editable = /EditText|TextField|SearchField|XCUIElementTypeTextView/i.test(type);
+      const supported = [
+        ...(editable ||
+        a.clickable === 'true' ||
+        a.checkable === 'true' ||
+        /Button|Switch|CheckBox|RadioButton|Slider|Link|Cell|PickerWheel|SegmentedControl/.test(type)
+          ? ['tap']
+          : []),
+        ...(a['long-clickable'] === 'true' ? ['long_press'] : []),
+        ...(editable ? ['enter_text', 'edit_text'] : []),
+        ...(a.scrollable === 'true' || /ScrollView|Table$|CollectionView|RecyclerView/.test(type)
+          ? ['scroll']
+          : []),
+      ];
       const text = secure ? undefined : decode(a.text ?? a.value ?? a.label);
       const label = decode(a['content-desc'] ?? a.label ?? a.name);
       const actions = [
@@ -103,13 +117,20 @@ export function parseNativeSource(xml: string, snapshotId: string): NativeNode[]
         type,
         ...(text ? { text: text.slice(0, 1024) } : {}),
         ...(label && !secure ? { semantics: label.slice(0, 1024) } : {}),
-        accessibilityId: decode(a['content-desc'] ?? a.name),
+        accessibilityId: secure ? undefined : decode(a['content-desc'] ?? a.name),
         resourceId: decode(a['resource-id']),
         enabled,
         visible,
         actionable: enabled && visible,
         ...(bounds ? { bounds } : {}),
         actions,
+        supported,
+        ...(a.focused != null ? { focused: a.focused === 'true' } : {}),
+        ...(a.selected != null ? { selected: a.selected === 'true' } : {}),
+        ...(a.checkable === 'true' || /Switch|Checkbox/.test(type)
+          ? { checked: ['1', 'true'].includes(a.checked ?? a.value) }
+          : {}),
+        hint: secure ? undefined : decode(a.hint),
         ...(secure ? { obscured: true } : {}),
       });
       visit(item[tag] ?? [], xpath, ref, depth + 1);
@@ -537,4 +558,75 @@ export class NativeSession {
     this.snapshotId = '';
     if (id) await this.request('DELETE', `/session/${encodeURIComponent(id)}`).catch(() => undefined);
   }
+}
+
+export function nativeElements(
+  snapshot: { snapshotId: string; widgets: NativeNode[]; geometry: { rect: Rect } },
+  args: { maxNodes?: number; interactiveOnly?: boolean; detailed?: boolean },
+) {
+  const { rect } = snapshot.geometry;
+  const candidates = snapshot.widgets.filter((n) => {
+    const b = n.bounds;
+    return (
+      n.visible &&
+      b &&
+      b.x < rect.x + rect.width &&
+      b.y < rect.y + rect.height &&
+      b.x + b.width > rect.x &&
+      b.y + b.height > rect.y
+    );
+  });
+  const seen = new Set<string>();
+  const elements = [];
+  const childLabels = new Map<string, string>();
+  for (const child of candidates) {
+    if (!child.parentRef || child.obscured || child.supported?.length || childLabels.has(child.parentRef))
+      continue;
+    const text = child.semantics || child.text;
+    if (text) childLabels.set(child.parentRef, text);
+  }
+  for (const n of candidates) {
+    const actions = n.supported ?? [];
+    if (!actions.length && args.interactiveOnly !== false) continue;
+    const identity = JSON.stringify([n.bounds, actions]);
+    if (actions.length && seen.has(identity)) continue;
+    seen.add(identity);
+    const label = n.obscured
+      ? undefined
+      : n.semantics ||
+        n.hint ||
+        (!actions.includes('enter_text') ? n.text || childLabels.get(n.ref) : undefined) ||
+        n.resourceId ||
+        undefined;
+    elements.push({
+      ref: n.ref,
+      selector: { source: 'device', ref: n.ref },
+      type: n.type,
+      label,
+      actions,
+      enabled: n.enabled,
+      actionable:
+        n.actionable &&
+        !!actions.length &&
+        !!n.bounds &&
+        n.bounds.x + n.bounds.width / 2 >= rect.x &&
+        n.bounds.x + n.bounds.width / 2 < rect.x + rect.width &&
+        n.bounds.y + n.bounds.height / 2 >= rect.y &&
+        n.bounds.y + n.bounds.height / 2 < rect.y + rect.height,
+      checked: n.checked,
+      selected: n.selected,
+      focused: n.focused,
+      obscured: n.obscured,
+      ...(args.detailed ? { bounds: n.bounds, resourceId: n.resourceId } : {}),
+    });
+  }
+  const max = args.maxNodes ?? 200;
+  return {
+    ok: true,
+    source: 'device',
+    snapshotId: snapshot.snapshotId,
+    total: elements.length,
+    truncated: elements.length > max,
+    elements: elements.slice(0, max),
+  };
 }

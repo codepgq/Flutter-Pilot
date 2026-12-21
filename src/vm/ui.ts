@@ -39,6 +39,7 @@ const tools = new Set([
   'get_router_info',
   'list_routes',
   'navigate',
+  'get_interactive_elements',
   'get_ui_snapshot',
   'find_widget',
   'tap',
@@ -111,7 +112,10 @@ export class VmUiController {
       const invalid = this.validate(tool, args);
       if (invalid) return invalid;
       const cached = this.anchor;
-      const readOnly = tool === 'get_ui_snapshot' || (tool === 'take_screenshot' && args.mode === 'screen');
+      const readOnly =
+        tool === 'get_interactive_elements' ||
+        tool === 'get_ui_snapshot' ||
+        (tool === 'take_screenshot' && args.mode === 'screen');
       const invalidated = () => failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');
       let current = generation;
       try {

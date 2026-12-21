@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { webSelectorSchema } from '../browser/ui-schema';
+import { discoveryOptions, webSelectorSchema } from '../browser/ui-schema';
 import type { Selector } from './model';
 
 const key = z.union([z.string().min(1).max(512), z.number().int().safe()]);
@@ -185,6 +185,13 @@ export const automationMcpTools = {
   disconnect_device: {
     description: '释放本插件持有的设备自动化会话、触点、按键和设备租约；不终止目标 App。',
     schema: z.object(session).strict(),
+  },
+  get_interactive_elements: {
+    description:
+      '列出当前页面可交互元素、状态、支持动作和临时 selector。默认仅交互控件，interactiveOnly=false 包含静态内容，detailed=true 附带位置。页面变化后重新发现。',
+    schema: z
+      .object({ ...session, ...discoveryOptions, source: z.enum(['flutter', 'device']).optional() })
+      .strict(),
   },
   get_ui_snapshot: {
     description:

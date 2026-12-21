@@ -1,5 +1,10 @@
 # Flutter Pilot 项目记忆
 
+## 每个新功能的文档交付要求（2026-12-21）
+
+- 每次新增或调整功能，完工前全面核对并同步更新三处文档，不等发版。仓库侧检查 README、docs 下所有相关指南及示例。MCP 侧检查工具描述、同名 Prompt、任务场景 Prompt、初始化提示、capabilities、overview 和离线指南。宿主侧更新 resources/testing/docs/README.md、相关 example/ 与适用的 resources/memory/init.md，新增随包文件登记到 src/project.ts 的 ensureProjectDocs。
+- 说明入口、参数、调用顺序、适用范围、失败处理与升级影响。可执行示例用生产 schema 或编译器验证，回归离线 Prompt 和宿主初始化同步、差异备份。在 IMPLEMENTATION.md 记录验证与未验收范围。区分随包模板已更新和具体宿主已同步，发布时继续核对 VSIX 与安装内容。
+
 ## 测试报告统一模板（核心约束）
 
 - 所有新生成的 HTML 测试报告必须通过 `src/testing/debug-report.ts` 的 `renderReportPage` 使用已验收的新版模板。入口只适配数据；一键测试、工作台、测试中心、CLI、MCP、独立看板和 E2E 会话不得自建或回退旧模板。Flutter / Web、单例 / 批次、失败、取消、未执行和清理未确认均适用。
@@ -49,8 +54,8 @@
 
 ## 当前发布版本（2026-12-21）
 
-- 当前发布版本为 0.0.54，修复 Flutter 预检、热重启采集和 VM WebSocket 投递。0.0.53 将仓库文档收敛为当前使用入口，宿主手册补充一键测试和 `quick-test.json`。项目只有一个套件时可省略该文件，有两个或更多套件时必须指定 `suites`。0.0.52 新增 VM 接管、按需登录和逐例宿主夹具。Flutter 和 Web 独立批次报告按用例展示执行时间线。失败时可查看失败步骤、断言和已记录的等待诊断，复制脱敏日志。支持按关键词、状态和耗时筛选，分项耗时用独立横条展示。独立严格 Mock 支持按 connectionKey 定向推送，Flutter 报告合并连续相同截图并保留检查点。MCP 使用 recentIssues 记录会话内工具异常，跳过依赖失败项的检查，继续独立任务。Flutter 路由工具和 navigate 动作遵循守卫，严禁秘密参数进入路径。严格 Mock 的 reuse 需 residentReuse 和起点验证。Web 批次支持逐例独立 Context 和最多四路并发。独立回归在 Flutter VM 内等待稳定 Key 并派发点击，离线 UI 可验证起点后复用运行环境，严格 Mock 的常驻模式由宿主能力启用。业务套件支持合批，Flutter scroll 支持 offset 与 pageIndex 两种定位方式。工作台支持业务套件选择与测试计时。显式 Flutter 目标点击、输入和滚动前检查连续帧的控件位置，异步业务结果按具体状态验证。测试定义保存在 .flutter-pilot/tests/，SQLite 缓存可重建。宿主手册与示例同步至 .flutter-pilot/docs/。iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。侧栏普通启动独立于 Scene 初始化，旧配置由用户明确迁移。
-- 0.0.33 包含独立 Flutter 运行器、测试中心、截图与证据报告、运行时稳定性修复和工作台响应式布局优化。0.0.31 为 Web 启动器补充项目 Node.js 版本兼容性，0.0.32 修复 Web Scene 工作台错误分流，支持显式选择或创建托管 Page 执行。此前 0.0.30 中，Web 启动项的可选 `mockSceneId` 自动创建普通 Chrome HTTP Mock 专用入口，侧栏和工作台直接提供可打开/复制的地址，生命周期跟随 Web 启动。已有开发服务器可继续使用命令面板独立入口。原开发端口不受影响。Web 和 Flutter 启动项支持端口冲突恢复，工作台顶部与侧栏底部显示当前加载的插件版本。托管 Chromium 支持本机 HTTP 的声明式响应和 Context 内 JSON 状态。`bodyJson` 精确匹配和 `bodyRegex` 整值正则匹配覆盖托管 Chromium、Flutter Dio 和 HTTP 代理。MCP 提供 66 个工具和 74 个 Prompts，包含 4 个独立批次工具。验收记录见 `IMPLEMENTATION.md`。
+- 当前发布版本为 0.0.55，新增三通道 get_interactive_elements、临时引用及宿主示例。0.0.54 修复 Flutter 预检、热重启采集和 VM WebSocket 投递。0.0.53 将仓库文档收敛为当前使用入口，宿主手册补充一键测试和 `quick-test.json`。项目只有一个套件时可省略该文件，有两个或更多套件时必须指定 `suites`。0.0.52 新增 VM 接管、按需登录和逐例宿主夹具。Flutter 和 Web 独立批次报告按用例展示执行时间线。失败时可查看失败步骤、断言和已记录的等待诊断，复制脱敏日志。支持按关键词、状态和耗时筛选，分项耗时用独立横条展示。独立严格 Mock 支持按 connectionKey 定向推送，Flutter 报告合并连续相同截图并保留检查点。MCP 使用 recentIssues 记录会话内工具异常，跳过依赖失败项的检查，继续独立任务。Flutter 路由工具和 navigate 动作遵循守卫，严禁秘密参数进入路径。严格 Mock 的 reuse 需 residentReuse 和起点验证。Web 批次支持逐例独立 Context 和最多四路并发。独立回归在 Flutter VM 内等待稳定 Key 并派发点击，离线 UI 可验证起点后复用运行环境，严格 Mock 的常驻模式由宿主能力启用。业务套件支持合批，Flutter scroll 支持 offset 与 pageIndex 两种定位方式。工作台支持业务套件选择与测试计时。显式 Flutter 目标点击、输入和滚动前检查连续帧的控件位置，异步业务结果按具体状态验证。测试定义保存在 .flutter-pilot/tests/，SQLite 缓存可重建。宿主手册与示例同步至 .flutter-pilot/docs/。iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。侧栏普通启动独立于 Scene 初始化，旧配置由用户明确迁移。
+- 0.0.33 包含独立 Flutter 运行器、测试中心、截图与证据报告、运行时稳定性修复和工作台响应式布局优化。0.0.31 为 Web 启动器补充项目 Node.js 版本兼容性，0.0.32 修复 Web Scene 工作台错误分流，支持显式选择或创建托管 Page 执行。此前 0.0.30 中，Web 启动项的可选 `mockSceneId` 自动创建普通 Chrome HTTP Mock 专用入口，侧栏和工作台直接提供可打开/复制的地址，生命周期跟随 Web 启动。已有开发服务器可继续使用命令面板独立入口。原开发端口不受影响。Web 和 Flutter 启动项支持端口冲突恢复，工作台顶部与侧栏底部显示当前加载的插件版本。托管 Chromium 支持本机 HTTP 的声明式响应和 Context 内 JSON 状态。`bodyJson` 精确匹配和 `bodyRegex` 整值正则匹配覆盖托管 Chromium、Flutter Dio 和 HTTP 代理。MCP 提供 71 个工具和 79 个 Prompts，包含 4 个独立批次工具。验收记录见 `IMPLEMENTATION.md`。
 - 当前仓库自动生成的 `.flutter-pilot/` 是本地项目状态，保留但不提交、不进入 VSIX；可复用分发示例仍位于 `resources/`。
 
 ## Cursor MCP 适配（2026-11-14，0.0.21 已发布）

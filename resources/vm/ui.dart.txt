@@ -586,6 +586,99 @@
     }
     if (tool == 'screenshot_targets') return screenshotTargets();
     if (tool == 'take_screenshot') return takeScreenshot(args);
+    if (tool == 'get_interactive_elements') {
+      final all = tree();
+      final limit = args['maxNodes'] ?? 200;
+      state['snapshot'] = state['snapshot'] + 1;
+      final snapshotId = 'flutter:${__REF_SESSION__}:${state['snapshot']}';
+      state['refs'].clear();
+      final elements = <Map<String, dynamic>>[];
+      final owners = <Element>{};
+      var total = 0;
+      for (final e in all) {
+        final dynamic w = e.widget;
+        final type = w.runtimeType.toString();
+        // Text selection gestures belong to the editable field below them.
+        if (type == 'TextSelectionGestureDetector' && tree(e).any((child) => child.widget is EditableText)) continue;
+        final input = w is EditableText;
+        final scroll = w is Scrollable;
+        final toggle = ['Checkbox', 'Switch', 'Radio', 'CupertinoSwitch'].contains(type.split('<').first);
+        final control = input || scroll || toggle || interactive(e);
+        if (!control && (args['interactiveOnly'] != false || (w is! Text && semanticsFor(e) == null))) continue;
+        if (scroll) {
+          var internal = false;
+          e.visitAncestorElements((p) { internal = p.widget is EditableText; return !internal; });
+          if (internal) continue;
+        }
+        final box = boxFor(e);
+        if (box == null) continue;
+        final point = box.localToGlobal(box.size.center(Offset.zero));
+        if (!point.dx.isFinite || !point.dy.isFinite || !hit(e, box, point)) continue;
+        var nested = false;
+        e.visitAncestorElements((p) {
+          if (owners.contains(p) && (boxFor(p)?.size == box.size || p.widget.runtimeType.toString().endsWith('Button'))) nested = true;
+          return !nested;
+        });
+        if (nested && !input && !scroll) continue;
+        if (control) owners.add(e);
+        if (total++ >= limit) continue;
+        final info = describe(e, settleOnly: true);
+        final actions = <String>[];
+        if (input) {
+          actions.addAll(['tap', 'enter_text', 'edit_text']);
+        } else if (scroll) {
+          actions.add('scroll');
+        } else if (control) {
+          if (toggle || tapInteractive(e)) actions.add('tap');
+          try { if (w.onLongPress != null) actions.add('long_press'); } catch (_) {}
+          try { if (w.onDoubleTap != null) actions.add('double_tap'); } catch (_) {}
+          try { if (w.onPanUpdate != null) actions.add('drag'); } catch (_) {}
+          try { if (w.onScaleUpdate != null) actions.addAll(['pinch','rotate_gesture']); } catch (_) {}
+        }
+        String? label = semanticsFor(e);
+        dynamic key = keyData(w.key);
+        bool? checked, selected;
+        try { if (w.selected is bool) selected = w.selected; } catch (_) {}
+        if (toggle) {
+          try { checked = type.startsWith('Radio') ? w.value == w.groupValue : w.value; } catch (_) {}
+          try { if (w.onChanged == null) info['enabled'] = false; } catch (_) {}
+        }
+        try { label ??= w.tooltip as String?; } catch (_) {}
+        if (input) {
+          e.visitAncestorElements((p) {
+            final dynamic parent = p.widget;
+            if (parent.runtimeType.toString() == 'TextField') {
+              key ??= keyData(parent.key);
+              try { label ??= parent.decoration?.labelText ?? parent.decoration?.hintText; } catch (_) {}
+              if (!enabled(p)) info['enabled'] = false;
+              return false;
+            }
+            return true;
+          });
+        } else if (!scroll) {
+          for (final child in tree(e).take(80)) {
+            if (child.widget is EditableText) break;
+            label ??= semanticsFor(child) ?? (child.widget is Text ? textFor(child) : null);
+            if (label != null) break;
+          }
+        }
+        final ref = '$snapshotId:${elements.length}';
+        state['refs'][ref] = {'element': e, 'widget': w, 'bounds': info['bounds'], 'text': textFor(e)};
+        elements.add({
+          'ref': ref, 'selector': {'source':'flutter','ref':ref}, 'type':type,
+          if (key != null) 'key': key['value'],
+          if (label != null) 'label': label!.length > 256 ? label!.substring(0,256) : label,
+          'actions': actions, 'enabled': info['enabled'],
+          'actionable': actions.isNotEmpty && info['enabled'] == true && info['actionable'] == true,
+          if (input) 'focused': w.focusNode.hasFocus,
+          if (input && w.obscureText == true) 'obscured': true,
+          if (checked != null) 'checked': checked,
+          if (selected != null) 'selected': selected,
+          if (args['detailed'] == true) 'bounds': info['bounds'],
+        });
+      }
+      return {'ok':true,'source':'flutter','snapshotId':snapshotId,'total':total,'truncated':total > limit || all.length >= 10000,'elements':elements};
+    }
     if (tool == 'get_ui_snapshot' || tool == 'inspect_key_issues') {
       final all = tree();
       final limit = args['limit'] ?? args['maxNodes'] ?? 200;

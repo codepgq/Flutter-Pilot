@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseTool } from '../src/mcp/tools';
 import { ensureProjectDocs, openProjectBinding } from '../src/project';
 import { TestStore } from '../src/testing/store';
 import { readDebugProject, debugSelection } from '../src/testing/debug-runner';
@@ -177,6 +178,17 @@ describe('project-local identity and configuration', () => {
     const guide = await readFile(join(directory, 'docs/README.md'), 'utf8');
     for (const [, path] of guide.matchAll(/\]\((example\/[^)]+)\)/g))
       expect((await lstat(join(directory, 'docs', path))).isFile()).toBe(true);
+    expect(guide).toContain('get_interactive_elements');
+    const examples = await json(join(sample, 'interactive-elements.json'));
+    expect(examples.map((item: { tool: string }) => item.tool)).toEqual([
+      'get_interactive_elements',
+      'tap',
+      'get_interactive_elements',
+      'scroll',
+      'get_interactive_elements',
+      'enter_text',
+    ]);
+    for (const item of examples) parseTool(item.tool, item.arguments);
     const snippets = [...guide.matchAll(/```json\n([\s\S]*?)\n```/g)].map((match) => JSON.parse(match[1]));
     const mapping = snippets.find((item) => item.file);
     const minimal = snippets.find((item) => item.testVersion);

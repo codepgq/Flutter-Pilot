@@ -32,6 +32,8 @@ alwaysApply: true
 
 ## 页面与交互
 
+首次探索可用 `get_interactive_elements` 读取可交互元素，按 `actions` 和 `actionable` 选择目标。只记录已验证的稳定定位信息，临时 ref 不写入记忆或 Scene。
+
 稳定 Key 约定、页面前提、键盘与权限注意事项。
 
 ## 网络与 Mock

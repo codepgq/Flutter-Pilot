@@ -122,6 +122,7 @@ export const automationTools = new Set([
   'get_router_info',
   'list_routes',
   'navigate',
+  'get_interactive_elements',
   'get_ui_snapshot',
   'find_widget',
   'tap',

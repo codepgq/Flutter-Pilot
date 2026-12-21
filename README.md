@@ -1,5 +1,7 @@
 # Flutter Pilot
 
+**0.0.55 · 页面元素发现**　用 `get_interactive_elements` 列出 Flutter、原生设备和托管 Web 页面的交互控件。确认目标后可直接点击、输入或滚动，无需提前配置 Key。
+
 **0.0.54 · Flutter 预检与 VM WebSocket 投递修复**　Flutter 启动时忽略不完整的 `GIT_CONFIG_*` 配置，预检和热重启失败时显示具体原因。普通 VM 测试可用 `events[].outboundContains` 匹配主流程内唯一在线连接的出站原文；握手 URL 未知时，投递成功后记录事件 URL，已知时仍须一致。无需迁移 Scene 或用例。
 
 **0.0.52 · VM 接管与按需登录**　普通 Flutter Debug 入口支持 `vm_mock` + `after_attach`。启动流量可能访问真实网络，要求首请求隔离时请使用 `strict_mock`。套件可按身份执行登录，或逐例准备和释放宿主夹具。WS 推送可按本轮 outbound 文本定位唯一连接。
@@ -18,7 +20,7 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 - 当前仓库文档索引：[docs/README.md](docs/README.md)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.54`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.50` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.55`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.55` 对应的源码。
 
 调试时如果 Flutter 快照或截图失败，Agent 可通过 `list_sessions` 的 `recentIssues` 回看异常，继续核对网络等独立项目。MCP 独立批次默认在可恢复错误且清理完成后继续下一例。[查看调试策略](docs/mcp.md)。
 
@@ -90,8 +92,8 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.54.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.54.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.55.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.55.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -106,7 +108,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.54.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.55.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 
@@ -275,6 +277,10 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 启动配置示例、证书与支持矩阵见 [Web 使用指南](docs/web-runtime.md)。
 
 ## MCP 与编码 Agent
+
+想知道当前页面有哪些按钮、输入框或滚动区域，可以直接让 Agent “列出当前页面可交互元素，先不要操作”。`get_interactive_elements` 支持 Flutter、已绑定的原生设备和托管 Web 页面。确认目标后可把返回的 `selector` 直接交给 `tap`、`enter_text` 或 `scroll`。重复流程优先复用 Scene action。
+
+参阅 [元素发现与操作](docs/mcp.md#发现当前页面可交互元素)、[移动端定位](docs/mobile-automation.md) 和 [Web 操作](docs/web-runtime.md#操作与测试)。
 
 在受信任工作区打开工作台 **MCP**，开启服务，选择 Cursor、Claude Code CLI、Codex CLI 或 Codex App，并对当前项目执行 **一键适配**。服务名 `flutter-pilot`，使用 MCP stdio；在客户端确认已加载配置，不把 VM 认证地址或本机连接文件提交到 Git。
 

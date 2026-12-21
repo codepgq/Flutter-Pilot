@@ -10,6 +10,7 @@
 
 ## 开始工作
 
+- 每次新增或调整功能，交付前按 `.harness/momory/PROJECT.md` 的“每个新功能的文档交付要求”全面核对并同步更新仓库文档、MCP 提示词与离线指南、宿主手册与示例，验证示例和宿主同步，不等发版。
 - Scene、UI 操作和 MCP 任务先读 [Scene 说明](docs/scene.md)，再按需读 [MCP](docs/mcp.md) 和 [测试](docs/testing.md)。优先复用已有 Scene action。
 - 当前决策保存在 `.harness/momory/PROJECT.md`，实现与失败经验分别在同目录的 `IMPLEMENTATION.md`、`FAILURES.md`。保留现有目录名；历史章节的旧 Workflow 配置格式以最新 Scene 约束为准。
 - 用户说“发布一个新版本”时，按项目 memory 的“默认发布流程”完成提交、插件版本更新、新 tag、远端推送和 Cursor 安装，并记录验证结果。

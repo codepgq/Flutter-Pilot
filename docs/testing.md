@@ -12,6 +12,8 @@ Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输�
 
 打开工作台「测试 → 单条调试 → 使用手册」，或直接阅读宿主的 `.flutter-pilot/docs/README.md`。[使用手册](../resources/testing/docs/README.md) 以帮助页为例，介绍 Scene、HTTP 和 WebSocket Mock、UI 操作、断言、批次与报告。配套文件在宿主的 `.flutter-pilot/docs/example/`。项目初始化、打开手册和独立测试中心启动时同步随包内容，替换前将差异文件备份到 `docs/backups/<批次 ID>/`。将用例副本放入正式目录、替换实际 Scene ID 与 Flutter Key 并登记后，再刷新验证。SQLite 缓存由测试中心维护。
 
+编写 UI 断言前可用 `get_interactive_elements` 探索当前页面，参阅[三通道调用示例](../resources/testing/docs/example/interactive-elements.json)。返回的临时引用仅在当前交互中使用。测试定义和 Scene 使用已验证的稳定选择器，操作后仍需核验 UI 及本轮网络证据。
+
 在 Flutter Pilot 仓库构建后执行 `node dist/pilot-debug.mjs save-test --project DIR --file FILE`。FILE 指向完整单条用例副本。首次创建默认 v2，v3 新库加 `--test-version 3`。修改已有用例须附 `--revision HASH`，指纹从 CLI list、MCP list_tests 或上次保存结果取得。对应 MCP 工具为 `save_test`。独立测试中心表单、CLI 和 MCP 更新同 ID 的单条用例时共用项目写锁、版本校验和文件原子替换。遇到 EDIT_CONFLICT 先重读合并。
 
 ## 示例：把空列表复现变成回归用例

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.55 — 页面交互元素发现（2026-12-21）
+
+- 新增 `get_interactive_elements`，支持 Flutter、已绑定原生设备和托管 Web 主文档。可按状态与支持动作选择控件，复用临时 selector 执行点击、输入或滚动。界面变化后重新发现，已有 Scene 无需迁移。
+- 更新 MCP 离线提示词、项目指南与宿主手册，新增三通道调用示例。
+
 ## 0.0.54 — Flutter 预检与 VM WebSocket 投递修复（2026-12-21）
 
 Flutter 启动时忽略不完整的 `GIT_CONFIG_*` 配置，预检和热重启失败时显示具体原因。普通 VM 测试可用 `events[].outboundContains` 匹配主流程内唯一在线连接的出站原文；握手 URL 未知时，投递成功后记录事件 URL，已知时仍须一致。无需迁移 Scene 或用例。

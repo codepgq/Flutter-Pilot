@@ -139,6 +139,24 @@ Mock 让客户端在指定条件下收到预设响应。可以测试空列表、
 
 ## 编写 UI 操作
 
+### 查看当前页面可操作的控件
+
+从 0.0.55 起可用。升级后重新加载插件并刷新 MCP 客户端工具列表。
+
+先查已有 Scene action。只想了解页面时，可以告诉 Agent “列出当前页面可交互元素，不要点击”。从 `list_sessions` 选定项目，参考[三通道 MCP 调用示例](example/interactive-elements.json)。示例是独立请求，按当前环境选一条发现请求，替换会话、目标和页面 ID。不要把示例导入 Scene。
+
+| 通道 | 前提与范围 |
+| --- | --- |
+| `flutter`（默认） | 已运行的 Debug App，无需 Appium。检查当前挂载控件，未加载的列表项需先滚动。 |
+| `device` | 已绑定的原生设备，可查看系统弹窗。XML 和窗口范围只能估计可操作性，不能确认遮挡。 |
+| `web` | 用 `list_browser_pages` 固定同一 Page 的 target。发现覆盖主文档，iframe 内使用稳定选择器和 frame.testId。 |
+
+1. 调用 `get_interactive_elements`。默认只列交互候选，包含禁用控件。需要静态内容时传 `interactiveOnly:false`，查看位置传 `detailed:true`。默认最多返回 200 项，`truncated:true` 时可将 `maxNodes` 增至 1000。
+2. 在 `elements` 中按类型、标签和状态识别目标，确认 `enabled` 和 `actionable` 为真且 `actions` 包含所需动作。获得操作授权后，把该项的整个 `selector` 替换进示例操作请求，保留会话和 target。可以直接点击、输入或滚动。密码内容不会出现在发现结果中。
+3. 核对操作后的页面和业务结果。页面变化或返回 `STALE_REFERENCE` 时重新发现，不自动重放。临时引用不能写入 Scene、测试或长期记忆。已有稳定 Key 和 Web 选择器无需迁移。
+
+### 保存可复用操作
+
 ### 给真实控件设置 Key
 
 先找已有操作和 Key。需要新增时，将 Key 设在实际接收点击的按钮、唯一可编辑的输入框或需要断言的内容上。以下两段是分别放在首页和帮助页的 Flutter 控件片段。`openHelp` 是项目的导航回调，`title` 来自页面数据。
@@ -418,6 +436,7 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 | 找到正确的目标和定义 | `list_sessions` → `get_network_status` → `list_scenes` → `list_scene_actions`                 |
 | 修改或关闭 Mock      | 保存 Scene 文件 → `reload_rules` → `activate_scene`，结束时用 `deactivate_scene` 或恢复原场景 |
 | 查本轮 HTTP 或 WS    | `get_requests` → `get_request`，或 `get_ws_connections` → `get_ws_messages`                   |
+| 探索当前页面         | `get_interactive_elements` → 按返回的 `actions` 选择工具并传入 `selector` |
 | 执行已有操作         | `run_scene_action` → `get_scene_action_run`，需要停止时 `cancel_scene_action_run`             |
 | 调试当前 App 的用例  | `list_tests` → `run_test` → `get_test_run`，需要停止时 `cancel_test_run`                      |
 | 独立套件             | `list_debug_tests` → `run_debug_suite` → `get_debug_batch`                                    |

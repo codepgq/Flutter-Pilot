@@ -1,0 +1,71 @@
+[
+  {
+    "tool": "get_interactive_elements",
+    "arguments": {
+      "sessionId": "demo",
+      "source": "flutter",
+      "detailed": true,
+      "maxNodes": 200
+    }
+  },
+  {
+    "tool": "tap",
+    "arguments": {
+      "sessionId": "demo",
+      "selector": {
+        "source": "flutter",
+        "ref": "flutter:00000000-0000-4000-8000-000000000000:0"
+      }
+    }
+  },
+  {
+    "tool": "get_interactive_elements",
+    "arguments": {
+      "sessionId": "demo",
+      "source": "device",
+      "detailed": true,
+      "maxNodes": 200
+    }
+  },
+  {
+    "tool": "scroll",
+    "arguments": {
+      "sessionId": "demo",
+      "selector": {
+        "source": "device",
+        "ref": "device:00000000-0000-4000-8000-000000000000:0"
+      },
+      "direction": "down"
+    }
+  },
+  {
+    "tool": "get_interactive_elements",
+    "arguments": {
+      "sessionId": "demo",
+      "target": {
+        "runtimeId": "browser",
+        "generation": 1,
+        "pageId": "page"
+      },
+      "source": "web",
+      "detailed": true,
+      "maxNodes": 200
+    }
+  },
+  {
+    "tool": "enter_text",
+    "arguments": {
+      "sessionId": "demo",
+      "target": {
+        "runtimeId": "browser",
+        "generation": 1,
+        "pageId": "page"
+      },
+      "selector": {
+        "source": "web",
+        "ref": "web:00000000-0000-4000-8000-000000000000:0"
+      },
+      "text": "demo"
+    }
+  }
+]

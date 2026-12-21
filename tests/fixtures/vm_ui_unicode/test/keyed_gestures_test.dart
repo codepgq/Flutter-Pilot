@@ -9,6 +9,73 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_pilot_unicode_regression/runtime.dart';
 
 void main() {
+  testWidgets(
+    'discovery returns actionable unkeyed controls and safe input metadata',
+    (tester) async {
+      final fixture = GestureFixture(tester);
+      var taps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                ElevatedButton(
+                  onPressed: () => taps++,
+                  child: const Text('Save'),
+                ),
+                const ElevatedButton(onPressed: null, child: Text('Disabled')),
+                TextField(
+                  controller: TextEditingController(text: 'private123'),
+                  obscureText: true,
+                  decoration: const InputDecoration(hintText: 'Password'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final result = await fixture.invoke('get_interactive_elements');
+      expect(result['ok'], true, reason: result.toString());
+      expect(result.toString(), isNot(contains('private123')));
+      final elements = result['elements'] as List;
+      expect(
+        elements,
+        hasLength(3),
+        reason: elements.map((e) => e["type"]).join(", "),
+      );
+      final button = elements.singleWhere((e) => e['label'] == 'Save');
+      expect(
+        elements.any((e) => e['label'] == 'Disabled' && e['enabled'] == false),
+        true,
+      );
+      expect(
+        elements.any((e) => e['obscured'] == true && e['label'] == 'Password'),
+        true,
+      );
+      final args = {'selector': button['selector']};
+      expect((await fixture.invoke('tap', args: args))['ok'], true);
+      expect(taps, 1);
+      final refreshed = await fixture.invoke('get_interactive_elements');
+      final input = (refreshed['elements'] as List).singleWhere(
+        (item) => item['obscured'] == true,
+      );
+      final entered = await fixture.invoke(
+        'enter_text',
+        args: {'selector': input['selector'], 'text': 'updated'},
+      );
+      expect(entered['ok'], true, reason: entered.toString());
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        'updated',
+      );
+      expect(
+        (await fixture.invoke('tap', args: args))['code'],
+        'STALE_REFERENCE',
+      );
+      await fixture.dispose();
+    },
+  );
   for (final callback in ['down', 'up']) {
     testWidgets('keyed siblings preserve their coordinates for onTap$callback', (
       tester,

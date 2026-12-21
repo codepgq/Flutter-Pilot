@@ -1,5 +1,11 @@
 # 实现与验证结论
 
+## 0.0.55 发布验收（2026-12-21）
+
+- 先按用户要求将 origin/codex/zero-intrusion-vm 快进到 main 并推送，核实两个远端引用均为 3dd9e3f。基于此版本整合三通道页面元素发现，保留 0.0.54 的 VM 修复与合并后的 Scene 文档。
+- 类型、格式、构建、76 文件 1090 项 Vitest、124 项 Playwright 通过。安装后复验 89 项项目初始化与 MCP 测试，包含宿主手册、示例同步、备份和生产参数校验。
+- Cursor CLI 强制安装 VSIX，核对 85 个扩展文件，清单忽略安装元数据。已安装 MCP 空 registry 返回 0.0.55、71 工具、79 Prompt、6 资源，验证新工具与同名、capabilities、flutter_ui 提示词。未重载活动窗口。原生仅 XML 夹具，未实机验收。main 与附注标签 v0.0.55 的远端核验见 artifacts/v0.0.55-install-report.json。
+
 ## 0.0.54 发布验收（2026-12-21）
 
 - 修复 Flutter 预检、热重启采集和普通 VM WS 投递。首轮 VM 会话测试替身缺少 resume，补齐暂停、恢复方法及断言后全量复验通过：Vitest 75 文件 1086 项、Playwright 124 项、类型、格式、构建与打包。项目初始化夹具覆盖示例校验、手册同步和差异备份。
@@ -801,3 +807,14 @@ main 快进合入 333a5f1、6cd79c6。类型、格式、构建、Vitest 1068 项
 ## 0.0.52 VM 接管与按需登录（2026-12-18）
 
 显式 after_attach、逐例登录及宿主夹具。拒绝重复登录命中、例内重启及非 UI isolate 的夹具。类型、格式、构建、1080 项 Vitest 和 124 项工作台测试通过；宿主初始化夹具验证示例、同步和差异备份。Cursor 已安装，构建和随包手册一致，使用空 registry 验证离线 MCP（70 工具、78 提示词）。未跑真机业务登录。分支 codex/zero-intrusion-vm 与附注标签 v0.0.52 的远端核验结果见 artifacts/v0.0.52-install-report.json。
+
+## MCP 交互元素发现（2026-12-21，未发布）
+
+- get_interactive_elements 默认只列交互候选，支持 flutter、device、web。用本次返回的 selector 和原 target 操作，临时引用不存入 Scene。Web 限主文档，引用绑定 Page 和 DOM 节点，支持 tap、enter_text、scroll。
+- Flutter 注入模板夹具验证无 Key 点击、禁用、输入脱敏、去重、引用更新和输入。Chromium 验证点击、输入及替换拒绝。原生仅 Android/iOS XML 夹具，未实机确认遮挡和输入。
+- typecheck、build、format:check 通过。首次全量 1073 通过，最终全量 1072 通过，local-browser-mock 请求体用例 ECONNRESET，单独复跑该文件 4/4 通过。未安装或重载 IDE。
+
+### 交互元素发现文档同步（2026-12-21）
+
+- 同步仓库 README、MCP、移动端、Web、Scene 编写与操作格式、测试指南，补齐离线 Prompt、工具导航和宿主手册。三通道调用示例随 ensureProjectDocs 同步到宿主 docs/example/interactive-elements.json。新功能完工前同步三类文档的约定已写入 PROJECT.md 和 AGENTS.md。
+- project、mcp-guide、testcase-protocol 共 68 项通过，覆盖临时宿主初始化、差异备份、示例生产参数校验和离线发现。类型检查、构建、格式检查通过。vsce ls 确认手册、示例和初始化模板在打包清单内。未发布或改写现有业务项目。

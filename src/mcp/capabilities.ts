@@ -57,6 +57,7 @@ export const capabilityRoutes = [
       'get_ws_messages',
       'send_ws_message',
       'inject_ws_message',
+      'get_interactive_elements',
       'get_ui_snapshot',
       'find_widget',
       'tap',
@@ -73,7 +74,7 @@ export const capabilityRoutes = [
     prompt: 'create_browser_context',
     topics: ['overview', 'http'],
     workflow:
-      '先查阅 overview.browserRuntime；显式准备私有依赖，再创建 Context。固定 target 和 pageId，激活 HTTP 规则后首次导航。Web selector 使用 source:web 与 testId 或 role/name，可指定 frame.testId；截图 source:web、mode:screen/full_page。已有动作继续使用 Scene v2 和 run_scene_action，保持当前 Mock；不支持设备手势和 hide_keyboard，整条运行预检拒绝。',
+      '先查阅 overview.browserRuntime；显式准备私有依赖，再创建 Context。固定 target 和 pageId，激活 HTTP 规则后首次导航。主文档探索用 get_interactive_elements，稳定 Web selector 使用 source:web 与 testId 或 role/name，可指定 frame.testId；截图 source:web、mode:screen/full_page。已有动作继续使用 Scene v2 和 run_scene_action，保持当前 Mock；不支持设备手势和 hide_keyboard，整条运行预检拒绝。',
   },
   {
     id: 'screenshot',
@@ -139,6 +140,7 @@ export const capabilityRoutes = [
     id: 'ui',
     title: 'Widget 定位、交互与 Key 诊断',
     requests: [
+      '列出当前页面可交互元素',
       '找控件',
       '点击按钮',
       '滚动列表',
@@ -150,6 +152,7 @@ export const capabilityRoutes = [
       '检查 Key',
     ],
     tools: [
+      'get_interactive_elements',
       'get_ui_snapshot',
       'find_widget',
       'tap',
@@ -168,7 +171,7 @@ export const capabilityRoutes = [
     topics: ['ui'],
     workflow:
       instantPositionGuide +
-      '重复流程先复用已有 Scene action；缺少操作或定位失效时才读取结构、确认真实稳定 Key。backend=flutter 可独立使用 VM；按实际指针交互，禁用或遮挡不绕过。等待失败先读 diagnostics 的实际选择器与最后状态。',
+      '探索当前页面用 get_interactive_elements，按 actions 和 actionable 选择，直接传返回的 selector。重复流程先复用已有 Scene action；缺少操作或定位失效时才读取结构、确认真实稳定 Key。backend=flutter 可独立使用 VM；按实际指针交互，禁用或遮挡不绕过。等待失败先读 diagnostics 的实际选择器与最后状态。',
   },
   {
     id: 'text',

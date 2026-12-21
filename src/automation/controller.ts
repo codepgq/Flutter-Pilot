@@ -5,7 +5,7 @@ import { performance } from 'node:perf_hooks';
 import type { UiResult } from '../vm/ui';
 import { executeMcpScreenshot } from '../screenshot';
 import { AutomationRuntime } from './runtime';
-import { NativeSession, WebDriverClient, validRect, type NativeNode } from './native';
+import { nativeElements, NativeSession, WebDriverClient, validRect, type NativeNode } from './native';
 import { DeviceLease } from './lease';
 import { buildGesture, type PointerTrack } from './gestures';
 import {
@@ -1256,6 +1256,10 @@ export class AutomationController {
     }
     if (tool === 'connect_device') return this.connect(args, signal);
     if (tool === 'disconnect_device') return this.disconnect();
+    if (tool === 'get_interactive_elements') {
+      if (args.source !== 'device') return this.vm(tool, args);
+      return nativeElements(await this.device().snapshot(signal), args);
+    }
     if (tool === 'get_ui_snapshot') {
       if (args.source !== 'device') return this.vm(tool, args);
       const snapshot = await this.device().snapshot(signal);

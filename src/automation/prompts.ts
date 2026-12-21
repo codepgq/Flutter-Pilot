@@ -56,6 +56,14 @@ function preparation(name: string): readonly string[] {
       return [
         '仅释放本插件持有的设备会话与租约，确认断开结果；不终止 App、不重新连接、不执行界面验证或自动重试。',
       ];
+    case 'get_interactive_elements':
+      return [
+        '只列元素时读取后停止。默认列交互候选，含禁用项。interactiveOnly:false 可补充静态内容，detailed:true 返回 bounds。检查 truncated，maxNodes 默认 200，最大 1000。原生 XML 无法确认遮挡。Web 只发现主文档，iframe 内使用稳定 frame 选择器。',
+        '在 elements 中按标签和状态确认目标。已授权操作才传整项 selector，保持原 sessionId 和 target。STALE_REFERENCE 时重新发现，临时 ref 不写入 Scene 或测试。',
+        '只读发现当前可交互元素。Flutter 默认无需 Appium，device 需已绑定，web 需固定 Page target。按 actions 和 actionable 选择，用返回的 selector 调用 tap、enter_text 或 scroll。界面变化后重新发现，不自动重放，不持久化 ref。',
+        readRecoveryGuide,
+        debugProgressGuide,
+      ];
     case 'get_ui_snapshot':
       return [
         readRecoveryGuide,
@@ -98,7 +106,7 @@ export const automationPromptPlans = Object.fromEntries(
         'Flutter 工具可显式传 target:{runtimeId,generation} 固定运行代次；target 从 list_sessions.runtimeTargets 获取。proxy 目标不支持 UI/Scene action/Test，不会回退 Flutter；旧 sessionId 调用保持兼容。',
         ...(Object.hasOwn(webUiTools, name)
           ? [
-              '托管 Web 页面先 list_browser_pages 明确 target:{runtimeId,generation,pageId}，查阅 overview.browserRuntime。DOM 选择器显式 source:web，使用 testId 或 role/name，可加 frame:{testId}；不混用 Flutter 字段，不回退坐标或 force 点击。网页截图使用 source:web、mode:screen/full_page；网页 press_key 发送浏览器按键，不支持设备 hide_keyboard。以下 Flutter/设备说明只适用于相应目标。',
+              '托管 Web 页面先 list_browser_pages 明确 target:{runtimeId,generation,pageId}，查阅 overview.browserRuntime。临时操作可将 get_interactive_elements 的 selector 原样传给 tap、enter_text、scroll。稳定 DOM 选择器显式 source:web，使用 testId 或 role/name，可加 frame:{testId}；不混用 Flutter 字段，不回退坐标或 force 点击。网页截图使用 source:web、mode:screen/full_page；网页 press_key 发送浏览器按键，不支持设备 hide_keyboard。以下 Flutter/设备说明只适用于相应目标。',
             ]
           : []),
         tool.description,
@@ -147,6 +155,16 @@ export function automationGuide() {
       '首次准备才下载；私有 Appium 与驱动固定版本，状态查询不安装。iOS 真机需已签名 WDA。',
     ],
     discovery: [
+      { tool: 'get_interactive_elements', arguments: { sessionId, source: 'flutter' } },
+      { tool: 'get_interactive_elements', arguments: { sessionId, source: 'device', detailed: true } },
+      {
+        tool: 'get_interactive_elements',
+        arguments: {
+          sessionId,
+          source: 'web',
+          target: { runtimeId: 'browser', generation: 1, pageId: 'page' },
+        },
+      },
       { tool: 'get_router_info', arguments: { sessionId } },
       { tool: 'list_routes', arguments: { sessionId } },
       { tool: 'navigate', arguments: { sessionId, path: '/orders/42', router: 'auto' } },

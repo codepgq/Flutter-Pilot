@@ -57,7 +57,7 @@ export const capabilityPromptTemplates = {
       '编写与归档 Scene actions：真实 Widget Key targets、输入/点击/等待/滚动/收键盘、参数脱敏、公共操作 call 复用、预检及 Test Case v2。',
     topics: ['workflow', 'ui', 'http'],
     steps: [
-      '先 list_scenes / list_scene_actions 检查已有操作与公共核心，只有没有合适操作、Key 失效或起点不符才 get_ui_snapshot / find_widget 探索。结合业务项目规范与源码确认真实稳定 ValueKey<String/int>；缺 Key 且任务允许改源码时补 Key，经 hot_reload 后复验唯一、可见、启用和实际交互区域，不直接调用业务回调。',
+      '先 list_scenes / list_scene_actions 检查已有操作与公共核心，只有没有合适操作、Key 失效或起点不符才用 get_interactive_elements 获取可操作 selector，或用 get_ui_snapshot / find_widget 探索。结合业务项目规范与源码确认真实稳定 ValueKey<String/int>；缺 Key 且任务允许改源码时补 Key，经 hot_reload 后复验唯一、可见、启用和实际交互区域，不直接调用业务回调。',
       '用 get_network_status 的 files.scenes 找到唯一运行配置 .flutter-pilot/scenes/index.json，根清单保持 version:2，增量编辑并保留其他场景与规则。Scene 可只含 Mock、操作、targets，或同时包含这些能力；不创建/读取 workflows.json。每个 action 包含 id、name、可选 description/inputs 和 steps，说明起点、账号要求、所需 Mock 及终点。',
       'Scene 的 targets 保存稳定选择器，例如 "emailInput":{"source":"flutter","key":"emailEntry.input"}；steps[].target="emailInput" 是别名。执行器自动按真实 Widget Key 匹配当前挂载控件，每步重新定位，不缓存页面对象，不保存临时 ref/坐标，也不在 Key 失败时静默换文字定位。',
       instantPositionGuide +

@@ -20,6 +20,23 @@ import { readFile } from 'node:fs/promises';
 import { validateScenePackage } from '../src/scenes';
 
 describe('Agent usage guide contracts', () => {
+  it('routes interactive discovery through offline prompts and guides', () => {
+    for (const name of [
+      'get_interactive_elements',
+      'flutter_ui',
+      'capabilities',
+      'tap',
+      'enter_text',
+      'scroll',
+    ]) {
+      const text = getMcpPrompt(name).messages[0].content.text;
+      expect(text).toContain('get_interactive_elements');
+      if (name === 'get_interactive_elements' || name === 'flutter_ui')
+        expect(text).toContain('STALE_REFERENCE');
+    }
+    for (const topic of ['overview', 'ui'] as const)
+      expect(JSON.stringify(getUsageGuide(topic))).toContain('get_interactive_elements');
+  });
   it('routes partial UI failures to independent checks without promoting them to a pass', () => {
     for (const text of [
       agentInstructions,
@@ -512,7 +529,7 @@ describe('Agent usage guide contracts', () => {
       expect(run).toContain(requirement);
     const ui = getMcpPrompt('flutter_ui').messages[0].content.text;
     expect(ui).toContain('先 list_scenes / list_scene_actions');
-    expect(ui).toContain('选择器失效或结果异常时才 get_ui_snapshot');
+    expect(ui).toContain('选择器失效或结果异常时才用 get_interactive_elements');
     expect(ui).toContain('hide_keyboard');
   });
 
