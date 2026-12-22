@@ -29,6 +29,7 @@ export interface LauncherSession {
   folder: string;
   name: string;
   recording: boolean;
+  busy?: boolean;
   mode: 'vm' | 'proxy';
   connection: string;
   quick?: QuickState;
@@ -50,6 +51,7 @@ export function launcherSessionFrom(input: {
   folder: string;
   name: string;
   recording: boolean;
+  busy?: boolean;
   mode: 'vm' | 'proxy';
   connection: string;
   quick?: QuickState;
@@ -60,6 +62,7 @@ export function launcherSessionFrom(input: {
     folder: input.folder,
     name: input.name,
     recording: input.recording,
+    busy: input.busy,
     mode: input.mode,
     connection: input.connection,
     quick: input.quick,
@@ -99,6 +102,7 @@ export interface LauncherActions {
   start: (folder: string, profileId: string) => Promise<void>;
   restart: (folder: string, profileId: string, conflictId: string) => Promise<void>;
   stop: (folder: string) => Promise<void>;
+  refreshProject: (folder: string) => Promise<void>;
   reload: (folder: string) => Promise<void>;
   edit: (folder: string) => Promise<void>;
   openMock: (folder: string) => Promise<void>;
@@ -163,6 +167,7 @@ export class LauncherView implements vscode.WebviewViewProvider {
       else if (command.action === 'launch.restart' && command.conflictId)
         await this.actions.restart(requireFolder(command), requireProfile(command), command.conflictId);
       else if (command.action === 'launch.stop') await this.actions.stop(requireFolder(command));
+      else if (command.action === 'project.reload') await this.actions.refreshProject(requireFolder(command));
       else if (command.action === 'launch.reload') await this.actions.reload(requireFolder(command));
       else if (command.action === 'launch.edit') await this.actions.edit(requireFolder(command));
       else if (command.action === 'launch.openMock') await this.actions.openMock(requireFolder(command));
@@ -221,6 +226,9 @@ function launcherHtml(cspSource: string) {
   .lead { margin-bottom: 12px; }
   .card { margin: 0 0 12px; }
   h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  h2 { display: flex; align-items: center; justify-content: space-between; gap: 6px; overflow-wrap: anywhere; }
+  button.refresh { display: grid; padding: 4px; color: inherit; background: transparent; }
+  button.refresh:hover { background: var(--vscode-toolbar-hoverBackground); }
   .version { font-size: 11px; overflow-wrap: anywhere; }
   .status, .note, .detail, .version { color: var(--vscode-descriptionForeground); }
   .error { color: var(--vscode-errorForeground); }
@@ -266,7 +274,26 @@ function launcherHtml(cspSource: string) {
     if (data.actionError) nodes.push(el('p', 'error', data.actionError));
     for (const session of sessions) {
       const card = el('section', 'card');
-      card.append(el('h2', '', session.name || '项目'));
+      const heading = el('h2', '', session.name || '项目');
+      const refresh = button('', 'refresh', session.busy || !!session.quick?.running, () => {
+        refresh.disabled = true;
+        vscode.postMessage({ action: 'project.reload', folder: session.folder });
+      });
+      refresh.title = '刷新全部（项目设置、启动配置、场景、测试用例与套件）';
+      refresh.setAttribute('aria-label', '刷新全部 · ' + session.name);
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      icon.setAttribute('width', '16');
+      icon.setAttribute('height', '16');
+      icon.setAttribute('aria-hidden', 'true');
+      const arrow = document.createElementNS(icon.namespaceURI, 'path');
+      arrow.setAttribute('d', 'M14 1v5H9 M14 6a6 6 0 1 0 0 4');
+      arrow.setAttribute('fill', 'none');
+      arrow.setAttribute('stroke', 'currentColor');
+      arrow.setAttribute('stroke-width', '1.5');
+      icon.append(arrow);
+      refresh.append(icon);
+      heading.append(refresh);
+      card.append(heading);
       const launch = session.launch || { profiles: [], status: 'idle' };
       const status = el('p', 'status', (session.recording ? '记录中' : '未记录') + ' · ' + (session.connection || '未连接') + ' · 启动' + (statusText[launch.status] || '未读取'));
       status.setAttribute('role', 'status');

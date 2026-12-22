@@ -395,6 +395,7 @@ export async function activate(context: vscode.ExtensionContext) {
       restart: (folder, profileId, conflictId) =>
         sessionByFolder(folder).launchRestart(profileId, conflictId),
       stop: (folder) => sessionByFolder(folder).launchStop(),
+      refreshProject: (folder) => sessionByFolder(folder).refreshProject(),
       reload: (folder) => sessionByFolder(folder).launchReload(),
       edit: (folder) => sessionByFolder(folder).openLaunchFile(),
       openMock: (folder) => sessionByFolder(folder).openLaunchMock(),
@@ -1269,6 +1270,7 @@ class Workbench {
   }
   launcherState() {
     return launcherSessionFrom({
+      busy: this.busy > 0,
       folder: this.folder.uri.fsPath,
       name: this.folder.name,
       recording: this.recording,
@@ -1303,6 +1305,10 @@ class Workbench {
   }
   async launchStop() {
     await this.projectLaunch.stop();
+  }
+  async refreshProject() {
+    if (this.busy || this.quick?.running) throw new Error('项目正在执行任务，请稍后刷新。');
+    await this.handle({ action: 'project.reload' });
   }
   async launchReload() {
     await this.projectLaunch.reload();

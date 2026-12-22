@@ -1558,7 +1558,7 @@ describe('扩展与工作台整合', () => {
       pick.mockRestore();
     }
   });
-  it('侧栏显示连接状态和项目启动入口，打开工作台不再依赖静态欢迎按钮', async () => {
+  it.each(['launch.reload', 'project.reload'])('侧栏 %s 更新启动项', async (action) => {
     const manifest = JSON.parse(await readFile(join(process.cwd(), 'package.json'), 'utf8'));
     expect(manifest.contributes.views.flutterPilot[0]).toMatchObject({
       id: 'flutterPilot.launcher',
@@ -1609,7 +1609,8 @@ describe('扩展与工作台整合', () => {
         ],
       }),
     );
-    view.receive?.({ action: 'launch.reload', folder: fake.workspace });
+    expect(view.webview.html).toContain('刷新全部');
+    view.receive?.({ action, folder: fake.workspace });
     await vi.waitFor(() =>
       expect(messages.at(-1).sessions[0].launch.profiles[0]).toMatchObject({
         id: 'flutter-app',

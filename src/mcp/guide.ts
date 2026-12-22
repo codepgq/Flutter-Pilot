@@ -89,7 +89,7 @@ export const sceneStorageGuide = {
     'list_scenes 使用 offset/limit/search；默认50、最多200。返回目录、清单路径、数量和健康状态，不读取正文。list_scene_actions 返回 targets 和 action 概要、准确文件路径，不加载 Mock 正文。',
     'scene.json 清单只保存 ID/文件映射和顺序；每条 HTTP/WS 规则及 action 独立文件。名称、文件名与业务 ID 解耦，默认 UUID 文件名。tests/index.json 或旧 tests.json 独立于 Scene，支持 v2 与 v3。',
     'HTTP request/response/mock 的 bodyFile 与 body 互斥；WS action.textFile 与 text 互斥。引用只能为所属 Scene 的 bodies/<普通文件名>，UTF-8 原文，不允许越界和符号链接。空字符串允许内联。',
-    '编辑后 reload_rules。保存冲突需重新读取，不覆盖外部修改；坏 Scene 禁止新激活和运行，依赖动作阻塞，其余 Scene 可用。当前快照损坏保留最后有效运行状态并标记 stale，根清单损坏保留上版目录。',
+    '编辑后 reload_rules。IDE 用户也可点击侧栏项目名右侧的刷新图标，同时重读场景、测试用例与套件。保存冲突需重新读取，不覆盖外部修改；坏 Scene 禁止新激活和运行，依赖动作阻塞，其余 Scene 可用。当前快照损坏保留最后有效运行状态并标记 stale，根清单损坏保留上版目录。',
     '激活状态位于按工作区隔离的 IDE 私有存储；切换不会修改 Git 文件。摘要缓存也在私有目录，可删除重建。运行前收集所需操作、递归 call、targets 与 Mock 为不可变快照。',
     '旧 scenes.json 必须显式迁移：IDE 命令 Flutter Pilot: 迁移 Scene v1 到 v2，或在源码仓执行 npm run scenes:migrate -- /path/to/.flutter-pilot --check，再 --apply。校验ID、顺序、正文和动作展开后发布，拒绝已有目标并保留旧文件；迁移报告保留旧激活ID，新工作区由用户首次选择。',
     '导入导出是 version:2 自包含 JSON 交换包，正文内联；导出包含包外 call 依赖，追加导入重建 Scene/规则 ID 并重写组内 call，当前激活不变。事务冲突时保留日志和文件，处理后重读。',
