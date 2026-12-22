@@ -544,4 +544,4 @@ Web 批次报告在 report.html 标明 WEB，汇总通过、失败、待确认�
 
 从 0.0.56 起，Flutter 和 Web 项目升级后请重新加载窗口，在受信任的项目中初始化以同步指南。无需修改 Scene。
 
-在工作台或使用命令「Flutter Pilot: 复制 Viktor 集成提示词」并交给宿主 Agent。每次会话全文加载宿主集成文档。离线也可初始化，连接后核实会话再运行。详见 [操作指南](viktor-guide.md)。
+在工作台或使用命令「Flutter Pilot: 复制 Viktor 集成提示词」并交给宿主 Agent。升级后重新复制并执行提示词，把完整流程写入每次会话全文加载的 .harness/memory/integrations.md。请将启动入口、集成文档及调试记忆纳入版本管理。离线也可初始化，连接后核实会话再运行。详见 [操作指南](viktor-guide.md)。

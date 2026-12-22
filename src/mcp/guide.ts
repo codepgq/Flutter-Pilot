@@ -139,7 +139,7 @@ export const webProxyGuide = {
 const guides: Record<GuideTopic, Record<string, unknown>> = {
   overview: {
     viktor:
-      '需要关联 Viktor 时，在命令面板复制 Viktor 集成提示词，粘贴到宿主 Agent。每个会话全文加载 .harness/memory/integrations.md，具体操作见 .flutter-pilot/docs/viktor-guide.md。',
+      '需要关联 Viktor 时，在命令面板复制 Viktor 集成提示词，粘贴到宿主 Agent。每个会话全文加载 .harness/memory/integrations.md，其中包含完整流程。将启动入口、集成文档和调试记忆纳入版本管理，避免依赖本机手册。',
     browserRuntime: {
       tests:
         'Test Case v2 复用 setup/action、临时状态 Mock 与 HTTP/WS/UI 断言。run_test 传准确 Page target。源时钟基线排除 setup/旧在途/其他页面；HTTP 可检查 ruleId、原始请求、响应并提取 orderId，再关联 WS/UI。get_test_run 返回目标、指纹、证据和清理；只有 passed 才通过。cleanupPending 时 cancel_test_run 重试清理，不重跑 UI。',

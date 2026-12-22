@@ -59,7 +59,7 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 
 ## 关联 Viktor
 
-在 MCP 工作台或命令面板选择「复制 Viktor 集成提示词」，粘贴到宿主 Agent 并发送。也可直接复制[完整提示词](resources/memory/viktor-integration.md)。它会合并启动约定、全局集成文档和调试记忆，离线时标记待验证项。升级后可重复执行。详见[操作指南](resources/testing/docs/viktor-guide.md)。
+在 MCP 工作台或命令面板选择「复制 Viktor 集成提示词」，粘贴到宿主 Agent 并发送。也可直接复制[完整提示词](resources/memory/viktor-integration.md)。提示词自带完整执行指南，写入每次会话全文加载的 `.harness/memory/integrations.md`。将启动入口、集成文档和调试记忆纳入版本管理后，新工作树无需本地手册即可读取流程。升级后可重复执行。详见[操作指南](resources/testing/docs/viktor-guide.md)。
 
 ## 初始化 Cursor 项目记忆
 

@@ -836,3 +836,7 @@ main 快进合入 333a5f1、6cd79c6。类型、格式、构建、Vitest 1068 项
 ## 0.0.57 发布验收（2026-12-22）
 
 Cursor 已安装，87 项扩展文件比对通过。离线 MCP 71 个工具、79 个提示词，capabilities 可读。发布阶段追加 93 项测试通过，覆盖宿主同步、备份、示例与协议。未重载活动窗口。远端 main 和附注标签核验见 artifacts/v0.0.57.txt。
+
+## Viktor 跨工作树提示词验证
+
+复制提示词内嵌完整阶段指南，工作台测试比对随包正文及清理、交付约束。临时 Git 宿主忽略 docs 后，新 linked worktree 的 startup、resume、clear、compact 与 SubagentStart 均返回完整区块。剪贴板、项目同步、MCP 指南共 66 项通过，类型检查通过。未执行真实交付和设备业务用例，未发布。

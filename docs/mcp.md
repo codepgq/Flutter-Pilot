@@ -430,4 +430,4 @@ Flutter 依据挂载控件和中心命中测试，Web 扫描主文档可见 DOM�
 
 ## Viktor 集成
 
-在命令面板复制 [Viktor 集成提示词](../resources/memory/viktor-integration.md)，由宿主 Agent 合并启动约定。无需新增 MCP 参数。离线时按项目文件初始化，连接后核对工作树。
+在命令面板复制 [Viktor 集成提示词](../resources/memory/viktor-integration.md)，由宿主 Agent 合并启动约定及完整执行流程。将集成文档和启动入口纳入 Git，避免新工作树缺少本地手册。无需新增 MCP 参数。离线时按项目文件初始化，连接后核对工作树。
