@@ -139,6 +139,7 @@ function serialize(value: unknown) {
 export async function ensureProjectDocs(directory: string) {
   const source = join(__dirname, '../resources/testing/docs');
   const files = [
+    'viktor-guide.md',
     'example/interactive-elements.json',
     'example/scene-package.json',
     'example/web-batch.json',

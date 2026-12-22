@@ -39,6 +39,9 @@ export function McpPanel({
           <button disabled={state.busy} onClick={() => send('memory.copyPrompt')}>
             复制初始化提示词
           </button>
+          <button disabled={state.busy} onClick={() => send('memory.copyViktor')}>
+            复制 Viktor 集成提示词
+          </button>
         </div>
         <p>
           复制后，在当前业务项目的 Cursor Agent 对话框中粘贴并发送。Agent

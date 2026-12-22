@@ -537,3 +537,9 @@ Web 批次报告在 report.html 标明 WEB，汇总通过、失败、待确认�
 - `"fixture":"guest"`：宿主在 UI isolate 注册 `ext.flutterPilot.fixture.` 前缀的 list、prepare、inspect、reset；每次返回 version 1、ok true 和本次 runId。list 返回 fixtures 和 active:null，inspect 确认 active 为目标且 ready:true，reset 确认 active:null。清理未确认即停止。
 
 两种配置均不支持用例中途重启。用例之间热重启后重新核验。仅在隔离测试环境使用，Dio 接管前、其他客户端和 WS 不受 HTTP 兜底规则保护。
+
+## Viktor 集成
+
+从 0.0.56 起，Flutter 和 Web 项目升级后请重新加载窗口，在受信任的项目中初始化以同步指南。无需修改 Scene。
+
+在工作台或使用命令「Flutter Pilot: 复制 Viktor 集成提示词」并交给宿主 Agent。每次会话全文加载宿主集成文档。离线也可初始化，连接后核实会话再运行。详见 [操作指南](viktor-guide.md)。

@@ -1,5 +1,11 @@
 # 实现与验证结论
 
+## 0.0.56 发布验收（2026-12-22）
+
+- main 发布 Viktor 集成提示词与宿主指南。类型、格式、构建、124 项 Playwright 通过。Vitest 首轮 1088 通过、1 跳过、2 失败（代理快速重连和 MCP 代理状态），单独串行复跑 extension.test.ts 全部 105 项通过，未确定首次失败原因。
+- Cursor CLI 强制安装后确认版本及 87 个文件一致，清单忽略安装元数据。复验宿主同步、备份、示例与协议共 68 项通过。已安装 MCP 离线发现 71 工具、79 Prompt、6 资源，读取 capabilities 和 overview 中的 Viktor 导航。未重载窗口，未实机验证业务流程。
+- main 与附注标签 v0.0.56 的推送和远端核验结果见本地 artifacts/v0.0.56-install-report.json。
+
 ## 0.0.55 发布验收（2026-12-21）
 
 - 先按用户要求将 origin/codex/zero-intrusion-vm 快进到 main 并推送，核实两个远端引用均为 3dd9e3f。基于此版本整合三通道页面元素发现，保留 0.0.54 的 VM 修复与合并后的 Scene 文档。
@@ -818,3 +824,7 @@ main 快进合入 333a5f1、6cd79c6。类型、格式、构建、Vitest 1068 项
 
 - 同步仓库 README、MCP、移动端、Web、Scene 编写与操作格式、测试指南，补齐离线 Prompt、工具导航和宿主手册。三通道调用示例随 ensureProjectDocs 同步到宿主 docs/example/interactive-elements.json。新功能完工前同步三类文档的约定已写入 PROJECT.md 和 AGENTS.md。
 - project、mcp-guide、testcase-protocol 共 68 项通过，覆盖临时宿主初始化、差异备份、示例生产参数校验和离线发现。类型检查、构建、格式检查通过。vsce ls 确认手册、示例和初始化模板在打包清单内。未发布或改写现有业务项目。
+
+## 2026-12-22 Viktor 集成
+
+工作台与命令面板复制同一份 resources/memory/viktor-integration.md，项目手册同步 viktor-guide.md。类型检查、构建、宿主同步与备份、剪贴板、1280px 与 390px 工作台通过。全量测试首次四项失败，两个文件串行复跑 136 项通过。vsce ls 包含两份资源。未发布或安装 VSIX，未用其他工作树的设备会话做业务验收。

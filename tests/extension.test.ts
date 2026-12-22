@@ -93,6 +93,7 @@ vi.mock('vscode', async () => {
     },
     extensions: { getExtension: () => (fake.dartApi ? { activate: async () => fake.dartApi } : undefined) },
     workspace: {
+      fs: { readFile: (resource: { fsPath: string }) => readFile(resource.fsPath) },
       get isTrusted() {
         return fake.trusted;
       },
@@ -2862,6 +2863,15 @@ describe('项目文件与工作区绑定整合', () => {
     await expect(readFile(join(await privateStorage(), 'rules.json'))).rejects.toMatchObject({
       code: 'ENOENT',
     });
+  });
+
+  it('从工作台复制完整的 Viktor 集成提示词', async () => {
+    await open();
+    await message('memory.copyViktor');
+    const prompt = await readFile('resources/memory/viktor-integration.md', 'utf8');
+    await vi.waitFor(() => expect(fake.clipboard).toBe(prompt));
+    expect(prompt).toContain('全文加载 .harness/memory/integrations.md');
+    expect(prompt).toContain('<!-- FLUTTER-PILOT:END -->');
   });
 
   it('项目配置和规则入口在编辑器打开对应文件', async () => {

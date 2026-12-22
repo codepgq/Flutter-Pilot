@@ -97,6 +97,12 @@ function updateStatus() {
 }
 export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
+    vscode.commands.registerCommand('flutterPilot.copyViktorIntegration', async () => {
+      const uri = vscode.Uri.joinPath(context.extensionUri, 'resources', 'memory', 'viktor-integration.md');
+      const prompt = await vscode.workspace.fs.readFile(uri);
+      await vscode.env.clipboard.writeText(Buffer.from(prompt).toString('utf8'));
+      void vscode.window.showInformationMessage('已复制 Viktor 集成提示词，请粘贴到宿主项目的 Agent。');
+    }),
     vscode.commands.registerCommand('flutterPilot.copyMemoryPrompt', async () => {
       const uri = vscode.Uri.joinPath(context.extensionUri, 'resources', 'memory', 'init.md');
       const prompt = await vscode.workspace.fs.readFile(uri);
@@ -3475,6 +3481,9 @@ class Workbench {
           if (!result.ok) throw new Error(result.message);
           break;
         }
+        case 'memory.copyViktor':
+          await vscode.commands.executeCommand('flutterPilot.copyViktorIntegration');
+          break;
         case 'memory.copyPrompt':
           await vscode.commands.executeCommand('flutterPilot.copyMemoryPrompt');
           break;

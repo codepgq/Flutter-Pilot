@@ -427,3 +427,7 @@ Scene 中可保存 `{"id":"open","type":"navigate","path":"/orders/${inputs.orde
 3. 页面变化或 `STALE_REFERENCE` 时重新发现并确认业务状态，不重放操作。临时 ref 不能写入 Scene。持久流程用稳定 Key 或 Web testId、role/name。
 
 Flutter 依据挂载控件和中心命中测试，Web 扫描主文档可见 DOM，iframe 内仍使用显式 frame 选择器。原生候选依据 Appium XML 的类型、属性和窗口范围估计，不能仅靠 XML 确认遮挡。自绘区域及未暴露交互信息的控件可能无法识别。
+
+## Viktor 集成
+
+在命令面板复制 [Viktor 集成提示词](../resources/memory/viktor-integration.md)，由宿主 Agent 合并启动约定。无需新增 MCP 参数。离线时按项目文件初始化，连接后核对工作树。

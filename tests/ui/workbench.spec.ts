@@ -1387,6 +1387,10 @@ for (const width of [1280, 390]) {
     for (const [name, selector] of panels) {
       await page.locator('nav').getByRole('button', { name }).click();
       const content = page.locator(selector).first();
+      if (name === 'MCP') {
+        await page.getByRole('button', { name: '复制 Viktor 集成提示词' }).click();
+        expect(await messages(page)).toContainEqual({ action: 'memory.copyViktor', payload: {} });
+      }
       await expect(content).toBeVisible();
       const main = await page.locator('main').boundingBox();
       const box = await content.boundingBox();

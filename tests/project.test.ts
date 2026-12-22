@@ -169,7 +169,11 @@ describe('project-local identity and configuration', () => {
       'project.json',
       'scenes',
     ]);
-    expect((await readdir(join(bindings[0].directory, 'docs'))).sort()).toEqual(['README.md', 'example']);
+    expect((await readdir(join(bindings[0].directory, 'docs'))).sort()).toEqual([
+      'README.md',
+      'example',
+      'viktor-guide.md',
+    ]);
   });
 
   it('keeps the guide out of the live catalogue and validates both documented installation paths', async () => {

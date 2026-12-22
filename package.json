@@ -3,7 +3,7 @@
   "displayName": "Flutter Pilot",
   "icon": "resources/icons/plugin.png",
   "description": "Flutter 运行时调试与 Agent 联调工作台：HTTP/WebSocket 采集与 Mock、UI 精确操作、热重载和 MCP。",
-  "version": "0.0.55",
+  "version": "0.0.56",
   "publisher": "flutter-pilot",
   "license": "MIT",
   "engines": {
@@ -74,6 +74,10 @@
       ]
     },
     "commands": [
+      {
+        "command": "flutterPilot.copyViktorIntegration",
+        "title": "Flutter Pilot: 复制 Viktor 集成提示词"
+      },
       {
         "command": "flutterPilot.copyMemoryPrompt",
         "title": "Flutter Pilot: 复制项目记忆初始化提示词"
@@ -180,7 +184,7 @@
     "test:proxy": "python3 -m unittest discover -s tests/proxy -v",
     "test:ui": "playwright test",
     "vscode:prepublish": "npm run build",
-    "package": "vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links --out artifacts/flutter-pilot-0.0.55.vsix",
+    "package": "vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links --out artifacts/flutter-pilot-0.0.56.vsix",
     "test:ide": "node scripts/ide-test.mjs",
     "format:check": "prettier --check \"src/**/*.ts\" \"webview/**/*.{ts,tsx,css}\" \"tests/**/*.ts\" \"scripts/*.{mjs,cjs}\" \"*.{json,ts,mts}\"",
     "test:vm": "node scripts/vm-injection-smoke.mjs",

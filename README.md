@@ -1,5 +1,7 @@
 # Flutter Pilot
 
+**0.0.56 · Viktor 集成**　从工作台或命令面板复制集成提示词，交给宿主 Agent 初始化。升级后重新加载窗口，在受信任的项目中初始化即可同步 [操作指南](resources/testing/docs/viktor-guide.md)。
+
 **0.0.55 · 页面元素发现**　用 `get_interactive_elements` 列出 Flutter、原生设备和托管 Web 页面的交互控件。确认目标后可直接点击、输入或滚动，无需提前配置 Key。
 
 **0.0.54 · Flutter 预检与 VM WebSocket 投递修复**　Flutter 启动时忽略不完整的 `GIT_CONFIG_*` 配置，预检和热重启失败时显示具体原因。普通 VM 测试可用 `events[].outboundContains` 匹配主流程内唯一在线连接的出站原文；握手 URL 未知时，投递成功后记录事件 URL，已知时仍须一致。无需迁移 Scene 或用例。
@@ -20,7 +22,7 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 - 当前仓库文档索引：[docs/README.md](docs/README.md)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.55`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.55` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.56`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。工作台「刷新全部」重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.55` 对应的源码。
 
 调试时如果 Flutter 快照或截图失败，Agent 可通过 `list_sessions` 的 `recentIssues` 回看异常，继续核对网络等独立项目。MCP 独立批次默认在可恢复错误且清理完成后继续下一例。[查看调试策略](docs/mcp.md)。
 
@@ -52,6 +54,10 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 - 「调整按钮间距，热重载后对比修改前后的截图。」
 - 「用已有场景复现这个 Bug，修复后运行相关回归测试。」
 - 「运行登录测试套件，给我 HTML 报告路径和失败步骤。」
+
+## 关联 Viktor
+
+在 MCP 工作台或命令面板选择「复制 Viktor 集成提示词」，粘贴到宿主 Agent 并发送。也可直接复制[完整提示词](resources/memory/viktor-integration.md)。它会合并启动约定、全局集成文档和调试记忆，离线时标记待验证项。升级后可重复执行。详见[操作指南](resources/testing/docs/viktor-guide.md)。
 
 ## 初始化 Cursor 项目记忆
 
@@ -92,8 +98,8 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.55.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.55.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.56.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.56.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -108,7 +114,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.55.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.56.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 
