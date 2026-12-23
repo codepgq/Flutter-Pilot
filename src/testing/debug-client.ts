@@ -1,3 +1,4 @@
+import type { BatchSubset } from './business-selection';
 import { spawn } from 'node:child_process';
 import { flutterProcessEnv } from '../flutter-env';
 import { createHash, randomUUID } from 'node:crypto';
@@ -56,6 +57,7 @@ export async function debugCenterRequest(
 export async function enqueueDebugBatch(
   center: string,
   selection: {
+    subset?: BatchSubset;
     suiteIds?: string[];
     suiteId?: string;
     testId?: string;
@@ -64,7 +66,13 @@ export async function enqueueDebugBatch(
   },
   signal?: AbortSignal,
 ) {
-  const response = await debugCenterRequest(center, 'enqueue', { method: 'POST', body: selection, signal });
+  const response = await debugCenterRequest(
+    center,
+    selection.subset !== undefined ? 'enqueue-subset' : 'enqueue',
+    { method: 'POST', body: selection, signal },
+  );
+  if (selection.subset && response.status === 404)
+    throw new TestError('DEBUG_ENQUEUE_FAILED', '测试中心不支持部分用例，请更新并重启测试中心。');
   const result = await response.json();
   if (!response.ok || !uuidPattern.test(result.id) || result.status !== 'queued')
     throw new TestError('DEBUG_ENQUEUE_FAILED', result.error ?? '未确认测试中心受理批次，请查询队列再重试。');
@@ -90,6 +98,7 @@ export async function launchDebugProcess({ workspace, entry, node }: DebugLaunch
 export async function startDebugBatch(
   host: DebugLaunch,
   selection: {
+    subset?: BatchSubset;
     suiteIds?: string[];
     suiteId?: string;
     testId?: string;
@@ -100,6 +109,7 @@ export async function startDebugBatch(
 ) {
   const { config, tests } = await readDebugProject(host.workspace);
   debugSelection(config, tests, {
+    subset: selection.subset,
     suiteIds: selection.suiteIds,
     suite: selection.suiteId,
     testId: selection.testId,
@@ -119,6 +129,7 @@ export async function startDebugBatch(
     batchId,
     ...(selection.continueOnError ? ['--continue-on-error'] : []),
     ...(selection.testId ? ['--test', selection.testId] : []),
+    ...(selection.subset ? ['--subset', JSON.stringify(selection.subset)] : []),
     ...(selection.suiteIds ? ['--suites', JSON.stringify(selection.suiteIds)] : []),
     ...(selection.suiteId ? ['--suite', selection.suiteId] : []),
     '--device',

@@ -1,3 +1,4 @@
+import { BusinessPicker } from './business-picker';
 import { formatDuration, modeNames, type QuickMode, type QuickSuite } from '../src/testing/quick-modes';
 import React, { useEffect, useRef, useState } from 'react';
 import type { ActionSummary } from '../src/scene-storage-model';
@@ -134,6 +135,7 @@ export function TestPanel({
   useEffect(() => {
     setInputs({});
   }, [actionInputsKey]);
+  const [picker, setPicker] = useState(false);
   const quick = data?.quick;
   const [choice, setChoice] = useState<QuickMode>('business');
   const mode = quick?.running && quick.mode ? quick.mode : quick?.plans?.[choice] ? choice : 'business';
@@ -198,6 +200,16 @@ export function TestPanel({
   if (selected) visible.add(selected);
   return (
     <div className="workflows-page business-tests">
+      {picker && (
+        <BusinessPicker
+          blocked={!!blocked}
+          send={send}
+          close={(saved) => {
+            setPicker(false);
+            if (saved) setChoice('business');
+          }}
+        />
+      )}
       {quick && (
         <section className="card regression" aria-label="批量测试">
           <div className="test-toolbar">
@@ -223,7 +235,7 @@ export function TestPanel({
               </div>
             </div>
             <div className="test-tools">
-              <button disabled={state.busy || quick.running} onClick={() => send('tests.chooseBusiness')}>
+              <button disabled={state.busy || quick.running} onClick={() => setPicker(true)}>
                 选择业务套件
               </button>
               {quick.report && <button onClick={() => send('tests.report')}>查看报告</button>}

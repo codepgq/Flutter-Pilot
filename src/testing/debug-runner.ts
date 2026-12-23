@@ -1,3 +1,4 @@
+import { filteredSuites, type BatchSubset } from './business-selection';
 import { FixtureLease } from './fixture-lifecycle';
 import { loginProfile, ensureLogin, protectLogin } from './login-profile';
 import { AfterAttach } from './after-attach';
@@ -476,7 +477,16 @@ export async function readDebugProject(
     webProfile = selected;
   }
   if (web !== !!config.webUrl) throw new TestError('INVALID_SUITE', 'Web 启动配置需要本地 webUrl。');
-  const entry = web ? flutterRoot : await realpath(resolve(flutterRoot, config.entry));
+  const entry = web
+    ? flutterRoot
+    : await realpath(resolve(flutterRoot, config.entry)).catch((error) => {
+        if (error.code === 'ENOENT')
+          throw new TestError(
+            'INVALID_SUITE',
+            '找不到测试入口 ' + config.entry + '，请检查测试配置的 flutterRoot 和 entry。',
+          );
+        throw error;
+      });
   if (!web && (!inside(flutterRoot, entry) || !entry.endsWith('.dart')))
     throw new TestError('INVALID_SUITE', '测试入口必须是 Flutter 工作目录内的 Dart 文件。');
   const local = relative(flutterRoot, entry);
@@ -599,7 +609,8 @@ export async function listTestDefinitions(workspace: string, offset: number, lim
     new TestStore(root).page(offset, limit),
     configText(root, 'suites.json'),
   ]);
-  const suites = raw ? spec.parse(JSON.parse(raw)).suites : [];
+  // Listing does not need a runnable launch configuration.
+  const suites = raw ? spec.shape.suites.parse(JSON.parse(raw).suites) : [];
   if ((directoryMode(root) ? await readText(root, 'tests/index.json') : undefined) !== before)
     throw new TestError('EDIT_CONFLICT', '目录已变化，请重读。');
   return {
@@ -980,7 +991,7 @@ export interface DebugBatchReport {
 export function debugSelection(
   config: Awaited<ReturnType<typeof readDebugProject>>['config'],
   tests: Awaited<ReturnType<typeof readDebugProject>>['tests'],
-  selection: { suiteIds?: string[]; suite?: string; testId?: string },
+  selection: { subset?: BatchSubset; suiteIds?: string[]; suite?: string; testId?: string },
 ) {
   const asCase = (
     item: (typeof config.suites)[number]['cases'][number],
@@ -1008,13 +1019,17 @@ export function debugSelection(
       new Set(ids).size !== ids.length
     )
       throw new TestError('INVALID_SUITE', '批次套件列表无效。');
-    const cases = ids.flatMap((id) => {
+    const ordered = ids.map((id) => {
       const saved = config.suites.find((s) => s.id === id);
       if (!saved) throw new TestError('INVALID_SUITE', '指定套件不存在。');
-      return saved.cases.map((item) => asCase(item, saved));
+      return saved;
     });
+    const cases = filteredSuites(ordered, selection.subset).flatMap((saved) =>
+      saved.cases.map((item) => asCase(item, saved)),
+    );
     return { suite: undefined, cases };
   }
+  if (selection.subset !== undefined) throw Error('部分用例选择需要按批次执行。');
   const testId = selection.testId;
   let suite = config.suites.find(({ id }) => id === selection.suite);
   if ((selection.suite && !suite) || (testId && !tests.tests.some(({ id }) => id === testId)))
@@ -1091,7 +1106,7 @@ export async function freezeDebugDefinition(
 
 export async function verifyDebugDefinition(
   workspace: string,
-  selection: { suiteIds?: string[]; suite?: string; testId?: string },
+  selection: { subset?: BatchSubset; suiteIds?: string[]; suite?: string; testId?: string },
   expected: string,
 ) {
   const project = await readDebugProject(workspace);
@@ -1133,6 +1148,7 @@ export async function resolveDebugDevice(device?: string, signal?: AbortSignal) 
 
 export async function runDebugSuite(options: {
   expectedHash?: string;
+  subset?: BatchSubset;
   continueOnError?: boolean;
   workspace: string;
   suiteIds?: string[];
@@ -1217,6 +1233,7 @@ export async function runDebugSuite(options: {
           configHash: batch.configHash,
           suiteId: suite?.id,
           suiteIds: options.suiteIds,
+          subset: options.subset,
           testId: options.testId,
         }),
       );
@@ -2492,6 +2509,7 @@ export async function runDebugSuite(options: {
         testDocumentVersion: tests.version,
         suiteId: suite?.id,
         suiteIds: options.suiteIds,
+        subset: options.subset,
         testId: options.testId,
         entry: config.entry,
         commonScenes: config.commonScenes,

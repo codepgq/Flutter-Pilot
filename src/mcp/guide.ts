@@ -200,7 +200,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       '需要完成 Mock 配置 → 页面操作 → 网络与界面验证时，读取 workflow。',
       '登录、填表、下单确认等固定操作需要加速时，读取 workflow：探索一次保存 Scene 操作，后续参数化执行，无需逐步模型判断。',
       '需要沉淀业务测试时，读取 workflow.testing。Flutter 流程回归用 mock_scene，真实链路用 real_api，登录接续见 workflow.testing.connectedFlutter。Test Case 复用 Scene 操作并关联 HTTP、WS 和 UI 证据。',
-      '工作台或侧栏一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites。独立批次仍用 run_debug_suite 显式指定套件。',
+      '工作台或侧栏一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites。工作台「选择业务套件」可跨批次勾选用例，部分选择保存在 quick-test.json 的 caseFilters，未分组仅支持单条调试。独立批次仍用 run_debug_suite 显式指定套件。',
       '需要通过MCP热重载源码、热重启应用以展示不同状态和UI时，读取 workflow 的 lifecycle；无需额外终端操作入口。',
     ],
     networkInspection: {
@@ -617,7 +617,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       },
       boundaries: [
         '默认使用当前已运行的 Debug App，单设备串行；不启动 App、不清用户数据、不自动登录或创建真实测试账号。Scene 激活和重连不会自动运行测试。',
-        '工作台和侧栏的一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites，否则提示请在该文件的 suites 数组中指定业务套件。functional 配置功能验证套件。独立批次仍用 run_debug_suite 显式指定套件。',
+        '工作台和侧栏的一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites，否则提示请在该文件的 suites 数组中指定业务套件。functional 配置功能验证套件。工作台「选择业务套件」可跨批次勾选用例，部分选择保存在 quick-test.json 的 caseFilters，未分组仅支持单条调试。独立批次仍用 run_debug_suite 显式指定套件。',
         '全 Mock 测试证明客户端集成行为；使用真实后端与真实推送才覆盖相应前后端链路。需要真实推送时省略 events，等待真实 WS 并断言对应 outcome。',
         '失败时不临场改选择器继续沿用结论。运行记录有界保留在当前会话，IDE 重开不恢复；手动录制、复杂分支与 CI 环境隔离留待后续。',
       ],

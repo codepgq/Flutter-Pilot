@@ -45,7 +45,7 @@ HTTP / WS 接入方式、采集前提、Mock 生效的验证依据。
 
 参考 .flutter-pilot/docs/README.md，分别列出日常 mock_scene 流程回归和上线前 real_api 真实链路的用例、套件与证据要求。两种方式分批运行。标明 requiresLogin 前提，登录后由用户点击继续或通知 Agent 对原运行调用 resume_test_run。
 
-按业务目的列 Scene / Action ID、起点、Mock 要求、测试或套件 ID 和验收标准。不复制步骤和响应。
+按业务目的列 Scene / Action ID、起点、Mock 要求、测试或套件 ID 和验收标准。不复制步骤和响应。工作台批跑可在「选择业务套件」按批次和用例勾选，核对 quick-test.json 的 suites 和 caseFilters，未分组用例只做单条调试。
 
 ## 已验证经验与待验证项
 

@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -6,12 +7,23 @@ import {
   canContinue,
   caseProgress,
   confirmed,
+  businessPicker,
+  pickerSelection,
+  runQuickTest,
+  quickRevision,
+  quickTimeline,
   quickGroups,
   quickPlan,
   saveBusinessSuites,
   renderQuickReport,
 } from '../src/testing/quick-test';
-import { debugSelection, type DebugBatchReport } from '../src/testing/debug-runner';
+import { batchSubset } from '../src/testing/business-selection';
+import {
+  listTestDefinitions,
+  readDebugProject,
+  debugSelection,
+  type DebugBatchReport,
+} from '../src/testing/debug-runner';
 it('uses the explicit suite order without automatically running unrelated special cases', () => {
   expect(quickPlan(undefined, ['only'])).toEqual(['only']);
   expect(quickPlan('{"suites":["a","b"]}', ['b', 'special', 'a'])).toEqual(['a', 'b']);
@@ -278,4 +290,108 @@ it('keeps the shared report layout on startup errors without presenting a fake e
   expect(html).toContain('class="stats"');
   expect(html).not.toContain('<article id="case-');
   expect(html).not.toContain('type="search"');
+});
+
+it('keeps the picker usable with a missing launch file, stale suites and ungrouped tests', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'pilot-picker-'));
+  try {
+    const root = join(workspace, '.flutter-pilot');
+    await cp('resources/testing/docs/example/tests', join(root, 'tests'), { recursive: true });
+    await expect(readDebugProject(workspace)).rejects.toThrow(/pilot_debug.dart/);
+    const missing = await runQuickTest(workspace, 'unused', randomUUID());
+    expect(missing.passed).toBe(false);
+    expect(await readFile(missing.file, 'utf8')).toContain('pilot_debug.dart');
+    const library = await listTestDefinitions(workspace, 0);
+    await mkdir(join(workspace, 'lib'));
+    await writeFile(join(workspace, 'lib/pilot_debug.dart'), 'void main(){}');
+    const revision = quickRevision(undefined, library.suites);
+    await writeFile(join(root, 'quick-test.json'), '{"suites":["navigation_smoke"]}');
+    const stale = await runQuickTest(workspace, 'unused', randomUUID(), 'business', revision);
+    expect(stale.message).toContain('保存后批次或选择已更改');
+    expect(await readFile(stale.file, 'utf8')).toContain('未启动测试');
+    const example = await readFile('resources/testing/docs/example/quick-test-partial.json', 'utf8');
+    expect(
+      quickTimeline(
+        { config: library, tests: library },
+        quickGroups(example, ['navigation_smoke']),
+        'business',
+      )[0].cases.map((c) => c.testId),
+    ).toEqual(['help_mocked']);
+    const picker = businessPicker(library, '{"suites":["removed","navigation_smoke"]}');
+    expect(picker.warning).toContain('removed');
+    expect(picker.ungrouped.map((t) => t.testId)).toEqual(['help_visible']);
+    expect(picker.batches[0].cases[0].selected).toBe(true);
+    expect(() => pickerSelection(picker, [{ suite: 'navigation_smoke', keys: ['help_visible'] }])).toThrow();
+    expect(() => pickerSelection(picker, [{ suite: 'removed', keys: ['help_mocked'] }])).toThrow();
+    expect(businessPicker(library).revision).not.toEqual(picker.revision);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+it('round trips partial business runs with repeated IDs, suite fixtures, functional isolation and worker validation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pilot-picker-'));
+  try {
+    const suites = [
+      { id: 'pre', cases: ['one'] },
+      {
+        id: 'a',
+        commonScenes: ['env'],
+        cases: ['shared', { testId: 'shared', fixture: 'alternate' }, 'one'],
+      },
+      { id: 'b', cases: ['shared'] },
+    ];
+    const library = {
+      suites,
+      tests: [
+        { id: 'shared', name: '共享' },
+        { id: 'one', name: '其他' },
+      ],
+    } as unknown as Parameters<typeof businessPicker>[0];
+    const raw = '{"suites":["b","a"],"functional":["pre"]}';
+    await writeFile(join(root, 'quick-test.json'), raw);
+    const picker = businessPicker(library, raw);
+    expect(picker.batches.map((b) => b.id)).toEqual(['b', 'a']);
+    const selection = pickerSelection(picker, [
+      { suite: 'a', keys: ['shared#2'] },
+      { suite: 'b', keys: ['shared'] },
+    ]);
+    const ids = suites.map((s) => s.id);
+    await saveBusinessSuites(root, raw, ids, selection.suites, selection.filters);
+    const saved = await readFile(join(root, 'quick-test.json'), 'utf8');
+    const groups = quickGroups(saved, ids);
+    expect(groups.filters).toEqual([{ suite: 'a', keys: ['shared#2'] }]);
+    expect(businessPicker(library, saved).batches[1].cases.map((c) => c.selected)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    const timeline = quickTimeline({ config: library, tests: library }, groups, 'all');
+    expect(timeline.map((s) => [s.suite, s.cases.length])).toEqual([
+      ['pre', 1],
+      ['b', 1],
+      ['a', 1],
+    ]);
+    const subset = batchSubset([library.suites[2], library.suites[1]], groups.filters);
+    const config = library as unknown as Parameters<typeof debugSelection>[0];
+    const tests = library as unknown as Parameters<typeof debugSelection>[1];
+    const args = { suiteIds: groups.business, subset: JSON.parse(JSON.stringify(subset)) };
+    expect(debugSelection(config, tests, args).cases).toMatchObject([
+      { suiteId: 'b', testId: 'shared' },
+      { suiteId: 'a', testId: 'shared', fixture: 'alternate', commonScenes: ['env'] },
+    ]);
+    expect(() =>
+      debugSelection(config, tests, { ...args, subset: { ...args.subset, masks: ['1', '000'] } }),
+    ).toThrow();
+    config.suites[1].cases.pop();
+    expect(() => debugSelection(config, tests, args)).toThrow(/已更改/);
+    expect(() =>
+      quickTimeline(
+        { config: library, tests: library },
+        { ...groups, filters: [{ suite: 'a', keys: ['gone'] }] },
+        'business',
+      ),
+    ).toThrow(/失效/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

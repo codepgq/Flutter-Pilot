@@ -317,7 +317,7 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 | `.flutter-pilot/scenes/index.json`                    | Scene v2 根清单，引用规则、正文、targets 和 actions。                                                              |
 | `.flutter-pilot/docs/README.md`                       | [使用手册](resources/testing/docs/README.md)，工作台「测试 → 单条调试」可直接打开。                                |
 | `.flutter-pilot/tests/index.json`                     | [测试目录清单](docs/testing.md#流程图和用例迁移)，按 cases 和 suites 映射定位资源，launch 保存启动配置。           |
-| `.flutter-pilot/quick-test.json`                      | 一键测试范围。`suites` 指定业务套件；项目有多个套件时必须配置。详见 [分类批量测试](docs/testing.md#分类批量测试)。 |
+| `.flutter-pilot/quick-test.json`                      | 一键测试范围。在「测试 → 选择业务套件」跨批次多选。多套件时必须指定 `suites`，部分选择由 `caseFilters` 记录。详见 [分类批量测试](docs/testing.md#分类批量测试)。 |
 | `.flutter-pilot/tests.json`                           | 旧版测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。                                       |
 | `.flutter-pilot/suites.json`                          | 旧版独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                                                          |
 | `.flutter-pilot/test-center.local.json` 与 `reports/` | 本机发现信息和运行产物，不进版本库。                                                                               |

@@ -612,3 +612,11 @@ it('discovers Web proxy preparation and limits offline in overview/http and rele
     expect(getMcpPrompt(name).messages[0].content.text).toContain('webProxy');
   }
 });
+
+it('explains the scope of workbench case filters offline', () => {
+  for (const name of ['capabilities', 'run_debug_suite']) {
+    expect(getMcpPrompt(name).messages[0].content.text).toContain('caseFilters');
+  }
+  for (const topic of ['overview', 'workflow'] as const)
+    expect(JSON.stringify(getUsageGuide(topic))).toContain('caseFilters');
+});

@@ -1,6 +1,9 @@
 import { matchingOutboundPeers } from './testing/ws-selector';
 import { quickMode, type QuickMode, type QuickPlans } from './testing/quick-modes';
 import {
+  businessPicker,
+  pickerSelection,
+  quickRevision,
   quickGroups,
   quickTimeline,
   saveBusinessSuites,
@@ -11,7 +14,13 @@ import { freezeSceneActions } from './workflows/model';
 import { summarizeDebugCaseForHtml } from './testing/debug-report';
 import { safePath, readText as readProjectText } from './scene-files';
 import { debugBatch, findDebugCenter, launchDebugProcess, startDebugBatch } from './testing/debug-client';
-import { readDebugProject, readQuickProject, autoMigrateTests, saveTestCase } from './testing/debug-runner';
+import {
+  listTestDefinitions,
+  readDebugProject,
+  readQuickProject,
+  autoMigrateTests,
+  saveTestCase,
+} from './testing/debug-runner';
 import { setTimeout as wait } from 'node:timers/promises';
 import { TestError, testActionReferences } from './testing/model';
 import { AutomationController } from './automation/controller';
@@ -1217,7 +1226,7 @@ class Workbench {
   private quickFile?: string;
   private quickPlans?: QuickPlans;
   private quickScope?: NonNullable<WorkbenchState['tests']>['plan'];
-  private async runRealBusiness() {
+  private async runRealBusiness(expectedRevision?: string) {
     const id = randomUUID(),
       startedAt = Date.now(),
       key = this.executionKey();
@@ -1239,8 +1248,11 @@ class Workbench {
     progress('Real API · 预检用例和已连接的 App');
     try {
       const project = await readQuickProject(root);
+      const raw = await readProjectText(root, 'quick-test.json', 65536);
+      if (expectedRevision && expectedRevision !== quickRevision(raw, project.config.suites))
+        throw new TestError('EDIT_CONFLICT', '业务套件或选择已改变，请刷新后再运行。');
       const groups = quickGroups(
-        await readProjectText(root, 'quick-test.json', 65536),
+        raw,
         project.config.suites.map((s) => s.id),
       );
       const timeline = quickTimeline(project, groups, 'business');
@@ -1357,13 +1369,14 @@ class Workbench {
     }
     if (!this.disposed) await vscode.env.openExternal(vscode.Uri.file(this.quickFile));
   }
-  async quickTest(reportOnly: boolean, requestedMode?: unknown) {
+  async quickTest(reportOnly: boolean, requestedMode?: unknown, expectedRevision?: string) {
     if (!vscode.workspace.isTrusted || vscode.env.remoteName || this.disposed || !this.quick)
       throw new Error('请打开已接入测试的受信任本机项目。');
     if (reportOnly) {
       if (this.quickFile) await vscode.env.openExternal(vscode.Uri.file(this.quickFile));
       return;
     }
+    if (this.savingBusiness) throw Error('正在保存业务测试选择，请稍后再运行。');
     if (this.quick.running) return;
     this.ensureEnvironmentMutable();
     const mode = quickMode(requestedMode);
@@ -1372,7 +1385,7 @@ class Workbench {
     if (network === 'real_api') {
       if (mode !== 'business' || this.mode !== 'vm' || this.vm.state.status !== 'connected')
         throw Error('请选择业务测试并连接已启动的 Flutter App。');
-      return this.runRealBusiness();
+      return this.runRealBusiness(expectedRevision);
     }
     if (this.vm.state.status === 'connected')
       throw new Error('独立测试需要单独启动 App，请先断开当前项目 VM。');
@@ -1387,7 +1400,14 @@ class Workbench {
       const dir = join(workspace, '.flutter-pilot', 'reports', `quick-${id}`);
       const child = await launchDebugProcess(
         { workspace, node, entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs') },
-        ['quick', '--batch-id', id, '--mode', mode],
+        [
+          'quick',
+          '--batch-id',
+          id,
+          '--mode',
+          mode,
+          ...(expectedRevision ? ['--quick-revision', expectedRevision] : []),
+        ],
       );
       let previous = '';
       while (!this.disposed) {
@@ -2278,52 +2298,53 @@ class Workbench {
     if (this.testEnvironments.size && !this.tests.snapshot.activeRunId)
       throw new McpToolError('TEST_CLEANUP_REQUIRED', '上次测试环境尚未恢复，请先在业务测试中恢复环境。');
   }
-  private async chooseBusinessSuites() {
-    if (!vscode.workspace.isTrusted || this.quick?.running)
-      throw Error('请在受信任的工作区且批量测试空闲时配置套件。');
-    const root = this.project.directory;
-    const raw = await readProjectText(root, 'quick-test.json', 65536);
-    const { config } = await readQuickProject(this.project.directory);
-    const available = config.suites.map((s) => s.id);
-    const groups: Pick<ReturnType<typeof quickGroups>, 'business' | 'selfCheck'> = raw === undefined &&
-    available.length !== 1
-      ? { business: [], selfCheck: [] }
-      : quickGroups(raw, available);
-    const order = [...new Set([...groups.business, ...available])].filter(
-      (id) => !groups.selfCheck.includes(id),
-    );
-    const items = order.map((label) => {
-      const suite = config.suites.find((s) => s.id === label)!;
-      const ids = new Set(suite.cases.map((item) => (typeof item === 'string' ? item : item.testId)));
-      return {
-        label,
-        picked: groups.business.includes(label),
-        description: ids.size + ' 条用例 · 执行 ' + suite.cases.length + ' 次',
-      };
-    });
-    const selection = await vscode.window.showQuickPick(items, {
-      canPickMany: true,
-      title: '选择业务套件',
-      placeHolder: '按列表顺序运行，跨套件重复用例会执行多次。回车保存',
-    });
-    if (!selection) return;
-    const selected = new Set(selection.map((item) => item.label));
-    const suites = order.filter((id) => selected.has(id));
-    if (this.disposed || this.quick?.running) return;
-    if (
-      vscode.workspace.textDocuments.some(
-        (doc) => doc.isDirty && doc.uri.fsPath === join(root, 'quick-test.json'),
+  private savingBusiness = false;
+  private async chooseBusinessSuites(payload: Record<string, unknown>) {
+    const reply = (result: object) =>
+      this.panel?.webview.postMessage({ type: 'tests.business', requestId: payload.requestId, ...result });
+    let revision: string;
+    const saving = payload.selection !== undefined;
+    try {
+      if (!vscode.workspace.isTrusted || this.quick?.running)
+        throw Error('请在受信任的工作区且批量测试空闲时配置套件。');
+      this.savingBusiness = saving;
+      const root = this.project.directory;
+      const [raw, library] = await Promise.all([
+        readProjectText(root, 'quick-test.json', 65536),
+        listTestDefinitions(this.folder.uri.fsPath, 0),
+      ]);
+      const data = businessPicker(library, raw);
+      if (!saving) {
+        void reply({ data });
+        return;
+      }
+      if (payload.revision !== data.revision) throw Error('测试目录或配置已更改，请重新加载后选择。');
+      if (this.disposed || this.quick?.running) throw Error('当前无法更改选择。');
+      if (
+        vscode.workspace.textDocuments.some(
+          (doc) => doc.isDirty && doc.uri.fsPath === join(root, 'quick-test.json'),
+        )
       )
-    )
-      throw Error('请先保存 quick-test.json 中的编辑。');
-    const latest = await readQuickProject(this.project.directory);
-    await saveBusinessSuites(
-      root,
-      raw,
-      latest.config.suites.map((s) => s.id),
-      suites,
-    );
-    await this.refreshTests();
+        throw Error('请先保存 quick-test.json 中的编辑。');
+      const { suites, filters } = pickerSelection(data, payload.selection);
+      const saved = await saveBusinessSuites(
+        root,
+        raw,
+        library.suites.map((s) => s.id),
+        suites,
+        filters,
+      );
+      revision = quickRevision(saved, library.suites);
+      await this.refreshTests();
+      void reply({ saved: true });
+    } catch (error) {
+      void reply({ error: messageOf(error) });
+      return;
+    } finally {
+      this.savingBusiness = false;
+    }
+    if (payload.run === true)
+      void this.quickTest(false, 'business', revision).catch((error) => this.report(error));
   }
   private async refreshTests(auto = false) {
     const migration =
@@ -2343,7 +2364,7 @@ class Workbench {
             config.suites.map((s) => s.id),
           );
           this.quickPlans = {};
-          for (const mode of Object.keys(groups) as QuickMode[]) {
+          for (const mode of ['business', 'selfCheck', 'all'] as const) {
             if (mode !== 'business' && !groups.selfCheck.length) continue;
             const suites = groups[mode];
             const timeline = quickTimeline(definition, groups, mode);
@@ -3507,7 +3528,7 @@ class Workbench {
       });
       return;
     }
-    if (action === 'tests.chooseBusiness') return this.chooseBusinessSuites();
+    if (action === 'tests.chooseBusiness') return this.chooseBusinessSuites(payload);
     if (action === 'tests.refresh') {
       await this.refreshTests(true);
       return;

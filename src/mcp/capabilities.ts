@@ -32,7 +32,7 @@ export const capabilityRoutes = [
     prompt: 'run_debug_suite',
     topics: ['workflow', 'overview'],
     workflow:
-      'CLI、测试中心和 MCP 共用独立 runner。Web 套件按 runtime=web 和本地 webUrl 启动 Chromium，逐例隔离 Context。每批一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。用 get_debug_batch 查报告，取消不重放。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。工作台和侧栏的一键业务测试读取 .flutter-pilot/quick-test.json；多个套件时必须指定 suites。',
+      'CLI、测试中心和 MCP 共用独立 runner。Web 套件按 runtime=web 和本地 webUrl 启动 Chromium，逐例隔离 Context。每批一次启动，逐例隔离，热更新由 Flutter machine protocol 确认。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。用 get_debug_batch 查报告，取消不重放。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。工作台和侧栏的一键业务测试读取 .flutter-pilot/quick-test.json；多个套件时必须指定 suites。工作台「选择业务套件」可跨批次勾选用例，部分选择保存在 quick-test.json 的 caseFilters，未分组仅支持单条调试。',
   },
   {
     id: 'browser',

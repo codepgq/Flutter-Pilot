@@ -36,3 +36,10 @@ export interface QuickSuite {
   cases: QuickCase[];
   reason?: string;
 }
+
+export type BusinessPickerData = {
+  revision: string;
+  warning?: string;
+  batches: { id: string; cases: { key: string; testId: string; name: string; selected: boolean }[] }[];
+  ungrouped: { testId: string; name: string }[];
+};

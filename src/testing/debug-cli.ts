@@ -5,3 +5,4 @@ export { runQuickTest } from './quick-test';
 export { createFlowIndex } from './flow';
 
 export { startDebugBatch, debugBatch } from './debug-client';
+export { batchSubset } from './business-selection';
