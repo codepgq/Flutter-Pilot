@@ -82,7 +82,7 @@ function requireQuickSuites(groups: ReturnType<typeof quickGroups>, mode: QuickM
   return groups[mode];
 }
 export function quickTimeline(
-  project: Awaited<ReturnType<typeof readDebugProject>>,
+  project: Pick<Awaited<ReturnType<typeof readDebugProject>>, 'config' | 'tests'>,
   groups: ReturnType<typeof quickGroups>,
   mode: QuickMode,
 ): QuickSuite[] {
@@ -99,7 +99,7 @@ export function quickTimeline(
     };
   });
 }
-interface Row extends QuickSuite {
+export interface Row extends QuickSuite {
   details?: DebugBatchReport['cases'];
   startup?: DebugBatchReport['startup'];
   coldStarts?: number;
@@ -264,6 +264,8 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
     for (const suite of quickTimeline(definition, groups, mode)) rows.push({ ...suite, status: 'skipped' });
     const selected = new Set(rows.flatMap((r) => r.cases.map((c) => c.testId)));
     excluded = tests.tests.filter((t) => !selected.has(t.id)).map((t) => t.id);
+    if (tests.tests.some((test) => selected.has(test.id) && (test.mode === 'real_api' || test.requiresLogin)))
+      throw Error('真实请求或手动登录需要在插件中连接已启动的 Flutter App。');
     await progress('正在准备 Flutter Pilot Test');
     const deviceId = await prepareTestSimulator(config.device);
     const business = rows.filter((row) => row.stage === 'business');

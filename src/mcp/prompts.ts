@@ -63,12 +63,13 @@ const templates = {
   },
   mock_workflow: {
     description:
-      '完整业务联调：复用或启动 App、准备 API/WS Mock、执行 Scene 操作、验证 HTTP/WS/UI 或 Test Case，并归档公共 actions。',
+      '完整业务联调，选择 Mock Scene 或真实 API，执行 Scene 操作、验证 HTTP/WS/UI 或 Test Case，并归档公共 actions。',
     topics: ['workflow'],
     steps: [
       '通过 list_sessions 选择项目及 runtimeTargets 中的运行目标，网络工具显式传 target:{runtimeId,generation}；多连接目标不能依赖焦点推断。Flutter UI、热更新与设备能力仍属于 Flutter 目标，代理仅提供 HTTP。',
       '重复的登录、填表、下单确认操作优先复用 Scene 操作：先 list_scenes，再按 sceneId 调用 list_scene_actions。首次探索和验证后在 scenes/ 目录 保存 targets 与 actions，reload_rules 更新快照，后续 run_scene_action 一次启动，由插件执行，不逐步重新寻找控件或调用模型；get_scene_action_run 查看进度，cancel_scene_action_run 停止。',
-      '首次编写可参考宿主 .flutter-pilot/docs/README.md，用 save_test 新增用例或按 list_tests 返回的 revision 更新。宿主测试中心提供业务流程图，自动迁移失败可按提示修复后预览。需要可重复业务测试时，先 list_tests，按 files.tests 引用同一 Scene 操作，配置本轮 HTTP 参数/响应提取、关联 WS 和精确订单行 UI 断言；run_test 启动、get_test_run 查询，只有 passed 表示通过，cancel_test_run 取消。临时 Scene/有状态 Mock 随本轮恢复；先验证本轮请求，再注入同一订单事件。',
+      '按宿主用例选择模式。流程回归默认 mock_scene。真实链路使用 real_api，直接在已连接的 Flutter App 通过 run_test 执行，跳过下面的 Mock 设置、重启和注入步骤。waitingForLogin:true 时先等用户登录并确认，再通过工作台或 resume_test_run 继续同一个 runId。',
+      '首次编写可参考宿主 .flutter-pilot/docs/README.md，用 save_test 新增用例或按 list_tests 返回的 revision 更新。宿主测试中心提供业务流程图，自动迁移失败可按提示修复后预览。需要可重复业务测试时，先 list_tests，按 files.tests 引用同一 Scene 操作，配置本轮 HTTP 参数/响应提取、关联 WS 和精确订单行 UI 断言；run_test 启动、get_test_run 查询，只有 passed 表示通过，cancel_test_run 取消。mock_scene 下临时 Scene/有状态 Mock 随本轮恢复，模拟订单事件前先验证本轮请求。',
       '把任务拆成接口或消息条件、Mock 预期、界面操作和可观察的通过标准；按实际涉及的域读取 http、ws、ui 指南。不要求不存在的网络事件，不凭空增加测试场景。',
       '任务要求多状态验证时，按本次指定场景逐个执行，例如下单成功、失败和资产变化；每个场景先构造 API 响应或 WS 事件，再操作目标 Key 并核对结果，避免前一场景的规则、消息或页面状态干扰下一场景。',
       '用 list_sessions 确认项目、设备和已有 App；未启动时按现有命名配置 start_app，TIMEOUT 先查状态不重复启动。get_network_status 记录路径与开关；已有操作按说明确认前提，仅缺少操作或定位失效时 get_ui_snapshot 探索真实 Key。记录请求/消息基线。',

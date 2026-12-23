@@ -340,7 +340,9 @@ test('test controls resolve Scene action inputs, respect ownership and cancel on
         runId: 'active',
         name: '本轮订单 pending',
         status: 'running',
-        message: '正在运行',
+        mode: 'real_api',
+        waitingForLogin: true,
+        message: '请登录',
         cancelRequested: false,
         steps: [],
         assertions: [],
@@ -349,6 +351,8 @@ test('test controls resolve Scene action inputs, respect ownership and cancel on
     },
   });
   await expect(page.getByRole('button', { name: '运行测试', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '已登录，继续测试' }).click();
+  expect(await messages(page)).toContainEqual({ action: 'tests.resume', payload: { runId: 'active' } });
   await page.getByRole('button', { name: '取消测试', exact: true }).click();
   expect(await messages(page)).toContainEqual({ action: 'tests.cancel', payload: { runId: 'active' } });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -824,6 +828,39 @@ test('Web Scene with no managed Page offers explicit one-click open and run usin
   });
 });
 
+test('真实业务套件只在当前 App 已连接时可运行', async ({ page }) => {
+  await page.goto('/');
+  const show = (status: string, network: string) =>
+    update(page, {
+      vm: {
+        status,
+        warnings: [],
+        captureEnabled: true,
+        instances: 0,
+        isolates: 1,
+        recorded: 0,
+        mockEnabled: false,
+      },
+      tests: {
+        ...base.tests,
+        quick: {
+          running: false,
+          message: '',
+          plans: { business: { network, suites: ['release'], unique: 1, total: 1, caseIds: ['pending'] } },
+        },
+      },
+    });
+  await show('disconnected', 'real_api');
+  await page.getByRole('button', { name: /^测试/ }).click();
+  const start = page.getByRole('button', { name: '运行业务测试', exact: true });
+  await expect(start).toBeDisabled();
+  await show('connected', 'real_api');
+  await expect(page.getByText(/Real API · 当前 App/)).toBeVisible();
+  await start.click();
+  expect(await messages(page)).toContainEqual({ action: 'tests.quick', payload: { mode: 'business' } });
+  await show('connected', 'mixed');
+  await expect(start).toBeDisabled();
+});
 test('业务测试支持一键回归、运行互斥与查看汇总报告', async ({ page }) => {
   await page.goto('/');
   const show = async (quick: object) =>

@@ -20,6 +20,24 @@ import { readFile } from 'node:fs/promises';
 import { validateScenePackage } from '../src/scenes';
 
 describe('Agent usage guide contracts', () => {
+  it('explains both Flutter test modes and login handoff in offline discovery', () => {
+    for (const text of [
+      agentInstructions,
+      JSON.stringify(getUsageGuide('overview')),
+      JSON.stringify(getUsageGuide('workflow').testing),
+      ...['capabilities', 'mock_workflow', 'run_test'].map(
+        (name) => getMcpPrompt(name).messages[0].content.text,
+      ),
+    ]) {
+      for (const term of ['mock_scene', 'real_api', 'resume_test_run']) expect(text).toContain(term);
+    }
+    for (const name of ['list_tests', 'save_test', 'run_test'] as const) {
+      for (const text of [mcpTools[name].description, getMcpPrompt(name).messages[0].content.text]) {
+        for (const term of ['mock_scene', 'real_api', 'requiresLogin']) expect(text).toContain(term);
+      }
+    }
+    expect(getMcpPrompt('run_debug_suite').messages[0].content.text).toContain('real_api');
+  });
   it('routes interactive discovery through offline prompts and guides', () => {
     for (const name of [
       'get_interactive_elements',

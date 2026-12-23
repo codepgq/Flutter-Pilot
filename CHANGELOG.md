@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.58 — Flutter 真实 API 业务测试与人工登录（2026-12-23）
+
+- 业务用例默认沿用 `mock_scene`。选择 `real_api` 后，在已连接的 Flutter Debug App 复用 Scene 操作，临时暂停插件的 HTTP 和 WS Mock，结束后恢复。宿主选择环境和账号，真实提交无法自动撤回。
+- 设置 `requiresLogin: true` 时，测试在前置操作前等待。手动登录后在工作台或侧栏点击继续，也可通知 Agent 通过 `resume_test_run` 继续原运行。
+- 支持单条调试、MCP `run_test` 和工作台或侧栏的真实业务批次。真实用例单独组批，串行执行，失败即停。独立 CLI 和 `run_debug_suite` 不执行真实用例或登录等待。
+- 更新[宿主手册](resources/testing/docs/README.md)、示例、MCP 离线指南与 Viktor 集成提示词。已有用例无需迁移。
+
 ## 0.0.57 — 侧栏刷新（2026-12-22）
 
 - 点击侧栏项目名右侧的刷新图标，重读项目设置、启动配置、场景、测试用例与套件，并同步已激活的 Mock。无需迁移配置。

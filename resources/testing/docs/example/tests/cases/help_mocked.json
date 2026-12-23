@@ -1,6 +1,7 @@
 {
   "id": "help_mocked",
   "name": "打开帮助页并显示本轮模拟接口返回的标题",
+  "mode": "mock_scene",
   "groupId": "navigation",
   "tags": ["首页", "帮助", "Mock"],
   "sceneId": "example_help_api",

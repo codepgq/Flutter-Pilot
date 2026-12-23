@@ -161,7 +161,7 @@ export class SceneController {
     runId: string,
     sceneId?: string,
     httpOverrides: Rule[] = [],
-    options: { deferWs?: boolean; snapshot?: SceneDocument } = {},
+    options: { deferWs?: boolean; snapshot?: SceneDocument; realApi?: boolean } = {},
   ) {
     return this.enqueue(async () => {
       this.ensureNoRun();
@@ -171,7 +171,9 @@ export class SceneController {
       const snapshot = this.host.snapshot();
       if (!snapshot.connected || snapshot.proxyRulesUnreachable)
         throw new Error('测试环境尚未连接，不能开始测试');
-      const mockId = sceneId ?? this.activeSceneId;
+      if (options.realApi && (sceneId !== undefined || httpOverrides.length))
+        throw new Error('真实请求测试不能装载 Mock。');
+      const mockId = options.realApi ? null : (sceneId ?? this.activeSceneId);
       const snapshotDoc =
         options.snapshot ?? (await this.targetOperation(() => this.store.prepareSnapshot([], mockId)));
       const source = snapshotDoc.scenes.find((scene) => scene.id === mockId);

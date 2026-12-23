@@ -1,5 +1,30 @@
 # Flutter Pilot 宿主项目使用手册
 
+## Flutter 业务测试怎么选
+
+宿主在每条用例顶层设置 `mode`。两种方式都能复用同一个 Scene 操作。比如从首页点击帮助按钮，日常回归可以检查固定标题，上线前可以检查真实接口和页面。
+
+| 测试目的 | 用例配置 | 如何验证 | 同一操作的示例 |
+| --- | --- | --- | --- |
+| 日常回归，覆盖流程、逻辑和异常分支 | `"mode": "mock_scene"`，旧用例省略时默认使用 | 指定 Mock Scene，核对 `mocked: true`、预设响应和页面结果 | [Mock Scene 打开帮助页](example/tests/cases/help_mocked.json) |
+| 上线前验证真实 API 全流程 | `"mode": "real_api"` | 在已连接的 Flutter Debug App 检查本轮 HTTP 路径、状态、`mocked: false` 和最终页面。验证 WS 时用 `outcome: "original"` | [Real API 登录后打开帮助页](example/help-real.json) |
+
+要为同一操作新增真实用例，复制 Mock 用例并换一个 ID，保留 `action.sceneId` 和 `action.actionId`，显式设置 `mode` 为 `real_api`。去掉顶层 `sceneId`、`mock`、注入事件、`runtime` 步骤及依赖 Mock 规则的断言。仅删除顶层 `sceneId` 仍可能沿用已激活的 Mock。按[创建测试用例](#创建测试用例)登记新用例，原有回归可以照常跑。
+
+**运行真实用例前**，宿主选择环境、账号和测试范围，启动并连接 Flutter Debug App。运行一条用例时用[单条调试](#单条调试)或 MCP `run_test`。批量运行时用工作台或侧栏的[业务测试](#一键测试)。插件运行期间暂停当前目标的 HTTP 和 WS Mock，保留所需采集，结束时恢复原设置。外部代理、宿主自带的模拟数据和缓存由宿主检查。真实写入无法自动撤回。
+
+### 需要手工登录时
+
+1. 在需要暂停的用例顶层加 `"requiresLogin": true`。插件在该用例的 `setup` 前显示「等待登录」。每次执行都等一次，已登录时也要确认。省略该字段直接执行。
+2. 在 App 内手动登录并回到用例要求的起始页。点击工作台或侧栏的「已登录，继续测试」，也可以告诉 Agent「我已登录，可以继续」。无需向 Agent 提供密码或验证码。
+3. 确认后从原用例继续。插件只接收继续信号，宿主可在 `setup` 验证账号或页面 Key。主流程在 `setup` 后重新建立网络基线，登录流量不会满足主流程断言。
+
+等待期间保留设备锁，不消耗用例执行超时。可以取消，断线或结果不明时先查原运行和业务结果，避免重复提交。
+
+## 手册同步与升级
+
+**0.0.58 · 两种业务测试方式与人工登录**　旧用例默认沿用 `mock_scene`，无需迁移。真实 API 用例显式设置 `real_api`，与 Mock 分批运行。可按需启用 `requiresLogin`。[对照示例和登录步骤](#flutter-业务测试怎么选) · [真实套件登记](#一键测试)。升级后重新加载插件并重连 MCP，让 Agent 发现 `resume_test_run`。
+
 **0.0.57 · 侧栏刷新**　无需迁移配置。外部修改文件后，点击 IDE 侧栏项目名右侧的刷新图标，等同于工作台「刷新全部」。它会重读当前项目设置、启动配置、场景、测试用例和套件，同步已激活的 Mock，不执行测试。若提示任务占用，等待任务结束后再刷新。
 
 **0.0.54 · Flutter 预检与 VM WebSocket 投递修复**　Flutter 启动时忽略不完整的 `GIT_CONFIG_*` 配置，预检和热重启失败时显示具体原因。普通 VM 测试可用 `events[].outboundContains` 匹配主流程内唯一在线连接的出站原文；握手 URL 未知时，投递成功后记录事件 URL，已知时仍须一致。无需迁移 Scene 或用例。
@@ -8,7 +33,7 @@
 
 **0.0.51 · 统一测试报告**　修复一键测试结束后自动打开旧版汇总页的问题。业务测试、功能验证、完整测试和独立批次共用新版报告，可按用例、错误信息和日志检索，按状态或耗时筛选。跨批次重复执行同一用例时，截图和日志按各自的执行序号关联。 在 Cursor 侧栏或工作台点击「测试」后，打开 `.flutter-pilot/reports/quick-<ID>/report.html` 即可查看。展开「测试范围」查看各套件和未选用例。升级后无需修改 `quick-test.json` 或用例定义；新版样式仅用于新生成的报告。
 
-适用于 Flutter Pilot `0.0.54`。安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 **从 0.0.52 升级：** 无需修改 Scene 或用例。若项目有两个或更多套件，请确认 `.flutter-pilot/quick-test.json` 的 `suites` 已列出本轮业务套件；也可在工作台点击「选择业务套件」后保存。只有一个套件时可省略该文件。
 
@@ -22,6 +47,7 @@
 
 | 我想做什么                           | 从哪里开始                                                        |
 | ------------------------------------ | ----------------------------------------------------------------- |
+| 选择 Mock Scene 或真实 API，处理登录等待 | [两种测试方式](#flutter-业务测试怎么选) · [手工登录](#需要手工登录时) |
 | 第一次连接 Flutter App               | [连接调试与功能入口](#连接调试与功能入口)                         |
 | 弄清场景、操作和测试的关系           | [认识 Scene](#认识-scene)                                         |
 | 按示例跑通一个页面                   | [从首页打开帮助页](#从首页打开帮助页)                             |
@@ -83,7 +109,8 @@
 | ------------------------------------------------------------ | -------------------------------------------------------- |
 | [场景交换包](example/scene-package.json)                     | 首页按钮 Key、接口方法、主机、路径、响应结构             |
 | [只检查页面的用例](example/tests/cases/help_visible.json)    | 操作所属 Scene ID、目标页的可见 Key                      |
-| [检查接口和页面的用例](example/tests/cases/help_mocked.json) | 另填 Mock Scene ID、接口匹配条件、响应字段和页面预期文字 |
+| [真实 API 用例](example/help-real.json) | 操作引用、接口路径、页面 Key 和是否需要手工登录 |
+| [Mock 接口和页面用例](example/tests/cases/help_mocked.json) | 另填 Mock Scene ID、接口匹配条件、响应字段和页面预期文字 |
 | [完整测试清单](example/tests/index.json)                     | 用例与套件映射、独立 Debug 入口                          |
 | [导航冒烟套件](example/tests/suites/navigation_smoke.json)   | 本批次执行的用例 ID 和顺序                               |
 | [一键测试范围](example/quick-test.json)                      | 业务套件列表；多个套件时复制到 `.flutter-pilot/quick-test.json` |
@@ -96,7 +123,7 @@
 4. 回到首页，选择导航场景，展开「查看操作步骤」，核对按钮和起始页，点击「运行操作」。确认进入帮助页且目标控件可见。用例执行前再回到首页。
 5. 复制 `help_visible.json`，将 `action.sceneId` 换成导航场景的实际 ID，`action.actionId` 填实际操作 ID，示例为 `open_help`。将 `expect.ui[0].selector.key` 换成目标页的实际 Key。按[创建测试用例](#创建测试用例)登记并运行。预期 `help_content` 在 10 秒内通过。
 
-### 再验证接口和标题
+### 用 Mock Scene 验证接口和标题
 
 当 App 在点击帮助按钮后发起请求时，按下一节确认规则命中，然后复制 `help_mocked.json`。两个场景引用分别填写。
 
@@ -110,6 +137,12 @@
 | `expect.ui[0].selector.key`    | `help.content`                  | 绑定标题文字的真实控件 Key                                |
 
 回到首页，确认这次打开会重新请求数据，再运行 `help_mocked`。预期 `help_response` 和 `help_title` 同时通过。若页面一直读取本地缓存，先确定能触发请求的入口，或只运行 `help_visible` 检查页面。
+
+### 用真实 API 验证同一条路径
+
+复制 [help-real.json](example/help-real.json)，将 `action.sceneId` 换成上面的导航场景 ID，按宿主实际接口修改 `GET /v1/help` 和 `help.content`。按[创建测试用例](#创建测试用例)保存为 `help_real`。示例没有加入默认 Mock 套件。
+
+运行 `help_real`，按[手工登录](#需要手工登录时)回到首页并确认继续。检查 `help_response` 收到本轮未模拟的 200 响应，`help_content` 在页面可见。如果命中本地缓存导致没有新请求，只能确认页面结果，接口断言会超时。
 
 ## 模拟 HTTP API
 
@@ -296,12 +329,14 @@ node dist/pilot-debug.mjs save-test --project "DIR" --file "FILE" --revision "HA
 | ----------------- | ------------------------------------------------------------------- |
 | `id`、`name`      | 稳定且唯一的用例 ID 和便于阅读的名称。复制为新用例时两者都调整      |
 | `groupId`、`tags` | 可选。用于流程图分组和搜索，例如 `navigation` 和 `["首页","帮助"]`  |
+| `mode` | v2 和 v3 都支持 `mock_scene`（默认）或 `real_api`，详见[两种测试方式](#flutter-业务测试怎么选) |
+| `requiresLogin` | 可选。`true` 在已连接的 Flutter App 等待人工确认，适用于两种方式的单条调试和真实 API 业务批次 |
 | `action`          | 指定 `sceneId` 与 `actionId`，对应已保存的主操作                    |
 | `inputs`          | 可选的主操作参数，例如 `{"keyword":"退款"}`。运行时输入可覆盖默认值 |
-| `sceneId`         | 可选的本轮 Mock 场景。连接当前 App 调试时省略此项会沿用当前激活环境 |
+| `sceneId`         | 仅 `mock_scene` 可选。连接当前 App 调试时省略此项会沿用当前激活环境 |
 | `setup`           | 需要登录、切换账号或进入起始页时，按顺序引用前置操作并传入参数      |
 | `expect`          | 至少一项业务断言，按实际行为选择 `http`、`ws`、`ui`                 |
-| `events`、`mock`  | 按需声明关联推送，或使用本轮状态机模拟保存后重新查询的结果          |
+| `events`、`mock`  | 仅 `mock_scene` 使用。按需声明关联推送，或使用状态机模拟保存后重新查询          |
 
 **第 2 步，登记用例。** 已有 `tests/index.json` 时，只往其中的 `cases` 数组追加下面的对象。保留其他用例、版本、`launch`、`suites` 和迁移信息。
 
@@ -352,13 +387,26 @@ node dist/pilot-debug.mjs save-test --project "DIR" --file "FILE" --revision "HA
 ## 单条调试
 
 1. 连接目标 Flutter Debug App，进入用例要求的起始页，确认待验证的结果还没有出现。有登录前提时核对账号。需要本轮 HTTP 或 WS 证据时，确认对应客户端或订阅已接入。
-2. 打开「测试 → 单条调试」，点击「刷新」，选择用例并核对操作来源，按需填参数。单击「运行测试」。本轮使用冻结的定义和设备锁，等运行结束再调整环境。
+2. 打开「测试 → 单条调试」，点击「刷新」，核对用例显示的「Mock Scene」或「Real API」和操作来源，按需填参数。单击「运行测试」。若显示「等待登录」，按[手工登录](#需要手工登录时)继续。本轮使用冻结的定义和设备锁，等运行结束再调整环境。
 3. 查看运行 ID、步骤、断言和清理结果。`applied` 表示环境已同步，`completed` 表示操作步骤已完成。用例全部通过的状态是 `passed`。
 4. 若需要中止，点击「取消测试」并等待清理结果。断线后先查本轮 UI 和请求，连接恢复后按提示「恢复测试环境」。清理只恢复测试环境，已发生的业务提交需要单独核对。
 
 ## 一键测试
 
-工作台「测试」页和 Cursor 侧栏都可以按类别运行批量测试：业务测试、功能验证、完整测试。完成后打开 `.flutter-pilot/reports/quick-<ID>/report.html`。业务测试的范围写在 `.flutter-pilot/quick-test.json`。示例见 [一键测试范围](example/quick-test.json)。
+工作台「测试」页和 Cursor 侧栏都可以按类别运行批量测试。先核对所选套件内的用例模式。
+
+- **Mock Scene 回归**使用独立运行器，先断开当前项目 VM。需要人工确认的 Mock 用例请在已连接 App 中单条调试。
+- **真实 API 回归**保持 VM 连接，只选全部用例均为 `real_api` 的业务套件。在工作台点击「运行业务测试」，或在侧栏选择「业务测试」后点击「运行真实 API 测试」。在同一 App 串行执行，保留前一例的页面和登录状态，宿主安排每例起点。遇到失败、取消或断线即停止。真实用例和 Mock 用例分批运行。「功能验证」「完整测试」、独立测试中心、CLI 批次和 MCP `run_debug_suite` 不执行真实用例。
+
+例如已登记 `help_real` 后，可将下面的单个套件保存到 `tests/suites/navigation_real.json`。在 `tests/index.json` 的 `suites` 中追加 `{"id":"navigation_real","file":"navigation_real.json"}`，保留原有 `launch`。首次添加套件时，清单需包含 `"launch":{"version":1}`。真实批次只读取套件定义，无需额外启动入口。
+
+```json
+{"id":"navigation_real","cases":["help_real"]}
+```
+
+刷新后在「选择业务套件」只勾选 `navigation_real` 并保存。跑日常回归时选回 `navigation_smoke`。两者可以共存于同一测试库。
+
+完成后打开 `.flutter-pilot/reports/quick-<ID>/report.html`。业务测试的范围写在 `.flutter-pilot/quick-test.json`。示例见 [一键测试范围](example/quick-test.json)。
 
 ```json
 {"suites":["orders"],"functional":["preflight","storage","startup"]}
@@ -422,7 +470,7 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 | 导入后提示找不到操作        | 按导入后的 Scene ID 更新用例，再检查操作 ID、`targets` 和 `call` 依赖                                 |
 | VM 连接成功却没有 HTTP 记录 | 采集开关、当前会话、实际 Dio 实例。首请求可能早于注入或惰性客户端扫描，接入后重新触发可重复的读取请求 |
 | 规则已应用却未命中          | 看本轮实际原始请求，逐项核对方法、主机、路径、请求字段、优先级、单条开关和当前激活场景                |
-| `401` 后重复刷新            | 停止触发，检查首次漏掉的登录、令牌刷新或后续初始化接口，再补相应规则                                  |
+| `401` 后重复刷新            | 停止触发。真实模式核对宿主环境和登录状态。Mock 模式检查登录、令牌刷新或初始化接口是否漏配                                  |
 | `missing_mock`              | 看独立报告中的阶段和候选规则，核对启动、认证和后台请求所需的公共场景                                  |
 | 等待超时或点不到            | 查看失败步骤、当前页面、Key 唯一性、滚动区域、键盘、禁用和遮挡状态                                    |
 | 模拟推送无效果              | 检查 URL、连接是否重建、订阅时机、实际消息格式，以及业务 ID 是否属于本轮                              |
@@ -440,15 +488,20 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 | 查本轮 HTTP 或 WS    | `get_requests` → `get_request`，或 `get_ws_connections` → `get_ws_messages`                   |
 | 探索当前页面         | `get_interactive_elements` → 按返回的 `actions` 选择工具并传入 `selector` |
 | 执行已有操作         | `run_scene_action` → `get_scene_action_run`，需要停止时 `cancel_scene_action_run`             |
+| 继续等待登录的用例 | `get_test_run` 确认 `run.status` 为 `running` 且 `run.waitingForLogin` 为 `true`。用户明确确认后，用原 `sessionId` 和 `runId` 调用一次 `resume_test_run`，继续查询原运行 |
 | 调试当前 App 的用例  | `list_tests` → `run_test` → `get_test_run`，需要停止时 `cancel_test_run`                      |
 | 独立套件             | `list_debug_tests` → `run_debug_suite` → `get_debug_batch`                                    |
 | 查看画面或更新代码   | `take_screenshot`、`hot_reload`、`hot_restart`，按目标单独使用                                |
+
+从工作台或侧栏启动时，用 `list_tests` 返回的 `activeRunId` 找到当前用例。若用户已点击继续，直接查询进度。不要再次调用 `run_test`。
 
 ### 可直接交给 Agent 的任务示例
 
 > 读取当前项目的 .flutter-pilot/docs/README.md，先找已有的帮助页操作和实际 Flutter Key。按本项目的接口协议新增一条帮助页测试，验证本轮 HTTP Mock、标题字段和页面文字。登记到已有清单，保留其他用例，先校验引用并列出改动。
 
 > 在当前 Debug 会话从首页运行一次 help_mocked。记录运行 ID，等待终态，给出本轮请求、Mock 命中、页面标题和清理结果。若结果未确认，先核对业务状态。
+
+> 在当前 Flutter Debug App 运行 help_real。先确认用例是 real_api。等我在 App 内登录并告诉你可以继续后，恢复同一次运行。最后核对本轮 GET /v1/help 未被 Mock、帮助页可见和清理结果。
 
 ### 在新对话中验证项目记忆
 
@@ -475,11 +528,13 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 | `tests/index.json`                                  | `cases` 和 `suites` 映射、用例格式版本及独立批次 `launch`              |
 | `tests/cases/`、`tests/suites/`                     | 正式用例和套件，每个 JSON 存一项                                       |
 | `quick-test.json`                                   | 一键测试范围。`suites` 指定业务套件；多个套件时必须配置。`functional` 指定功能验证套件 |
-| `reports/`                                          | 本地独立批次结果、时间线与可选截图                                     |
+| `reports/`                                          | 一键测试和独立批次结果、时间线与可选截图                                     |
 
 手工修改 `scenes/` 后重载规则，修改 `tests/` 后刷新测试列表。导入交换包后，后续修改请落在正式目录。分享示例时使用合成数据，保留稳定的业务 ID，将运行时凭据、VM 认证地址和临时会话 ID 留在本机。
 
 ### 用例隔离与批量回归
+
+以下是独立批次的启动策略。运行 `real_api` 时请按[一键测试](#一键测试)连接现有 App。
 
 默认严格 Mock 使用现有 Debug 宿主的启动屏障。纯离线 UI 套件可在测试目录的 `launch` 设置 `runtime: "offline_ui"`，复用普通 Debug 入口和自动捕获的 VM。新套件的 `betweenCases` 默认为 `auto`。需要共享页面时，在离线套件的 `isolation.resetAction` 和 `isolation.verifyAction` 分别声明公共恢复动作和只读状态验证动作，均使用 `{ "sceneId": "...", "actionId": "..." }` 引用。起点验证动作仅使用 Flutter ValueKey 的 `wait_for_widget`。涉及全局、账户、持久化及原生状态的用例选择满足隔离需求的宿主或热重启策略。
 
@@ -532,6 +587,8 @@ Web 批次报告在 report.html 标明 WEB，汇总通过、失败、待确认�
 5. 跨套件完整清理。换账号使用不同套件。权限、热重载和热重启专项保留 `hot_restart`。宿主不支持、恢复失败、结果未确认或断连时停止，不自动重放。报告中查看 `reuse`、恢复耗时、验证耗时及逐例证据。
 
 ### 普通 Debug 入口的逐例身份
+
+`vm_mock` 是独立批次的 Mock 启动配置。需要[真实 API](#flutter-业务测试怎么选)时在用例中设置 `real_api`。
 
 将 [VM 启动示例](example/vm-launch.json) 作为 `.flutter-pilot/tests/index.json` 的 `launch` 值，按项目修改入口。升级时已有 vm_mock 配置须补 `startupPolicy: "after_attach"`。在套件或其 cases 对象上二选一：
 

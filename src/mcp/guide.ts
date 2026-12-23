@@ -20,7 +20,7 @@ ${describeCapabilityRoutes()}
 按需 get_usage_guide 读取 overview/screenshot/http/ws/ui/workflow；无需 sessionId 或在线 IDE。也可 resources/list → resources/read。prompts/list 仅列目录，prompts/get 按需读取完整模板；capabilities 查阅全部功能，app_screenshot 提供截图最短路径，scene_action_quick_run 复用操作，scene_action_authoring 编写归档。全部工具均有同名 Prompt 和生产 schema。初始化仅提供本说明，不自动读取所有 Prompt，也不执行任何运行时操作。
 重复操作先 list_scenes → list_scene_actions；targets 别名自动按当前挂载真实 Key 重新匹配，无需 Agent 每步 find_widget 或截图。缺少操作或定位失效时才用 get_interactive_elements 获取可操作 selector，或用 get_ui_snapshot / find_widget 探索，优先真实稳定 ValueKey；不得绕过禁用、遮挡或直接调用业务回调。输入影响布局时 hide_keyboard 确认稳定隐藏，再等待 actionable。等待失败读取 diagnostics / failure.diagnostics 的 selector、condition、timeoutMs、attempts、lastObservation，不用固定延时掩盖问题。
 Mock/targets/actions 唯一持久来源为 files.scenes 指向的 scenes/ 目录 v2；由 Agent 增量编辑并保留已有内容，修改后 reload_rules，需要 Mock 时才 activate_scene。公共操作放纯操作 Scene，call 显式映射 inputs，秘密参数逐层 secret:true；不保存临时 ref/坐标，不维护第二份运行配置。run_scene_action 不切换 Mock；激活、reload、重连或 IDE 恢复不执行 UI。
-HTTP/WS 按本任务所需域和 Dio 接入检查，无需等待无关域；触发前记录请求/消息基线，结束独立核验最终 UI 和本轮实际 Mock 命中。applied/completed/dispatched 不等于业务通过；测试只有 passed 表示通过。启动和惰性 Dio 首请求可能早于注入；401/refresh 循环先停止触发，补齐实际漏接口，区分预期失败 Mock 与漏 Mock，不伪造恢复或资金验收。
+HTTP/WS 按本任务所需域和 Dio 接入检查，无需等待无关域；触发前记录请求/消息基线，结束独立核验最终 UI 和本轮实际 Mock 命中或真实响应。applied/completed/dispatched 不等于业务通过；测试只有 passed 表示通过。启动和惰性 Dio 首请求可能早于注入；401/refresh 循环先停止触发，real_api 核对登录和环境，mock_scene 补齐实际漏接口，区分预期失败 Mock 与漏 Mock，不伪造恢复或资金验收。
 动作和测试共享设备锁，运行期间不改环境、不插入 UI；单个动作或测试内部失败即停，释放锁后继续独立任务。超时、取消、断线或 uncertain 先查终态与业务结果，不自动重放提交、消息或整个流程。hot_reload 保留状态，hot_restart 重跑入口，仅控制当前 VM 对应 IDE 会话，不代替 reload_rules。仅需原生/系统界面时按需准备设备通道；backend=flutter 无需 Appium。
 只在用户任务范围内操作；说明由 MCP 客户端决定如何提供给模型，不能替代用户授权、客户端审批或保证 Agent 一定遵循。`;
 
@@ -198,7 +198,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       '需要按Key快速精确定位组件并点击/输入/滚动，减少截图识别的耗时和token，或检查Key缺陷时，读取 ui。',
       '需要完成 Mock 配置 → 页面操作 → 网络与界面验证时，读取 workflow。',
       '登录、填表、下单确认等固定操作需要加速时，读取 workflow：探索一次保存 Scene 操作，后续参数化执行，无需逐步模型判断。',
-      '需要将流程沉淀为测试、校验本轮订单请求与 pending 结果时，读取 workflow 的 testing：Test Case 复用 Scene 操作，并关联 HTTP、WS 和 UI 证据。',
+      '需要沉淀业务测试时，读取 workflow.testing。Flutter 流程回归用 mock_scene，真实链路用 real_api，登录接续见 workflow.testing.connectedFlutter。Test Case 复用 Scene 操作并关联 HTTP、WS 和 UI 证据。',
       '工作台或侧栏一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites。独立批次仍用 run_debug_suite 显式指定套件。',
       '需要通过MCP热重载源码、热重启应用以展示不同状态和UI时，读取 workflow 的 lifecycle；无需额外终端操作入口。',
     ],
@@ -513,6 +513,20 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     },
     testing: {
       title: '复用 Scene 操作的 Test Case 与本轮关联断言',
+      connectedFlutter: {
+        mode: '宿主在用例中选择 mode。日常流程和逻辑回归默认 mock_scene，省略顶层 sceneId 可沿用已激活的 Mock。上线前验证真实链路显式选 real_api，环境和账号由宿主管理。',
+        realApi:
+          '复用已连接的 Flutter App 和 action.sceneId，暂停插件 HTTP 和 WS Mock，结束恢复。去掉顶层 sceneId、mock、注入事件、runtime 步骤和规则命中断言。核对本轮 HTTP mocked:false、WS outcome:original 和最终 UI。真实写入不会回滚。',
+        examples: [
+          '.flutter-pilot/docs/example/tests/cases/help_mocked.json',
+          '.flutter-pilot/docs/example/help-real.json',
+        ],
+        batch:
+          '工作台或侧栏业务测试只选 real_api 组成的套件，保持 VM 连接，串行执行，失败即停。独立 CLI 批次和 run_debug_suite 不支持 real_api 或人工登录等待。',
+        login:
+          'requiresLogin:true 在 setup 前暂停。用 run_test 返回的 runId 或 list_tests.activeRunId 查询 get_test_run。run.status 为 running 且 run.waitingForLogin 为 true 时，等用户登录并点击继续，或收到明确确认后用原 sessionId 和 runId 调用一次 resume_test_run。取消用 cancel_test_run，不重放。',
+        resume: step('resume_test_run', { ...selected, runId: '<get_test_run返回的等待中runId>' }),
+      },
       independentFlutterRuntime:
         'vm_mock 须显式配置 after_attach，启动可能访问真实网络；套件 loginProfile 按需登录与宿主 fixture 互斥，均禁止例内重启。Web 套件使用 runtime=web 和本地 webUrl，托管 Chromium 在首次导航前应用 Mock，逐例创建独立 Context。Flutter 独立批次默认严格 Mock 并验证宿主启动屏障。显式 offline_ui 可以直接运行普通 Debug 入口，自动捕获 VM。严格 Mock 套件 betweenCases=reuse 需要宿主 residentReuse 和 isolation 中的恢复、只读起点校验，例内显式刷新并核对本轮命中。ui_reset 使用 Scene 恢复动作和只读起点验证，host_reset 使用经宿主声明的同 isolate 清理能力。批次索引提供摘要，完整证据见逐例报告。run_debug_suite 的 suiteIds 以显式顺序合批。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。可传 continueOnError:false 关闭环境错误后继续。',
       independentFlutter:
@@ -534,7 +548,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       ],
       fields: {
         action:
-          'action:{sceneId,actionId} 指定操作来源；外层 sceneId 选择测试 Mock，省略沿用当前激活场景。setup 使用相同引用和显式 inputs 映射。工作台迁移 version:1 时，workflowId 须唯一匹配健康 Scene action，主操作和 setup 均须核对。',
+          'action:{sceneId,actionId} 指定操作来源；mock_scene 模式下外层 sceneId 选择测试 Mock，省略沿用当前激活场景。setup 使用相同引用和显式 inputs 映射。工作台迁移 version:1 时，workflowId 须唯一匹配健康 Scene action，主操作和 setup 均须核对。',
         inputs:
           '测试 inputs 为主流程字符串参数，run_test.inputs 可覆盖；金额和数量不转浮点数。模板仅支持 ${inputs.name}、${run.id} 和已提取的 ${vars.name}，不执行表达式。Mock 和 JSON 事件模板先解析 JSON、按字符串值绑定再序列化，避免参数引号破坏协议。',
         http: 'expect.http:[{id,match:{method?,host?,path?},requestJson?,responseJson?,status?,mocked?,extract?,timeoutMs?}]。match 至少有一个条件；JSON 断言字典以 JSON Pointer 为键，指向请求/响应正文。requestJson 检查 App 原始提交；extract 例如 {orderId:"/response/body/data/orderId"}。',
@@ -553,6 +567,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
         }),
         '保存 runId，运行器独占 UI 并建立主流程触发前的网络基线；仅本轮新请求/消息参与断言，响应 orderId 继续关联 WS 和同一订单行，避免旧 pending 假通过。',
         step('get_test_run', { ...selected, runId: '<run_test返回的runId>' }),
+        '若 run.waitingForLogin 为 true，按 connectedFlutter.login 继续原运行。',
         '只有 passed 表示全部操作和断言通过。失败需报告 HTTP/WS/UI 证据、失败断言或环境错误及清理状态；流程 completed 或事件已提交均不能单独作为通过证据。',
       ],
       cancellation: {

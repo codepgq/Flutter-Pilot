@@ -1,5 +1,15 @@
 # 通过 MCP 接入编码 Agent
 
+## 已连接 App 的真实请求与登录确认
+
+`list_tests` 返回每条用例的 `mode` 和 `requiresLogin`。宿主在 `save_test.definition` 中保存选择，`run_test` 按 `testId` 执行。日常流程回归使用默认 `mock_scene`，上线前验证真实链路使用 `real_api`。[两种用例示例](testing.md#选择业务用例的请求方式)复用同一操作。独立批次 `run_debug_suite` 不支持 `real_api` 或人工登录等待。
+
+通过 `run_test` 执行当前 Flutter Debug App 的 `real_api` 用例时，插件暂停 HTTP 和 WS Mock。用户在宿主 App 选择环境并手动登录，无需提供凭据。真实请求可能产生实际写入。
+
+用 `get_test_run` 查询原 `runId`。若 `run.status` 为 `running` 且 `run.waitingForLogin` 为 `true`，等用户明确确认后调用 `resume_test_run({sessionId, runId})`。也可由用户在工作台或侧栏点击「已登录，继续测试」。重复确认或过期 ID 会报 `TEST_NOT_WAITING`。遇到取消、断线或响应丢失，查询原运行，无需再启动用例。若由工作台启动，先从 `list_tests.activeRunId` 获取运行 ID。详见[用例配置](testing.md#真实-api-与人工登录)。
+
+## 连接与初始化
+
 Flutter Pilot 的 MCP 服务名和客户端配置键均为 `flutter-pilot`，指南资源 URI 使用 `flutter-pilot://`。本次更名直接切换，已有旧服务配置不会自动转换；请在工作台重新适配，并在客户端移除旧条目后重连。
 
 MCP 初始化会随服务信息返回专用的连接图标，PNG 以内嵌 data URI 提供，桥接离线时也可读取，无需访问网络或查找安装目录。客户端决定是否展示该图标；图标源文件位于 `resources/icons/mcp.svg`，发布图片位于 `resources/icons/mcp.png`。
@@ -83,6 +93,7 @@ MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务
 | “输入”“清空”“复制粘贴”“收起键盘”           | `enter_text`／`edit_text`、`get_keyboard_state`／`hide_keyboard` 等键盘工具                                    |
 | “权限弹窗”“通知栏”“返回”“旋转设备”         | 按需检查设备通道，使用原生快照、交互或 `device_action`                                                         |
 | “登录到主页”“执行已有操作”“保存复用流程”   | `list_scenes` → `list_scene_actions` → `run_scene_action`，查询或取消运行                                      |
+| “验证真实 API”“我已登录，继续” | [检查用例模式和等待状态](#已连接-app-的真实请求与登录确认)，按原运行 ID 继续 |
 | “回归测试”“验证 HTTP/WS/UI 关联结果”       | `list_tests` → `run_test` → `get_test_run`，需要时 `cancel_test_run`                                           |
 | “支持什么功能”“查看参数”                   | 离线 `get_usage_guide`、`capabilities` 及工具同名 Prompt                                                       |
 
@@ -187,6 +198,7 @@ Agent 的可调用能力由 `tools/list` 提供，Prompts 是可选的使用指�
 | `list_scene_actions` / `list_tests`           | 查询已加载 Scene 操作 / 测试定义和路径，不要求 VM 在线                                                        |
 | `save_test`                                   | 在受信任本机项目写入单个用例，新增省略 revision，更新时按 list_tests 返回的 revision 检查冲突                 |
 | `run_scene_action` / `run_test`               | 接受 `sessionId`、`sceneId` + `actionId` / `testId`、可选字符串 `inputs` 和 `backend`，显式启动并返回 `runId` |
+| `resume_test_run` | 用户确认登录后用原 `sessionId` 和 `runId` 继续等待中的用例 |
 | `get_scene_action_run` / `get_test_run`       | 接受 `sessionId`、`runId`，只读查询进度、步骤与证据                                                           |
 | `cancel_scene_action_run` / `cancel_test_run` | 接受 `sessionId`、`runId`，停止后续动作，等待当前动作结束和资源释放                                           |
 
@@ -325,6 +337,7 @@ auto 在设备连接后使用设备输入；失败不会换通道重放。device
 | `list_scene_actions` / `run_scene_action`          | 读取或显式运行保存的参数化操作流程                                                                                        |
 | `get_scene_action_run` / `cancel_scene_action_run` | 查询或取消流程；completed 仅代表操作完成                                                                                  |
 | `list_tests` / `run_test`                          | 读取或显式运行含本轮 HTTP/WS/UI 断言的 Test Case                                                                          |
+| `resume_test_run` | [人工登录后继续原运行](#已连接-app-的真实请求与登录确认) |
 | `get_test_run` / `cancel_test_run`                 | 查询或取消测试；只有 passed 表示测试通过                                                                                  |
 | `get_interactive_elements` | 发现可交互控件，返回可直接操作的临时 selector |
 | `get_ui_snapshot`                                  | 获取有界的已挂载 UI 结构                                                                                                  |

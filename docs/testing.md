@@ -1,5 +1,29 @@
 # 复用 Scene 操作的业务测试
 
+## 选择业务用例的请求方式
+
+宿主按业务目标保存用例。两个示例复用 `example_navigation/open_help`，可分别登记到宿主的测试库。已有用例无需迁移。
+
+| 目标 | 用例顶层 `mode` | 证据 | 示例 |
+| --- | --- | --- | --- |
+| 高频回归流程和逻辑，构造成功或失败分支 | `mock_scene`（默认） | 对指定接口断言 `mocked: true`，核对预设响应和页面 | [help_mocked](../resources/testing/docs/example/tests/cases/help_mocked.json) |
+| 上线前检查真实端到端流程 | `real_api` | 核对实际请求和响应、原始推送及页面结果 | [help_real](../resources/testing/docs/example/help-real.json) |
+
+`mode` 随用例保存。执行时选择对应的用例 ID。独立启动配置的 `vm_mock`、`strict_mock`、`offline_ui` 与用例的请求方式各自独立。仅省略顶层 `sceneId` 无法保证真实请求。
+
+## 真实 API 与人工登录
+
+Flutter 用例 v2、v3 均可声明 `mode`。省略或写 `mock_scene` 保留原有 Scene 行为，包括沿用已激活的场景。写 `real_api` 时，插件只读取操作依赖，暂停本目标 HTTP 和 WebSocket Mock，运行结束恢复先前的环境。不要设置用例顶层 `sceneId`、`mock`、注入事件、规则命中断言或热更新步骤。操作的 `action.sceneId` 仍然必填。
+
+1. 宿主自行启动普通 Flutter Debug App 并选择账号和环境。选中已连接的 VM，按[真实请求示例](../resources/testing/docs/example/help-real.json)保存用例。真实提交可能改变服务端数据，取消不会回滚。
+2. 工作台单条调试或 MCP `run_test` 均使用保存的用例模式。设置 `requiresLogin: true` 的用例在 setup 前停下，已登录也需确认一次。每次运行只接受一次确认。等待期间保持设备锁，不计入执行超时，可随时取消。
+3. 用户在 App 内手动登录后点击「已登录，继续测试」，或明确通知 Agent 通过 `resume_test_run` 继续。确认本身不验证身份。需要核实登录状态时，由宿主在 setup 中等待已登录页面的稳定 Key。主流程在 setup 之后才建立网络基线。
+4. 工作台或侧栏一键业务测试按所选套件运行。真实用例单独组批，在同一个已连接 App 中按顺序执行，复用当前状态，无逐例重启、启动夹具或注入。每条用例自行声明起点。失败、取消或断线停止后续步骤，查看统一 HTML 报告。独立 Debug 批次及 CLI 不接管已登录 App。
+
+真实模式约束插件自身的规则。外部代理、宿主缓存、接入前的流量及未接入的客户端无法由插件证明。要验证实际请求，请断言本轮业务 HTTP 路径、状态、`mocked: false`，需要时关联原始 WS 消息和最终 UI。只验证页面不代表真实网络已经验收。
+
+## 用例与操作
+
 外部修改文件后，点击 IDE 侧栏项目名右侧的刷新图标，等同于工作台「刷新全部」。它会重读当前项目设置、启动配置、场景、测试用例和套件，同步已激活的 Mock，不执行测试。若提示任务占用，等待任务结束后再刷新。
 
 Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输入、点击、等待和滚动；同一个 `submit_order` 可以用于成功或余额不足测试。`run_scene_action` 的 `completed` 表示操作完成，`run_test` 的 `passed` 才表示用例全部通过。
@@ -137,7 +161,7 @@ HTTP 断言 ID 唯一，`extract` 变量名不能重复；提取指针从包含 
 
 ## 运行范围的有状态 Mock
 
-外层 `sceneId` 选择测试 Mock 环境，省略沿用当前激活场景；`action.sceneId` 则选择操作定义来源，两者可以不同。主操作例如 `action:{sceneId:"common_operations",actionId:"submit_order"}`。旧 version:1 请先按上方说明迁移。测试以临时内存覆盖应用，不改写持久激活 ID。`mock` 则声明本轮状态机：
+在 `mock_scene` 模式下，外层 `sceneId` 选择测试 Mock 环境，省略沿用当前激活场景；`action.sceneId` 则选择操作定义来源，两者可以不同。主操作例如 `action:{sceneId:"common_operations",actionId:"submit_order"}`。旧 version:1 请先按上方说明迁移。测试以临时内存覆盖应用，不改写持久激活 ID。`mock` 则声明本轮状态机：
 
 ```json
 {
@@ -233,11 +257,18 @@ npm run pilot-debug -- center --project examples/flutter --device '<精确设备
 
 ### 分类批量测试
 
-在 Flutter Pilot 工作台的「测试」页选择批量测试类别并点击运行。Cursor 侧栏也可选择类别后点击「一键测试」。单条调试按功能验证、业务测试及其他用例分组。两个入口共享运行进度和报告。运行器会查找唯一的 `Flutter Pilot Test`，必要时启动这台已有的 iOS 模拟器。显式 SDK 配置优先，其次读取 `.fvmrc` 对应的本地 FVM 安装。同一轮业务测试按选择顺序合并为一个批次，只冷启动一次，例间按套件隔离策略执行。每条用例使用所属套件的公共 Scene 和自身夹具。功能验证仍逐套件独立启动。时间线按执行顺序显示每次运行的状态、耗时和失败原因。总耗时从一键测试开始计至清理结束，包含模拟器准备、套件启动和切换。单例耗时从用例运行开始计至该例清理结束，重复用例分别计时。逐例 HTML 报告可展开「步骤耗时」，其中包含操作前的控件等待。打开测试中心时沿用中心队列。完成后自动打开 `.flutter-pilot/reports/quick-<ID>/report.html`，与批次报告共用可检索的用例列表、耗时图和执行时间线。可以跨套件筛选用例，查看失败原因、脱敏日志和截图；展开「测试范围」可查看套件状态和范围外用例。关闭 IDE 后运行器继续执行，报告保留在该目录。
+在 Flutter Pilot 工作台的「测试」页选择批量测试类别并点击运行。Cursor 侧栏也可选择类别后点击「一键测试」或「运行真实 API 测试」。单条调试按功能验证、业务测试及其他用例分组。两个入口共享运行进度和报告。
+
+- **真实 API 业务测试**保持 Flutter VM 连接，在「业务测试」中只选 `real_api` 用例组成的套件。整批沿用当前 App，保持 IDE 打开。遇到登录等待按[人工登录流程](#真实-api-与人工登录)继续。混合模式、功能验证和完整测试不支持这条路径。
+- **独立批次**先断开当前项目 VM。需要人工确认的 Mock 用例请改用已连接 App 的单条调试。独立运行器会查找唯一的 `Flutter Pilot Test`，必要时启动这台已有的 iOS 模拟器。显式 SDK 配置优先，其次读取 `.fvmrc` 对应的本地 FVM 安装。同一轮业务测试按选择顺序合并为一个批次，只冷启动一次，例间按套件隔离策略执行。每条用例使用所属套件的公共 Scene 和自身夹具。功能验证仍逐套件独立启动。
+
+时间线按执行顺序显示每次运行的状态、耗时和失败原因。总耗时从一键测试开始计至清理结束，包含模拟器准备、套件启动和切换。单例耗时从用例运行开始计至该例清理结束，重复用例分别计时。逐例 HTML 报告可展开「步骤耗时」，其中包含操作前的控件等待。独立批次在测试中心打开时沿用中心队列。完成后自动打开 `.flutter-pilot/reports/quick-<ID>/report.html`，与批次报告共用可检索的用例列表、耗时图和执行时间线。可以跨套件筛选用例，查看失败原因、脱敏日志和截图；展开「测试范围」可查看套件状态和范围外用例。独立批次关闭 IDE 后仍可继续执行，报告保留在该目录。
 
 点击「选择业务套件」可勾选项目中的套件。回车保存并刷新计划，Esc 取消。已选套件保留原顺序，新增套件按项目定义顺序追加。功能验证套件单独配置。若同时选择总套件和子套件，重叠用例会重复执行。
 
 默认「业务测试」按 `.flutter-pilot/quick-test.json` 的 `suites` 顺序执行。通过 `functional` 配置功能验证套件。配置示例为 `{"suites":["orders"],"functional":["preflight","storage","startup"]}`。旧配置字段 `selfCheck` 仍可使用。套件 ID 必须存在，组内和跨组不可重复。原有仅含 `suites` 的配置沿用原顺序。项目只有一个套件时可以省略该文件。项目有两个或更多套件时必须指定 `suites`；缺少该文件时，业务测试会提示「请在 `.flutter-pilot/quick-test.json` 的 suites 数组中指定业务套件。」
+
+下列 CLI 命令只适用于独立批次。
 
 - `node dist/pilot-debug.mjs quick --project <项目根目录> --mode business` 只运行业务。省略 `--mode` 同效。
 - `--mode selfCheck` 仅执行功能验证。`--mode all` 先执行功能验证，再执行业务。断言失败或执行错误且清理完成后继续，汇总报告保留失败原因。取消、结果不确定或清理未确认时停止，并标记未执行项。未配置功能验证时拒绝这两种模式。
@@ -300,7 +331,7 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 
 ### 单次启动的 UI 批次
 
-插件一键测试、CLI 和 Web 测试中心使用同一个独立运行器。可在 Web 测试中心勾选套件合批运行，或使用 CLI 的 `--suites` 与 MCP 的 `suiteIds` 指定相同的运行顺序。运行器从本轮 Flutter machine protocol 读取 VM 地址，业务用例按原顺序执行。
+插件一键测试的独立批次、CLI 和 Web 测试中心使用同一个独立运行器。可在 Web 测试中心勾选套件合批运行，或使用 CLI 的 `--suites` 与 MCP 的 `suiteIds` 指定相同的运行顺序。运行器从本轮 Flutter machine protocol 读取 VM 地址，业务用例按原顺序执行。
 
 离线 UI 模式省略 `entry` 时会查找 `.vscode/launch.json` 中的 Flutter Debug 配置。只有一个有效配置时直接使用。有多个时在 `launch.launchConfiguration` 保存名称。无配置时使用 Flutter 工作目录的 `lib/main.dart`。可读取配置的 `cwd`、`program`、`deviceId` 及 `toolArgs` 中的 `--flavor`、`--dart-define`。测试清单的设备、flavor 和同名 define 优先。引用 IDE 环境变量、任务或其他参数的启动项会在预检中报错。
 

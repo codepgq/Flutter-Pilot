@@ -225,6 +225,9 @@ export class VmSession extends EventEmitter {
     }
   }
 
+  get mockLeasePending() {
+    return Date.now() < this.mockResumeAfter;
+  }
   setMockEnabled(enabled: boolean): Promise<void> {
     return this.enqueue(() => this.setMockInternal(enabled));
   }

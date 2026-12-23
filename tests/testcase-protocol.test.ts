@@ -180,7 +180,14 @@ describe('Test Case MCP contracts', () => {
     const { tools } = await client.listTools();
     for (const name of ['list_tests', 'get_test_run', 'list_debug_tests', 'get_debug_batch'])
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(true);
-    for (const name of ['save_test', 'run_test', 'cancel_test_run', 'run_debug_suite', 'cancel_debug_batch'])
+    for (const name of [
+      'save_test',
+      'run_test',
+      'resume_test_run',
+      'cancel_test_run',
+      'run_debug_suite',
+      'cancel_debug_batch',
+    ])
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(false);
     expect(tools.find((tool) => tool.name === 'run_debug_suite')?.description).toContain(
       'Flutter Pilot Test',
@@ -200,6 +207,13 @@ describe('Test Case MCP contracts', () => {
     await client.callTool({ name: 'list_tests', arguments: { sessionId: 'project' } });
     await client.callTool({
       name: 'get_test_run',
+      arguments: { sessionId: 'project', runId: 'test-run' },
+    });
+    expect(JSON.stringify(await client.getPrompt({ name: 'resume_test_run', arguments: {} }))).toContain(
+      'waitingForLogin',
+    );
+    await client.callTool({
+      name: 'resume_test_run',
       arguments: { sessionId: 'project', runId: 'test-run' },
     });
     await client.callTool({
@@ -234,6 +248,7 @@ describe('Test Case MCP contracts', () => {
       },
       { tool: 'list_tests', args: { sessionId: 'project' } },
       { tool: 'get_test_run', args: { sessionId: 'project', runId: 'test-run' } },
+      { tool: 'resume_test_run', args: { sessionId: 'project', runId: 'test-run' } },
       { tool: 'cancel_test_run', args: { sessionId: 'project', runId: 'test-run' } },
       { tool: 'list_debug_tests', args: { sessionId: 'project', offset: 50, limit: 50 } },
       {

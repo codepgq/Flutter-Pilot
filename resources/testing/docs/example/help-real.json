@@ -1,0 +1,24 @@
+{
+  "id": "help_real",
+  "name": "登录后打开帮助页并核对真实响应",
+  "mode": "real_api",
+  "requiresLogin": true,
+  "action": { "sceneId": "example_navigation", "actionId": "open_help" },
+  "expect": {
+    "http": [
+      {
+        "id": "help_response",
+        "match": { "method": "GET", "path": "/v1/help" },
+        "status": 200,
+        "mocked": false
+      }
+    ],
+    "ui": [
+      {
+        "id": "help_content",
+        "selector": { "source": "flutter", "key": "help.content" },
+        "state": "visible"
+      }
+    ]
+  }
+}

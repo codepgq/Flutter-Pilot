@@ -22,10 +22,16 @@ Web 和 Flutter 项目按以下优先级选择工具。只执行当前验收和�
 
 ### 按场景选择一个测试入口
 
+Flutter 业务测试先用 `list_tests` 核对宿主用例的 `mode` 和 `requiresLogin`。两种方式可复用同一 Scene 操作。
+
+- **流程与逻辑回归** 默认 `mock_scene`，核对本轮预期的 Mock 命中和 UI。省略顶层 `sceneId` 时可能沿用已激活场景。
+- **真实 API 验证** 选择 `real_api`，宿主确定环境和账号，连接已启动的 Flutter Debug App。插件暂停 HTTP 和 WS Mock。按授权执行并核对本轮 `mocked: false` 和业务结果。真实提交可能改变业务数据。批量使用工作台或侧栏「业务测试」，只选真实用例组成的套件。
+- **手工登录** `requiresLogin: true` 在 `setup` 前暂停。遇到 `waitingForLogin: true` 时等用户手工登录并确认，以同一 `sessionId` 和 `runId` 调用 `resume_test_run`，或由用户点击继续。只查询原运行，不重复提交。独立批次和 CLI 不执行真实 API 或人工等待用例。
+
 已有运行目标、批量套件和 CLI 均遵循同一设备顺序。执行前核对实际目标，优先选择模拟器配置。默认配置绑定真机时，先查找可用的模拟器配置或等效自动化入口，不改写用户的默认配置。
 
 - **已有运行目标** 用 `list_tests` 找到适用用例，按需在项目允许的范围内用 `save_test` 保存可复用用例。用 `run_test` 启动，按 `runId` 调用 `get_test_run` 查询终态并核实断言和清理结果，只有 `passed` 可记为通过。
-- **Flutter 或 Web 多例回归或需要独立启动** 优先用 `list_debug_tests` 查已保存的套件与设备配置。选择能覆盖受影响用例的最小 `suiteId` 或单个 `testId`，用 `run_debug_suite` 执行，按 `batchId` 用 `get_debug_batch` 核对逐例结果、遗漏和报告。按套件约定核实逐例隔离与清理。Web 先确认托管浏览器和本地服务，首屏 Mock 必须早于导航。无需先连接 VM 或另跑一遍单条用例。
+- **Flutter Mock 或 Web 独立批次** 优先用 `list_debug_tests` 查已保存的套件与设备配置。选择能覆盖受影响用例的最小 `suiteId` 或单个 `testId`，用 `run_debug_suite` 执行，按 `batchId` 用 `get_debug_batch` 核对逐例结果、遗漏和报告。按套件约定核实逐例隔离与清理。Web 先确认托管浏览器和本地服务，首屏 Mock 必须早于导航。无需先连接 VM 或另跑一遍单条用例。
 - **IDE 离线或需要独立 runtime 步骤** 本轮 worktree 已配置 `pilot-debug` 时，按本机帮助使用 `pilot-debug list` 和 `pilot-debug run`，核对逐例报告。不可用时由 Agent 选择等效入口。
 - **无合适用例** 可直接自动操作并断言 UI 和相关 HTTP／WS 结果。动作完成、批次启动、规则激活和截图本身都不能证明业务通过。
 

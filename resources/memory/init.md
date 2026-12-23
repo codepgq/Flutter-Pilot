@@ -17,6 +17,7 @@ alwaysApply: true
 - 不熟悉能力时按需查 get_usage_guide。用 list_sessions 核对项目和目标，复用已有 Debug 会话；不可用时说明未验证范围。
 - Flutter 页面查看优先 take_screenshot；交互优先稳定 Key 和真实输入。修改运行中页面后，适用时 hot_reload 并核对实际画面。
 - 接口问题先查 get_network_status，再查 get_requests / get_request 或 get_ws_messages。Mock 和操作先查 list_scenes、list_scene_actions，回归先查 list_tests 或 list_debug_tests。
+- Flutter 用例按宿主定义选择 mock_scene（默认）或 real_api。真实请求使用已连接 App，可能写入业务数据。遇到 waitingForLogin 时等待用户在 App 登录并明确确认，再继续原运行。
 - 仅在授权范围执行操作；超时先核实，不自动重放。联调前记录基线，分别核对运行终态、最终 UI 和本轮网络命中。
 - 联调后将已验证且可复用的新经验增量合并到记忆中，保留人工内容，不写秘密、个人信息或临时身份。
 ```
@@ -41,6 +42,8 @@ alwaysApply: true
 HTTP / WS 接入方式、采集前提、Mock 生效的验证依据。
 
 ## 可复用操作与测试
+
+参考 .flutter-pilot/docs/README.md，分别列出日常 mock_scene 流程回归和上线前 real_api 真实链路的用例、套件与证据要求。两种方式分批运行。标明 requiresLogin 前提，登录后由用户点击继续或通知 Agent 对原运行调用 resume_test_run。
 
 按业务目的列 Scene / Action ID、起点、Mock 要求、测试或套件 ID 和验收标准。不复制步骤和响应。
 

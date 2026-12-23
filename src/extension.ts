@@ -1,17 +1,25 @@
 import { matchingOutboundPeers } from './testing/ws-selector';
 import { quickMode, type QuickMode, type QuickPlans } from './testing/quick-modes';
-import { quickGroups, quickTimeline, saveBusinessSuites } from './testing/quick-test';
-import { readText as readProjectText } from './scene-files';
+import {
+  quickGroups,
+  quickTimeline,
+  saveBusinessSuites,
+  renderQuickReport,
+  type Row as QuickRow,
+} from './testing/quick-test';
+import { freezeSceneActions } from './workflows/model';
+import { summarizeDebugCaseForHtml } from './testing/debug-report';
+import { safePath, readText as readProjectText } from './scene-files';
 import { debugBatch, findDebugCenter, launchDebugProcess, startDebugBatch } from './testing/debug-client';
-import { readDebugProject, autoMigrateTests, saveTestCase } from './testing/debug-runner';
+import { readDebugProject, readQuickProject, autoMigrateTests, saveTestCase } from './testing/debug-runner';
 import { setTimeout as wait } from 'node:timers/promises';
-import { testActionReferences } from './testing/model';
+import { TestError, testActionReferences } from './testing/model';
 import { AutomationController } from './automation/controller';
 import { AutomationRuntime } from './automation/runtime';
 import { automationTools } from './automation/model';
 import { WorkflowController } from './workflows/controller';
 import { sceneActionMcpTools } from './workflows/tools';
-import { TestController } from './testing/controller';
+import { TestController, testNetworkRequirements } from './testing/controller';
 import { TestStore, hasDebugSuites } from './testing/store';
 import { debugTestMcpTools, testMcpTools } from './testing/tools';
 import { compileTestMock, type TestMock } from './testing/mock-model';
@@ -390,6 +398,7 @@ export async function activate(context: vscode.ExtensionContext) {
       open,
       screenshot,
       quick: (folder, report, mode) => sessionByFolder(folder).quickTest(report, mode),
+      resumeLogin: (folder, runId) => sessionByFolder(folder).resumeLogin(runId),
       migrate: migrateProjectScenes,
       start: (folder, profileId) => sessionByFolder(folder).launchStart(profileId),
       restart: (folder, profileId, conflictId) =>
@@ -520,7 +529,7 @@ class Workbench {
   private testError?: string;
   private readonly testEnvironments = new Map<
     string,
-    { target: RuntimeTarget; http: boolean; ws: boolean; needsWs: boolean }
+    { target: RuntimeTarget; http: boolean; ws: boolean; needsWs: boolean; realApi?: boolean }
   >();
   private readonly testCleanup = new Map<string, Promise<void>>();
   private readonly networks = {} as Record<'vm' | 'proxy', McpNetworkController>;
@@ -884,6 +893,7 @@ class Workbench {
       connections: () => this.vm.websocket.store.connections(),
     });
     this.tests = new TestController(this.testStore, {
+      connectedFlutter: true,
       mockSceneId: () => this.sceneControllers.vm.active?.id ?? null,
       acquire: async (owner) => {
         const launch = this.testLaunch;
@@ -917,13 +927,26 @@ class Workbench {
         return (this.testLaunch?.store ?? this.store).prepareSnapshot(
           testActionReferences(test),
           null,
-          (actions) => resolveMock?.(actions) ?? this.sceneControllers.vm.activeSceneId,
+          test.mode === 'real_api'
+            ? undefined
+            : (actions) => resolveMock?.(actions) ?? this.sceneControllers.vm.activeSceneId,
         );
       },
-      prepare: (runId, sceneId, mock, requirements, snapshot) =>
-        this.prepareTest(runId, sceneId, mock, requirements, snapshot),
-      ready: (runId, signal) => this.prepareTestReady(runId, signal),
-      cleanup: (runId) => this.cleanupTest(runId),
+      prepare: async (runId, sceneId, mock, requirements, snapshot) => {
+        if (this.realBatchId) {
+          if (!requirements.realApi) throw new TestError('INVALID_TEST', '真实请求批次禁止加载 Mock。');
+          const batch = this.testEnvironments.get(this.realBatchId)!;
+          this.assertRuntimeCurrent(batch.target);
+          batch.needsWs = requirements.ws;
+          return;
+        }
+        await this.prepareTest(runId, sceneId, mock, requirements, snapshot);
+      },
+      ready: (runId, signal) => this.prepareTestReady(this.realBatchId ?? runId, signal),
+      cleanup: async (runId) => {
+        if (this.realBatchId) this.testObserver.close();
+        else await this.cleanupTest(runId);
+      },
       baseline: () => this.testObserver.baseline(),
       http: (baseline) => this.testObserver.http(baseline),
       ws: (baseline) => this.testObserver.ws(baseline),
@@ -1149,6 +1172,8 @@ class Workbench {
     this.vmAuto.on('change', () => this.push());
     this.vm.on('change', () => {
       this.vmAuto.connectionChanged();
+      if (this.vm.state.status !== 'connected' && this.tests.snapshot.activeRunId)
+        this.tests.failActive(new TestError('SESSION_INVALIDATED', 'Flutter VM 已断开，测试停止。'));
       this.sceneControllers.vm.expireTemporary(
         this.vm.websocket.state.connections
           .filter((connection) => connection.status === 'open')
@@ -1198,9 +1223,150 @@ class Workbench {
     return `${this.folder.name} · ${this.connectionHost}:${this.engine.state.proxyPort ?? 8080}`;
   }
   private quick?: QuickState;
+  private realBatchId?: string;
   private quickFile?: string;
   private quickPlans?: QuickPlans;
   private quickScope?: NonNullable<WorkbenchState['tests']>['plan'];
+  private async runRealBusiness() {
+    const id = randomUUID(),
+      startedAt = Date.now(),
+      key = this.executionKey();
+    const root = this.project.directory;
+    const rows: QuickRow[] = [];
+    let excluded: string[] = [];
+    let error: string | undefined;
+    const progress = (message: string) => {
+      this.quick = {
+        mode: 'business',
+        running: true,
+        startedAt,
+        message,
+        timeline: rows.map(({ suite, cases, stage }) => ({ suite, cases, stage })),
+      };
+      this.push();
+    };
+    this.quickFile = undefined;
+    progress('Real API · 预检用例和已连接的 App');
+    try {
+      const project = await readQuickProject(root);
+      const groups = quickGroups(
+        await readProjectText(root, 'quick-test.json', 65536),
+        project.config.suites.map((s) => s.id),
+      );
+      const timeline = quickTimeline(project, groups, 'business');
+      const plan = this.quickPlans?.business;
+      if (!plan || JSON.stringify(timeline) !== JSON.stringify(plan.timeline))
+        throw new TestError('EDIT_CONFLICT', '业务套件已改变，请刷新后再运行。');
+      for (const row of timeline) rows.push({ ...row, status: 'skipped', details: [] });
+      const byId = new Map(project.tests.tests.map((test) => [test.id, test]));
+      const cases = rows.flatMap((row) =>
+        row.cases.map((item) => ({ row, item, test: byId.get(item.testId)! })),
+      );
+      const selected = new Set(cases.map(({ test }) => test.id));
+      excluded = [...byId.keys()].filter((testId) => !selected.has(testId));
+      const scenes = freezeSceneActions(
+        await this.store.prepareSnapshot(
+          [...selected].flatMap((testId) => testActionReferences(byId.get(testId)!)),
+          null,
+        ),
+      );
+      const queue = [];
+      for (const { test, item, row } of cases)
+        queue.push({ item, row, test, start: await this.tests.prepareRealCase(test, scenes) });
+      const checkTarget = () => {
+        if (this.disposed || this.executionKey() !== key)
+          throw new TestError('SESSION_INVALIDATED', '测试会话发生变化，已停止后续用例。');
+      };
+      checkTarget();
+      this.ensureEnvironmentMutable();
+      this.realBatchId = id;
+      try {
+        // One empty rule set for the entire batch, including all human waits.
+        const required = cases.map(({ test }) => testNetworkRequirements(test));
+        await this.prepareTest(
+          id,
+          undefined,
+          undefined,
+          {
+            realApi: true,
+            http: required.some((item) => item.http),
+            ws: required.some((item) => item.ws),
+          },
+          scenes,
+        );
+        for (const { item, row, test, start } of queue) {
+          checkTarget();
+          const { runId } = start();
+          this.testRunId = runId;
+          item.status = 'running';
+          item.startedAt = Date.now();
+          progress('Real API · ' + test.name);
+          await this.tests.waitForIdle();
+          const run = this.tests.get(runId).run;
+          item.status = run.status;
+          item.durationMs = run.durationMs;
+          item.reason = run.failure?.message;
+          row.status = run.status;
+          row.details!.push(
+            summarizeDebugCaseForHtml({
+              occurrence: runId,
+              testId: test.id,
+              suiteId: row.suite,
+              status: run.status,
+              run,
+            }),
+          );
+          if (run.status !== 'passed') break;
+        }
+      } finally {
+        try {
+          await this.cleanupTest(id);
+        } finally {
+          this.realBatchId = undefined;
+        }
+      }
+    } catch (reason) {
+      error =
+        reason instanceof TestError || reason instanceof McpToolError
+          ? reason.message
+          : '测试准备或恢复失败，请检查套件和当前连接。';
+    }
+    for (const row of rows)
+      for (const item of row.cases)
+        if (item.status === 'pending') {
+          item.status = 'skipped';
+          item.reason = error ?? '前序用例未通过，已停止。';
+        }
+    if (error && rows.length) {
+      rows[rows.length - 1].status = 'error';
+      rows[rows.length - 1].reason = error;
+    }
+    const passed =
+      !error && rows.length > 0 && rows.every((row) => row.cases.every((item) => item.status === 'passed'));
+    const durationMs = Date.now() - startedAt;
+    const message = 'Real API · ' + (error ?? (passed ? '全部通过' : '测试停止，请查看报告'));
+    try {
+      const file = await safePath(root, 'reports/quick-' + id + '/report.html', true);
+      await writeFile(file, renderQuickReport(rows, excluded, message, 'business', durationMs, startedAt), {
+        flag: 'wx',
+        mode: 0o600,
+      });
+      this.quickFile = file;
+    } finally {
+      this.quick = {
+        ...this.quick,
+        mode: 'business',
+        message,
+        startedAt,
+        durationMs,
+        running: false,
+        report: !!this.quickFile,
+        passed,
+      };
+      this.push();
+    }
+    if (!this.disposed) await vscode.env.openExternal(vscode.Uri.file(this.quickFile));
+  }
   async quickTest(reportOnly: boolean, requestedMode?: unknown) {
     if (!vscode.workspace.isTrusted || vscode.env.remoteName || this.disposed || !this.quick)
       throw new Error('请打开已接入测试的受信任本机项目。');
@@ -1210,9 +1376,16 @@ class Workbench {
     }
     if (this.quick.running) return;
     this.ensureEnvironmentMutable();
+    const mode = quickMode(requestedMode);
+    const network = this.quickPlans?.[mode]?.network;
+    if (network === 'mixed') throw Error('请分开运行真实请求和 Mock 套件。');
+    if (network === 'real_api') {
+      if (mode !== 'business' || this.mode !== 'vm' || this.vm.state.status !== 'connected')
+        throw Error('请选择业务测试并连接已启动的 Flutter App。');
+      return this.runRealBusiness();
+    }
     if (this.vm.state.status === 'connected')
       throw new Error('独立测试需要单独启动 App，请先断开当前项目 VM。');
-    const mode = quickMode(requestedMode);
     this.quick = { mode, running: true, message: '准备测试环境…' };
     this.quickFile = undefined;
     this.push();
@@ -1270,6 +1443,7 @@ class Workbench {
   }
   launcherState() {
     return launcherSessionFrom({
+      loginRunId: this.tests.loginRunId,
       busy: this.busy > 0,
       folder: this.folder.uri.fsPath,
       name: this.folder.name,
@@ -1717,7 +1891,9 @@ class Workbench {
         running: !!activeTest,
         locked: !!this.workflowOwner,
         error: this.testError,
-        cleanupPending: [...this.testEnvironments.keys()].filter((id) => id !== activeTest),
+        cleanupPending: [...this.testEnvironments.keys()].filter(
+          (id) => id !== activeTest && id !== this.realBatchId,
+        ),
       },
       rules: [],
       ruleNames: this.store.ruleNames(
@@ -2117,7 +2293,7 @@ class Workbench {
       throw Error('请在受信任的工作区且批量测试空闲时配置套件。');
     const root = this.project.directory;
     const raw = await readProjectText(root, 'quick-test.json', 65536);
-    const { config } = await readDebugProject(this.folder.uri.fsPath);
+    const { config } = await readQuickProject(this.project.directory);
     const available = config.suites.map((s) => s.id);
     const groups: Pick<ReturnType<typeof quickGroups>, 'business' | 'selfCheck'> = raw === undefined &&
     available.length !== 1
@@ -2150,7 +2326,7 @@ class Workbench {
       )
     )
       throw Error('请先保存 quick-test.json 中的编辑。');
-    const latest = await readDebugProject(this.folder.uri.fsPath);
+    const latest = await readQuickProject(this.project.directory);
     await saveBusinessSuites(
       root,
       raw,
@@ -2170,7 +2346,7 @@ class Workbench {
       if (await hasDebugSuites(this.project.directory).catch(() => false)) {
         this.quick ??= { running: false, message: '使用专用模拟器，完成后自动打开报告' };
         try {
-          const definition = await readDebugProject(this.folder.uri.fsPath);
+          const definition = await readQuickProject(this.project.directory);
           const { config } = definition;
           const groups = quickGroups(
             await readProjectText(this.project.directory, 'quick-test.json', 65536),
@@ -2182,7 +2358,14 @@ class Workbench {
             const suites = groups[mode];
             const timeline = quickTimeline(definition, groups, mode);
             const ids = timeline.flatMap((row) => row.cases.map((item) => item.testId));
+            const selected = new Set(ids);
+            const modes = new Set(
+              definition.tests.tests
+                .filter((test) => selected.has(test.id))
+                .map((test) => test.mode ?? 'mock_scene'),
+            );
             this.quickPlans[mode] = {
+              network: modes.size > 1 ? 'mixed' : modes.has('real_api') ? 'real_api' : 'mock_scene',
               timeline,
               suites,
               unique: new Set(ids).size,
@@ -2205,11 +2388,20 @@ class Workbench {
     }
     this.push();
   }
+  private assertRealNetwork() {
+    if (
+      this.vm.state.mockEnabled ||
+      this.vm.websocket.state.mockEnabled ||
+      this.vm.mockLeasePending ||
+      this.vm.websocket.leasePending
+    )
+      throw new McpToolError('TEST_MOCK_ACTIVE', '无法确认 HTTP / WS Mock 已停用，请检查当前连接和旧租约。');
+  }
   private async prepareTest(
     runId: string,
     sceneId: string | undefined,
     mock: TestMock | undefined,
-    requirements: { http: boolean; ws: boolean } = { http: true, ws: false },
+    requirements: { http: boolean; ws: boolean; realApi?: boolean } = { http: true, ws: false },
     snapshot?: SceneDocument,
   ) {
     if (this.mode !== 'vm' || this.vm.state.status !== 'connected')
@@ -2223,8 +2415,11 @@ class Workbench {
       http: this.vm.state.captureEnabled === true,
       ws: this.vm.websocket.state.captureEnabled,
       needsWs: requirements.ws,
+      realApi: requirements.realApi,
     });
-    const source = snapshot?.scenes.find((scene) => scene.id === (sceneId ?? snapshot.activeSceneId));
+    const source = requirements.realApi
+      ? undefined
+      : snapshot?.scenes.find((scene) => scene.id === (sceneId ?? snapshot.activeSceneId));
     const wsRules = (source?.wsRules ?? []).filter((rule) => rule.enabled);
     const sockets = this.vm.websocket.state.connections.filter(
       (connection) => connection.status === 'open' && connection.capture === 'attached',
@@ -2241,12 +2436,18 @@ class Workbench {
     await this.sceneControllers.vm.beginRun(runId, sceneId, mock ? compileTestMock(mock, runId) : [], {
       deferWs,
       snapshot,
+      realApi: requirements.realApi,
     });
     this.assertRuntimeCurrent(target);
+    if (requirements.realApi) this.assertRealNetwork();
     if (requirements.http) await this.vm.setCaptureEnabled(true);
     this.assertRuntimeCurrent(target);
     if (this.testEnvironments.get(runId)!.needsWs) {
       await this.vm.websocket.setCaptureEnabled(true);
+    }
+    if (requirements.realApi) {
+      this.assertRuntimeCurrent(target);
+      return;
     }
     const requiresDio = !!mock || !!source?.httpRules.some((rule) => rule.enabled);
     const deadline = Date.now() + 30000;
@@ -2277,7 +2478,15 @@ class Workbench {
     }
   }
   private async prepareTestReady(runId: string, signal: AbortSignal) {
-    if (!this.testEnvironments.get(runId)?.needsWs) return;
+    const environment = this.testEnvironments.get(runId);
+    if (!environment?.needsWs) return;
+    if (environment.realApi) {
+      // A real connection may only be opened by the next action. Its assertion owns the deadline.
+      signal.throwIfAborted();
+      await this.vm.websocket.rescan();
+      this.assertRuntimeCurrent(environment.target);
+      return;
+    }
     const deadline = Date.now() + 30000;
     while (true) {
       this.assertRuntimeCurrent(this.testEnvironments.get(runId)!.target);
@@ -2466,6 +2675,14 @@ class Workbench {
       throw new McpToolError('DEBUG_UNAVAILABLE', '无法访问本项目独立测试；核对 suites.json、运行器和报告。');
     }
   }
+  async resumeLogin(runId: string) {
+    const env = this.testEnvironments.get(this.realBatchId ?? runId);
+    if (env) {
+      this.assertRuntimeCurrent(env.target);
+      if (env.realApi) this.assertRealNetwork();
+    }
+    return this.tests.resumeLogin(runId);
+  }
   private async executeTestTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
     try {
       if (tool === 'save_test') {
@@ -2508,6 +2725,7 @@ class Workbench {
         this.push();
         return result;
       }
+      if (tool === 'resume_test_run') return this.resumeLogin(args.runId as string);
       if (tool === 'cancel_test_run') {
         const result = this.tests.cancel(args.runId as string);
         if (result.status !== 'running' && this.testEnvironments.has(args.runId as string))
@@ -3298,8 +3516,16 @@ class Workbench {
       return;
     }
     if (action === 'tests.cleanup') {
-      if (this.tests.snapshot.activeRunId) throw new Error('请先取消或等待当前测试结束。');
+      if (this.tests.snapshot.activeRunId || this.realBatchId)
+        throw new Error('请先取消或等待当前测试结束。');
       for (const id of this.testEnvironments.keys()) await this.cleanupTest(id);
+      return;
+    }
+    if (action === 'tests.resume') {
+      await this.executeTestTool(
+        'resume_test_run',
+        parseTool('resume_test_run', { ...payload, sessionId: this.mcpSessionId }),
+      );
       return;
     }
     if (action === 'tests.run') {

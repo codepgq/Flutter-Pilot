@@ -26,6 +26,9 @@ export class WsSession extends EventEmitter {
   private disposed = false;
   private epoch = 0;
   private cooldownUntil = 0;
+  get leasePending() {
+    return Date.now() < this.cooldownUntil;
+  }
   private timer?: ReturnType<typeof setTimeout>;
   private tail: Promise<unknown> = Promise.resolve();
   private handshakes: WsHandshake[] = [];

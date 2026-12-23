@@ -6,6 +6,7 @@ export function quickMode(value: unknown): QuickMode {
   throw Error('测试模式必须是 business、selfCheck 或 all。');
 }
 export type QuickPlan = {
+  network?: 'mock_scene' | 'real_api' | 'mixed';
   suites: string[];
   unique: number;
   total: number;

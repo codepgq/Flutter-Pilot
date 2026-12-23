@@ -574,6 +574,24 @@ export async function saveTestCase(
   });
 }
 
+// Connected tests need the catalogue only. Never resolve or build a separate launch entry here.
+export async function readQuickProject(project: string) {
+  const before = directoryMode(project) ? await readText(project, 'tests/index.json') : undefined;
+  const raw = await configText(project, 'suites.json');
+  if (!raw) throw new TestError('INVALID_SUITE', '缺少套件清单。');
+  const config = spec.parse(JSON.parse(raw));
+  const tests = await new TestStore(project).read();
+  if ((directoryMode(project) ? await readText(project, 'tests/index.json') : undefined) !== before)
+    throw new TestError('EDIT_CONFLICT', '目录已变化，请重新读取。');
+  const ids = new Set(tests.tests.map((test) => test.id));
+  if (
+    new Set(config.suites.map((s) => s.id)).size !== config.suites.length ||
+    config.suites.some((s) => s.cases.some((item) => !ids.has(typeof item === 'string' ? item : item.testId)))
+  )
+    throw new TestError('INVALID_SUITE', '套件 ID 重复或引用了不存在的用例。');
+  return { config, tests };
+}
+
 export async function listTestDefinitions(workspace: string, offset: number, limit?: number) {
   const root = join(await realpath(workspace), '.flutter-pilot');
   const before = directoryMode(root) ? await readText(root, 'tests/index.json') : undefined;
@@ -1135,6 +1153,13 @@ export async function runDebugSuite(options: {
   const { root, flutterRoot, config, tests, entry } = definition;
   const { suite, cases } = debugSelection(config, tests, options);
   const casesById = new Map(tests.tests.map((test) => [test.id, test]));
+  if (
+    cases.some(({ testId }) => {
+      const test = casesById.get(testId);
+      return test?.mode === 'real_api' || test?.requiresLogin;
+    })
+  )
+    throw new TestError('TEST_VM_REQUIRED', '真实请求和人工登录请在插件连接已启动的 Flutter App 后运行。');
   const contextHashes = new Map<string, string>();
   const contextHash = (suiteId: string | undefined, testId: string) => {
     const key = suiteId ? `suite:${suiteId}` : `case:${testId}`;

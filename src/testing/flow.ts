@@ -65,6 +65,7 @@ const query = z
   .strict();
 function nodeStatus(node: Node, run?: TestRun) {
   if (!run) return;
+  if (node.kind === '人工登录') return run.steps.find((step) => step.tool === 'wait_for_login')?.status;
   if (node.outcome && run.outcome?.id !== node.outcome) return run.outcome ? 'skipped' : undefined;
   if (node.kind.startsWith('等待 '))
     return (
@@ -133,6 +134,7 @@ function pathFor(test: TestCase) {
       const detail = assertionDetail(entry);
       assertions.set(entry.id, { kind, detail, timeoutMs: entry.timeoutMs });
     }
+  if (test.requiresLogin) add('人工登录', '等待登录确认', 'login');
   for (const [i, step] of (test.setup ?? []).entries())
     action('setup' + (i + 1), step.action, step.inputs, '前置');
   if (!test.steps) action('main', test.action, test.inputs);

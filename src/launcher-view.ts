@@ -26,6 +26,7 @@ export interface QuickState {
   passed?: boolean;
 }
 export interface LauncherSession {
+  loginRunId?: string;
   folder: string;
   name: string;
   recording: boolean;
@@ -48,6 +49,7 @@ export interface LauncherSession {
 }
 
 export function launcherSessionFrom(input: {
+  loginRunId?: string;
   folder: string;
   name: string;
   recording: boolean;
@@ -66,6 +68,7 @@ export function launcherSessionFrom(input: {
     mode: input.mode,
     connection: input.connection,
     quick: input.quick,
+    loginRunId: input.loginRunId,
     sceneFailure: input.sceneFailure,
     launch: {
       profiles: input.launch.profiles.map(profileDetail),
@@ -94,6 +97,7 @@ function profileDetail(profile: ProjectLaunchProfile): LauncherProfile {
 }
 
 export interface LauncherActions {
+  resumeLogin: (folder: string, runId: string) => Promise<unknown>;
   sessions: () => LauncherSession[];
   open: () => Promise<unknown>;
   quick: (folder: string, report: boolean, mode?: unknown) => Promise<void>;
@@ -161,6 +165,8 @@ export class LauncherView implements vscode.WebviewViewProvider {
       else if (command.action === 'screenshot') await this.actions.screenshot();
       else if (command.action === 'quick.run' || command.action === 'quick.report')
         await this.actions.quick(requireFolder(command), command.action === 'quick.report', command.mode);
+      else if (command.action === 'tests.resume' && command.runId)
+        await this.actions.resumeLogin(requireFolder(command), command.runId);
       else if (command.action === 'scene.migrate') await this.actions.migrate(requireFolder(command));
       else if (command.action === 'launch.start')
         await this.actions.start(requireFolder(command), requireProfile(command));
@@ -194,6 +200,7 @@ function requireProfile(command: LauncherCommand) {
 }
 
 interface LauncherCommand {
+  runId?: string;
   mode?: unknown;
   action: string;
   folder?: string;
@@ -210,7 +217,8 @@ function readCommand(message: unknown): LauncherCommand | undefined {
     typeof value.profileId === 'string' && value.profileId.length <= 64 ? value.profileId : undefined;
   const conflictId =
     typeof value.conflictId === 'string' && value.conflictId.length === 36 ? value.conflictId : undefined;
-  return { mode: value.mode, action: value.action, folder, profileId, conflictId };
+  const runId = typeof value.runId === 'string' && value.runId.length <= 128 ? value.runId : undefined;
+  return { mode: value.mode, action: value.action, folder, profileId, conflictId, runId };
 }
 
 function launcherHtml(cspSource: string) {
@@ -298,6 +306,7 @@ function launcherHtml(cspSource: string) {
       const status = el('p', 'status', (session.recording ? '记录中' : '未记录') + ' · ' + (session.connection || '未连接') + ' · 启动' + (statusText[launch.status] || '未读取'));
       status.setAttribute('role', 'status');
       card.append(status);
+      if(session.loginRunId)card.append(button('已登录，继续测试','primary block',false,()=>vscode.postMessage({action:'tests.resume',folder:session.folder,runId:session.loginRunId})));
       if (session.quick) {
         const quick=session.quick;
         const selector=el('select','block'); selector.setAttribute('aria-label','测试模式');
@@ -307,9 +316,12 @@ function launcherHtml(cspSource: string) {
         }
         const selected=quick.running?quick.mode:choices.get(session.folder);
         selector.value=quick.plans?.[selected]?selected:'business';selector.disabled=quick.running;
-        selector.onchange=()=>choices.set(session.folder,selector.value);
+        const start=button('一键测试','primary block',quick.running,()=>vscode.postMessage({action:'quick.run',mode:selector.value,folder:session.folder}));
+        const label=()=>{start.textContent=quick.running?'测试进行中…':quick.plans?.[selector.value]?.network==='real_api'?'运行真实 API 测试':'一键测试';};
+        selector.onchange=()=>{choices.set(session.folder,selector.value);label();};
+        label();
         if(selector.options.length>1)card.append(selector);
-        card.append(button(quick.running?'测试进行中…':'一键测试', 'primary block', quick.running, () => vscode.postMessage({action:'quick.run',mode:selector.value,folder:session.folder})));
+        card.append(start);
         const progress=el('p',quick.passed===false?'error':'detail',(quick.mode?names[quick.mode]+' · ':'')+quick.message);
         progress.setAttribute('role','status');
         card.append(progress);

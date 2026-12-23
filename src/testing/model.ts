@@ -171,6 +171,8 @@ const test = z
     id: name,
     name: z.string().trim().min(1).max(256),
     tags: z.array(z.string().trim().min(1).max(64)).max(64).optional(),
+    mode: z.enum(['mock_scene', 'real_api']).optional(),
+    requiresLogin: z.boolean().optional(),
     groupId: z.string().trim().min(1).max(128).optional(),
     action: actionReference.optional(),
     steps: z
@@ -376,6 +378,27 @@ export function validateTestDocument(value: unknown): TestDocument {
   const tests = parsed.data.tests.map((item): TestCase => {
     if (ids.has(item.id)) invalid(`测试 ID 重复：${item.id}`);
     ids.add(item.id);
+    if (item.mode === 'real_api') {
+      if (
+        item.sceneId !== undefined ||
+        item.mock !== undefined ||
+        item.events?.length ||
+        item.steps?.some((step) => 'runtime' in step)
+      )
+        invalid('real_api 仅复用 Scene 操作，不能指定 Mock 场景、临时 Mock、注入事件或重启步骤。');
+      for (const check of [
+        ...(item.expect.http ?? []),
+        ...(item.expect.ws ?? []),
+        ...(item.outcomes ?? []).map((branch) => branch.when),
+      ]) {
+        if (
+          'match' in check
+            ? check.mocked === true || check.ruleId !== undefined
+            : check.outcome !== undefined && check.outcome !== 'original'
+        )
+          invalid('real_api 只能断言未修改的真实 HTTP 和 WS 消息。');
+      }
+    }
     const steps = item.steps;
     let action = item.action;
     if (version === 2 && (!action || steps || item.outcomes))

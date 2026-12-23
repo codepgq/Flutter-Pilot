@@ -888,6 +888,139 @@ describe('Scene 操作与业务测试扩展整合', () => {
       }
     },
   );
+  it('runs connected real API cases via MCP and business quick test without inheriting active rules', async () => {
+    const { VmSession } = await import('../src/vm/session');
+    const { AutomationController } = await import('../src/automation/controller');
+    const { TestNetworkObserver } = await import('../src/testing/network');
+    const vscode = await import('vscode');
+    let vm!: InstanceType<typeof VmSession>;
+    const connect = vi.spyOn(VmSession.prototype, 'connect').mockImplementation(async function (this: any) {
+      vm = this;
+      this.state.status = 'connected';
+      this.state.isolates = 1;
+      this.emit('change');
+    });
+    const capture = vi.spyOn(VmSession.prototype, 'setCaptureEnabled').mockResolvedValue();
+    const mock = vi.spyOn(VmSession.prototype, 'setMockEnabled').mockImplementation(async function (
+      this: any,
+      enabled,
+    ) {
+      this.state.mockEnabled = enabled;
+      this.state.instances = enabled ? 1 : 0;
+    });
+    const action = vi
+      .spyOn(AutomationController.prototype, 'executeWorkflow')
+      .mockResolvedValue({ ok: true });
+    const baseline = vi
+      .spyOn(TestNetworkObserver.prototype, 'baseline')
+      .mockImplementation(async () => ({ at: Date.now(), httpIds: [], wsIds: [] }));
+    try {
+      const descriptor = await enable();
+      await message('connection.mode', { mode: 'vm' });
+      await message('vm.connect', { url: 'ws://127.0.0.1:12345/ws' });
+      await saveScenes({ ...sceneDocument, scenes: [{ ...actionScene, httpRules: [rule] }] });
+      await message('scenes.activate', { id: 'operations' });
+      expect(vm.state.mockEnabled).toBe(true);
+      const root = join(fake.workspace, '.flutter-pilot');
+      const test = {
+        id: 'live',
+        name: '真实请求',
+        mode: 'real_api',
+        requiresLogin: true,
+        action: { sceneId: 'operations', actionId: 'submit' },
+        inputs: { price: '1.00' },
+        expect: { ui: [{ id: 'visible', selector: { key: 'result' }, state: 'visible' }] },
+      };
+      await writeFile(join(root, 'tests.json'), JSON.stringify({ version: 2, tests: [test] }));
+      await writeFile(
+        join(root, 'suites.json'),
+        JSON.stringify({ version: 1, suites: [{ id: 'release', cases: ['live', 'live'] }] }),
+      );
+      await message('tests.refresh');
+      await vi.waitFor(() => expect(latest().state.tests.quick?.plans?.business?.network).toBe('real_api'));
+      const { runId } = await call(descriptor, 'run_test', { testId: 'live', backend: 'flutter' });
+      const waiting = async () =>
+        vi.waitFor(() => {
+          const run = latest().state.tests.run;
+          expect(
+            run?.waitingForLogin,
+            JSON.stringify([
+              run?.status,
+              run?.failure,
+              latest().state.tests.quick?.message,
+              latest().state.lastError,
+            ]),
+          ).toBe(true);
+          return run.runId;
+        });
+      expect(await waiting()).toBe(runId);
+      expect(vm.state.mockEnabled).toBe(false);
+      expect(action).not.toHaveBeenCalled();
+      await call(descriptor, 'resume_test_run', { runId });
+      await vi.waitFor(async () =>
+        expect((await call(descriptor, 'get_test_run', { runId })).run.status).toBe('passed'),
+      );
+      expect(vm.state.mockEnabled).toBe(true);
+      await message('tests.quick', { mode: 'business' });
+      const one = await waiting();
+      await message('tests.resume', { runId: one });
+      await vi.waitFor(() => expect(latest().state.tests.run.runId).not.toBe(one));
+      const two = await waiting();
+      expect(vm.state.mockEnabled).toBe(false);
+      await call(descriptor, 'resume_test_run', { runId: two });
+      await vi.waitFor(() =>
+        expect(latest().state.tests.quick).toMatchObject({ running: false, passed: true, report: true }),
+      );
+      expect(vm.state.mockEnabled).toBe(true);
+      const report = vi.mocked(vscode.env.openExternal).mock.calls.at(-1)![0].fsPath;
+      const html = await readFile(report, 'utf8');
+      expect(html).toContain('Real API');
+      expect(html).toContain('等待人工登录');
+      expect(action.mock.calls.filter((args) => args[1] === 'tap')).toHaveLength(3);
+      await message('tests.quick', { mode: 'business' });
+      const last = await waiting();
+      await call(descriptor, 'cancel_test_run', { runId: last });
+      await vi.waitFor(() =>
+        expect(latest().state.tests.quick).toMatchObject({ running: false, passed: false, report: true }),
+      );
+      const cancelled = await readFile(
+        vi.mocked(vscode.env.openExternal).mock.calls.at(-1)![0].fsPath,
+        'utf8',
+      );
+      expect(cancelled).toContain('已取消');
+      expect(cancelled).toContain('未执行');
+      expect(action.mock.calls.filter((args) => args[1] === 'tap')).toHaveLength(3);
+
+      // Stale selection: no action may be dispatched even if the user clicks the old button.
+      await writeFile(
+        join(root, 'suites.json'),
+        JSON.stringify({ version: 1, suites: [{ id: 'release', cases: ['live'] }] }),
+      );
+      const opened = vi.mocked(vscode.env.openExternal);
+      const previous = opened.mock.calls.length;
+      await message('tests.quick', { mode: 'business' });
+      await vi.waitFor(() => expect(opened.mock.calls.length).toBe(previous + 1));
+      const empty = await readFile(opened.mock.calls.at(-1)![0].fsPath, 'utf8');
+      expect(empty).toContain('Real API');
+      expect(empty).toContain('0 / 0');
+      expect(latest().state.tests.quick.passed).toBe(false);
+
+      const disconnected = await call(descriptor, 'run_test', { testId: 'live', backend: 'flutter' });
+      await waiting();
+      vm.state.status = 'disconnected';
+      vm.emit('change');
+      await vi.waitFor(async () =>
+        expect((await call(descriptor, 'get_test_run', { runId: disconnected.runId })).run).toMatchObject({
+          status: 'error',
+          failure: { code: 'SESSION_INVALIDATED' },
+        }),
+      );
+      expect(action.mock.calls.filter((args) => args[1] === 'tap')).toHaveLength(3);
+    } finally {
+      for (const spy of [connect, capture, mock, action, baseline]) spy.mockRestore();
+    }
+  });
+
   it('retains failed cleanup for a same-run retry without replaying its Workflow', async () => {
     const { VmSession } = await import('../src/vm/session');
     const { AutomationController } = await import('../src/automation/controller');

@@ -170,12 +170,26 @@ export function TestPanel({
     },
   ];
   const connected = state.vm?.status === 'connected';
+  const network = quick?.plans?.[mode]?.network;
+  const real = network === 'real_api';
+  const blockedReason =
+    network === 'mixed'
+      ? '请分开运行业务套件中的 Mock 和真实请求用例。'
+      : real
+        ? mode !== 'business'
+          ? '请选择业务测试。'
+          : !connected
+            ? '请连接已启动的 Flutter App。'
+            : ''
+        : connected
+          ? '请先断开当前 VM，再启动独立回归。'
+          : '';
   const blocked =
     quick?.running ||
     data?.running ||
     data?.locked ||
     state.busy ||
-    connected ||
+    !!blockedReason ||
     !!data?.cleanupPending?.length;
   const matches = tests.filter((item) =>
     [item.name, item.id].some((v) => v.toLowerCase().includes(filter.trim().toLowerCase())),
@@ -203,7 +217,9 @@ export function TestPanel({
               </svg>
               <div>
                 <h2>批量测试</h2>
-                <span className="muted">Flutter Pilot Test · 独立模拟器</span>
+                <span className="muted">
+                  {real ? 'Real API · 当前 App · 可能提交真实业务' : 'Flutter Pilot Test · 独立模拟器'}
+                </span>
               </div>
             </div>
             <div className="test-tools">
@@ -261,9 +277,11 @@ export function TestPanel({
             role="status"
             className={'test-feedback ' + (quick.passed === false ? 'failed' : quick.passed ? 'passed' : '')}
           >
-            {connected && !quick.running
-              ? '请先断开当前 VM，再启动独立回归。'
-              : (quick.mode ? modeNames[quick.mode] + ' · ' : '') + quick.message}
+            {blockedReason && !quick.running
+              ? blockedReason
+              : real && !quick.running && !quick.mode
+                ? '使用当前 App 的网络和登录状态。'
+                : (quick.mode ? modeNames[quick.mode] + ' · ' : '') + quick.message}
             {quick.mode === mode &&
               (quick.durationMs !== undefined || (quick.running && quick.startedAt !== undefined)) && (
                 <>
@@ -328,7 +346,9 @@ export function TestPanel({
           <>
             {test && (
               <p className="muted">
-                操作来源：{metadata?.sceneName ?? actionScene?.name ?? test.action.sceneId} /{' '}
+                {test.mode === 'real_api' ? 'Real API · 真实请求，可能提交业务' : 'Mock Scene'}
+                {test.requiresLogin && ' · 需人工登录'} · 操作来源：
+                {metadata?.sceneName ?? actionScene?.name ?? test.action.sceneId} /{' '}
                 {action?.name ?? test.action.actionId}
               </p>
             )}
@@ -368,6 +388,8 @@ export function TestPanel({
                           {group.cases.map((item) => (
                             <option key={item.id} value={item.id}>
                               {item.name} · {item.assertionCount} 项断言
+                              {item.mode === 'real_api' ? ' · Real API' : ''}
+                              {item.requiresLogin ? ' · 等待登录' : ''}
                             </option>
                           ))}
                         </optgroup>
@@ -421,9 +443,21 @@ export function TestPanel({
         <section className="card" aria-label="测试运行结果" aria-live="polite">
           <div className="mcp-heading">
             <h2>{run.name}</h2>
-            <span className="badge">{labels[run.status]}</span>
+            <span className="badge">{run.waitingForLogin ? '等待登录' : labels[run.status]}</span>
           </div>
-          <p>{run.message}</p>
+          <p>
+            {run.mode === 'real_api' && 'Real API · '}
+            {run.message}
+          </p>
+          {data?.running && run.waitingForLogin && (
+            <button
+              className="primary"
+              disabled={run.cancelRequested}
+              onClick={() => send('tests.resume', { runId: run.runId })}
+            >
+              已登录，继续测试
+            </button>
+          )}
           {data?.running && (
             <button disabled={run.cancelRequested} onClick={() => send('tests.cancel', { runId: run.runId })}>
               {run.cancelRequested ? '正在取消…' : '取消测试'}

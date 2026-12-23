@@ -16,7 +16,8 @@ import { join } from 'node:path';
 import { parseTool } from '../src/mcp/tools';
 import { ensureProjectDocs, openProjectBinding } from '../src/project';
 import { TestStore } from '../src/testing/store';
-import { readDebugProject, debugSelection } from '../src/testing/debug-runner';
+import { quickGroups, quickTimeline } from '../src/testing/quick-test';
+import { readDebugProject, readQuickProject, debugSelection } from '../src/testing/debug-runner';
 import { SceneStore } from '../src/scenes';
 import { compileSceneAction } from '../src/workflows/model';
 
@@ -183,6 +184,8 @@ describe('project-local identity and configuration', () => {
     for (const [, path] of guide.matchAll(/\]\((example\/[^)]+)\)/g))
       expect((await lstat(join(directory, 'docs', path))).isFile()).toBe(true);
     expect(guide).toContain('get_interactive_elements');
+    for (const term of ['mock_scene', 'real_api', 'requiresLogin', 'resume_test_run', '已登录，继续测试'])
+      expect(guide).toContain(term);
     const examples = await json(join(sample, 'interactive-elements.json'));
     expect(examples.map((item: { tool: string }) => item.tool)).toEqual([
       'get_interactive_elements',
@@ -217,8 +220,36 @@ describe('project-local identity and configuration', () => {
     const compiled = compileSceneAction(snapshot, test.action.sceneId, test.action.actionId, {});
     expect(compiled.steps.map((step) => step.tool)).toEqual(['wait_for_widget', 'tap']);
     expect(compiled.steps[1].args.selector).toMatchObject({ source: 'flutter', key: 'home.helpButton' });
+    const real = await json(join(sample, 'help-real.json'));
+    expect(real.action.sceneId).toBe(bundle.scenes[0].id);
+    real.action.sceneId = sceneId;
+    const suite = snippets.find((item) => item.id === 'navigation_real');
+    const realMapping = { id: real.id, file: 'help_real.json' };
+    const suiteMapping = { id: suite.id, file: 'navigation_real.json' };
+    await mkdir(join(directory, 'tests/suites'));
+    await writeFile(join(directory, 'tests/cases', realMapping.file), JSON.stringify(real));
+    await writeFile(join(directory, 'tests/suites', suiteMapping.file), JSON.stringify(suite));
+    const index = join(directory, 'tests/index.json');
+    await writeFile(
+      index,
+      JSON.stringify({
+        ...minimal,
+        cases: [...minimal.cases, realMapping],
+        launch: { version: 1 },
+        suites: [suiteMapping],
+      }),
+    );
+    const connected = await readQuickProject(directory);
+    const [, live] = connected.tests.tests;
+    expect(live).toMatchObject({
+      mode: 'real_api',
+      requiresLogin: true,
+      expect: { http: [{ mocked: false }] },
+    });
+    expect(compileSceneAction(snapshot, live.action.sceneId, live.action.actionId, {}).steps).toHaveLength(2);
     const mockedFile = join(directory, 'tests/cases/help_mocked.json');
     const mocked = await json(mockedFile);
+    expect(mocked.mode).toBe('mock_scene');
     expect(mocked.action.sceneId).toBe(bundle.scenes[0].id);
     expect(mocked.sceneId).toBe(bundle.scenes[1].id);
     mocked.action.sceneId = sceneId;
@@ -227,6 +258,7 @@ describe('project-local identity and configuration', () => {
     await cp(join(sample, 'tests/index.json'), join(directory, 'tests/index.json'));
     await cp(join(sample, 'tests/suites'), join(directory, 'tests/suites'), { recursive: true });
     const [, registered] = (await tests.read()).tests;
+    expect(registered.action).toEqual(live.action);
     const environment = await scenes.prepareSnapshot([registered.action], registered.sceneId);
     const rule = environment.scenes.find((scene) => scene.id === mockId)!.httpRules[0];
     expect(rule.enabled).toBe(true);
@@ -242,6 +274,19 @@ describe('project-local identity and configuration', () => {
       { testId: registered.id },
     ]);
 
+    const combined = await json(index);
+    combined.cases.push(realMapping);
+    combined.suites.push(suiteMapping);
+    await writeFile(index, JSON.stringify(combined));
+    const together = await readQuickProject(directory);
+    const available = together.config.suites.map((item) => item.id);
+    for (const [id, testId] of [
+      ['navigation_smoke', registered.id],
+      ['navigation_real', real.id],
+    ]) {
+      const groups = quickGroups(JSON.stringify({ suites: [id] }), available);
+      expect(quickTimeline(together, groups, 'business')).toMatchObject([{ suite: id, cases: [{ testId }] }]);
+    }
     const launch = await json(join(sample, 'vm-launch.json'));
     await writeFile(join(workspace, 'lib/main.dart'), 'void main() {}');
     const candidate = (policy: string | undefined) =>
@@ -277,6 +322,8 @@ describe('project-local identity and configuration', () => {
     const { directory } = await openProjectBinding(workspace, legacy);
     const guide = join(directory, 'docs/README.md');
     const template = join(directory, 'docs/example/tests/cases/help_visible.json');
+    const real = join(directory, 'docs/example/help-real.json');
+    await writeFile(real, 'custom example');
     await writeFile(guide, 'custom guide');
     await rm(template);
     await openProjectBinding(workspace, legacy);
@@ -284,6 +331,8 @@ describe('project-local identity and configuration', () => {
     const backups = join(directory, 'docs/backups');
     const [saved] = await readdir(backups);
     expect(await readFile(join(backups, saved, 'README.md'), 'utf8')).toBe('custom guide');
+    expect(await readFile(join(backups, saved, 'example/help-real.json'), 'utf8')).toBe('custom example');
+    expect((await json(real)).mode).toBe('real_api');
     await ensureProjectDocs(directory);
     expect(await readdir(backups)).toEqual([saved]);
     expect((await json(template)).id).toBe('help_visible');

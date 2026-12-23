@@ -38,12 +38,25 @@ import {
 } from './model';
 import type { TestMock } from './mock-model';
 
+export function testNetworkRequirements(test: TestCase) {
+  return {
+    ...(test.mode === 'real_api' ? { realApi: true } : {}),
+    http: !!test.expect.http?.length || !!test.outcomes?.some(({ when }) => 'match' in when),
+    ws: !!(
+      test.expect.ws?.length ||
+      test.events?.length ||
+      test.outcomes?.some(({ when }) => !('match' in when))
+    ),
+  };
+}
+
 export interface NetworkBaseline {
   at: number;
   httpIds: string[];
   wsIds: string[];
 }
 export interface TestHost extends WorkflowHost {
+  connectedFlutter?: boolean;
   uiSource?: 'web';
   omitUiEvidence?: boolean;
   screenshotEvidence?(run: TestRun, assertion?: TestAssertionResult, signal?: AbortSignal): Promise<void>;
@@ -56,7 +69,7 @@ export interface TestHost extends WorkflowHost {
     runId: string,
     sceneId: string | undefined,
     mock: TestMock | undefined,
-    requirements: { http: boolean; ws: boolean },
+    requirements: { http: boolean; ws: boolean; realApi?: boolean },
     snapshot?: SceneDocument,
     signal?: AbortSignal,
   ): Promise<void>;
@@ -107,6 +120,8 @@ export interface TestAssertionResult {
 }
 export interface TestRun {
   kind: 'test';
+  mode?: 'mock_scene' | 'real_api';
+  waitingForLogin?: boolean;
   testId: string;
   action: ActionReference;
   sceneId?: string;
@@ -149,6 +164,7 @@ interface Active {
   run: TestRun;
   controller: AbortController;
   completion: Promise<void>;
+  resumeLogin?: () => void;
   inner?: WorkflowController;
   mutationDispatched: boolean;
   actionUncertain: boolean;
@@ -325,6 +341,9 @@ export class TestController {
       /* Observers cannot interrupt test cleanup. */
     }
   }
+  get loginRunId() {
+    return this.active?.resumeLogin ? this.active.run.runId : undefined;
+  }
   get snapshot() {
     return {
       ...(this.active ? { activeRunId: this.active.run.runId } : {}),
@@ -356,6 +375,8 @@ export class TestController {
         id: test.id,
         name: test.name,
         groupId: test.groupId,
+        mode: test.mode ?? 'mock_scene',
+        requiresLogin: !!test.requiresLogin,
         tags: test.tags,
         action: structuredClone(test.action),
         ...(test.steps ? { actions: testActionReferences(test) } : {}),
@@ -375,6 +396,54 @@ export class TestController {
     const copy = structuredClone(run);
     if (this.active?.run === run) copy.status = 'running';
     return { ok: true, run: copy };
+  }
+  resumeLogin(runId: string) {
+    const active = this.active;
+    if (!active || active.run.runId !== runId || !active.resumeLogin || active.controller.signal.aborted)
+      throw new TestError('TEST_NOT_WAITING', '该运行未等待登录，不能继续或重复确认。');
+    active.resumeLogin();
+    return { ok: true, runId, status: 'running' as const };
+  }
+  private async waitForLogin(active: Active) {
+    const {
+      run,
+      controller: { signal },
+    } = active;
+    const step: WorkflowStepResult = {
+      ...run.action,
+      id: 'login',
+      path: '等待人工登录',
+      tool: 'wait_for_login',
+      status: 'running',
+      startedAt: Date.now(),
+    };
+    run.steps.push(step);
+    run.waitingForLogin = true;
+    run.message = '请在当前 App 完成登录，已登录可直接继续。';
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const finish = () => {
+          signal.removeEventListener('abort', finish);
+          delete active.resumeLogin;
+          delete run.waitingForLogin;
+          if (signal.aborted) reject(signal.reason);
+          else resolve();
+        };
+        active.resumeLogin = finish;
+        signal.addEventListener('abort', finish, { once: true });
+        this.changed();
+      });
+      check(active);
+      step.status = 'completed';
+      run.message = '正在执行操作与业务断言。';
+    } catch (error) {
+      step.status = run.cancelRequested ? 'cancelled' : 'failed';
+      throw error;
+    } finally {
+      step.finishedAt = Date.now();
+      step.durationMs = step.finishedAt - step.startedAt!;
+      this.changed();
+    }
   }
   cancel(runId: string) {
     const run = this.get(runId).run;
@@ -396,10 +465,12 @@ export class TestController {
     overrides: Record<string, string>,
     runId: string,
     backend: Backend,
+    frozen?: { test: TestCase; scenes: SceneDocument },
   ): Promise<Prepared> {
-    const document = await this.store.read();
-    const test = document.tests.find((item) => item.id === testId);
+    const test = frozen?.test ?? (await this.store.read()).tests.find((item) => item.id === testId);
     if (!test) throw new TestError('TEST_NOT_FOUND', '指定测试不存在，请先调用 list_tests。');
+    if ((test.mode === 'real_api' || test.requiresLogin) && !this.host.connectedFlutter)
+      throw new TestError('TEST_VM_REQUIRED', '真实请求和人工登录需要使用已连接的 Flutter App 运行。');
     const bindMain = (scenes: SceneDocument) => {
       const root = scenes.scenes
         .find((scene) => scene.id === test.action.sceneId)
@@ -440,9 +511,11 @@ export class TestController {
         backend,
       );
     };
-    const scenes = await this.host.loadScenes(test, (actions) =>
-      bindTemplates(test.sceneId, bindMain(actions).inputs, runId),
-    );
+    const scenes =
+      frozen?.scenes ??
+      (await this.host.loadScenes(test, (actions) =>
+        bindTemplates(test.sceneId, bindMain(actions).inputs, runId),
+      ));
     validateSceneActions(scenes);
     const main = bindMain(scenes);
     this.host.preflight?.(main);
@@ -649,6 +722,18 @@ export class TestController {
   failActive(error: TestError) {
     if (this.active) this.abort(this.active, error);
   }
+  async prepareRealCase(test: TestCase, scenes: SceneDocument) {
+    if (test.mode !== 'real_api') throw new TestError('INVALID_TEST', '请分开运行真实请求和 Mock 套件。');
+    const runId = randomUUID();
+    const prepared = await this.preflight(test.id, {}, runId, 'flutter', { test, scenes });
+    let consumed = false;
+    return () => {
+      if (consumed || this.starting || this.active || this.disposed)
+        throw new TestError('TEST_BUSY', '运行不可用或已经启动。');
+      consumed = true;
+      return this.startPrepared(runId, prepared);
+    };
+  }
   async start(testId: string, overrides: Record<string, string> = {}, backend: Backend = 'auto') {
     if (this.disposed) throw new TestError('SESSION_INVALIDATED', '测试会话已关闭。');
     if (this.starting || this.active) throw new TestError('TEST_BUSY', '已有测试正在执行。');
@@ -657,84 +742,89 @@ export class TestController {
       const runId = randomUUID(),
         prepared = await this.preflight(testId, overrides, runId, backend);
       if (this.disposed) throw new TestError('SESSION_INVALIDATED', '测试会话已关闭。');
-      const { test, inputs, secrets } = prepared;
-      const clean = (value: string) =>
-        [...new Set(secrets)]
-          .filter(Boolean)
-          .sort((a, b) => b.length - a.length)
-          .reduce((text, secret) => text.split(secret).join('[REDACTED]'), value);
-      const run: TestRun = {
-        kind: 'test',
-        testId,
-        action: structuredClone(test.action),
-        mockSceneId: null,
-        ...(test.sceneId ? { sceneId: test.sceneId } : {}),
-        runId,
-        name: clean(test.name),
-        status: 'running',
-        steps: [],
-        assertions: [
-          ...(test.expect.http ?? []).map((v) => ({
-            id: v.id,
-            kind: 'http' as const,
-            status: 'pending' as const,
-          })),
-          ...(test.expect.ws ?? []).map((v) => ({
-            id: v.id,
-            kind: 'ws' as const,
-            status: 'pending' as const,
-          })),
-          ...(test.expect.ui ?? []).map((v) => ({
-            id: v.id,
-            kind: 'ui' as const,
-            status: 'pending' as const,
-          })),
-          ...(test.expect.uiGroups ?? []).map(({ id }) => ({
-            id,
-            kind: 'uiGroup' as const,
-            status: 'pending' as const,
-          })),
-        ],
-        events: (test.events ?? []).map((v) => ({ id: v.id, status: 'pending' })),
-        inputs: Object.fromEntries(
-          Object.entries(inputs).map(([key, value]) => [key, sensitive(key) ? '[REDACTED]' : clean(value)]),
-        ),
-        vars: {},
-        definitionHash: prepared.hash,
-        startedAt: Date.now(),
-        cancelRequested: false,
-        cleanup: { status: 'pending' },
-        message: '正在执行操作与业务断言。',
-      };
-      const active: Active = {
-        run,
-        controller: new AbortController(),
-        completion: Promise.resolve(),
-        mutationDispatched: false,
-        actionUncertain: false,
-        flowFinished: false,
-        assertionsFinished: false,
-        checkpoints: new Map(),
-        assertionDeadlines: new Map(),
-        countStarted: new Map(),
-        vars: Object.create(null),
-        clean,
-      };
-      this.runs.set(runId, run);
-      while (this.runs.size > 50) this.runs.delete(this.runs.keys().next().value!);
-      this.active = active;
-      let acquisition: Promise<void>;
-      try {
-        acquisition = this.host.acquire(runId);
-      } catch (error) {
-        acquisition = Promise.reject(error);
-      }
-      active.completion = this.perform(active, prepared, acquisition);
-      this.changed();
-      return { ok: true, runId, status: run.status };
+      return this.startPrepared(runId, prepared);
     } finally {
       this.starting = false;
     }
+  }
+  private startPrepared(runId: string, prepared: Prepared) {
+    const { test, inputs, secrets } = prepared;
+    const testId = test.id;
+    const clean = (value: string) =>
+      [...new Set(secrets)]
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length)
+        .reduce((text, secret) => text.split(secret).join('[REDACTED]'), value);
+    const run: TestRun = {
+      kind: 'test',
+      mode: test.mode ?? 'mock_scene',
+      testId,
+      action: structuredClone(test.action),
+      mockSceneId: null,
+      ...(test.sceneId ? { sceneId: test.sceneId } : {}),
+      runId,
+      name: clean(test.name),
+      status: 'running',
+      steps: [],
+      assertions: [
+        ...(test.expect.http ?? []).map((v) => ({
+          id: v.id,
+          kind: 'http' as const,
+          status: 'pending' as const,
+        })),
+        ...(test.expect.ws ?? []).map((v) => ({
+          id: v.id,
+          kind: 'ws' as const,
+          status: 'pending' as const,
+        })),
+        ...(test.expect.ui ?? []).map((v) => ({
+          id: v.id,
+          kind: 'ui' as const,
+          status: 'pending' as const,
+        })),
+        ...(test.expect.uiGroups ?? []).map(({ id }) => ({
+          id,
+          kind: 'uiGroup' as const,
+          status: 'pending' as const,
+        })),
+      ],
+      events: (test.events ?? []).map((v) => ({ id: v.id, status: 'pending' })),
+      inputs: Object.fromEntries(
+        Object.entries(inputs).map(([key, value]) => [key, sensitive(key) ? '[REDACTED]' : clean(value)]),
+      ),
+      vars: {},
+      definitionHash: prepared.hash,
+      startedAt: Date.now(),
+      cancelRequested: false,
+      cleanup: { status: 'pending' },
+      message: '正在执行操作与业务断言。',
+    };
+    const active: Active = {
+      run,
+      controller: new AbortController(),
+      completion: Promise.resolve(),
+      mutationDispatched: false,
+      actionUncertain: false,
+      flowFinished: false,
+      assertionsFinished: false,
+      checkpoints: new Map(),
+      assertionDeadlines: new Map(),
+      countStarted: new Map(),
+      vars: Object.create(null),
+      clean,
+    };
+    this.runs.set(runId, run);
+    while (this.runs.size > 50) this.runs.delete(this.runs.keys().next().value!);
+    this.active = active;
+    let acquisition: Promise<void>;
+    try {
+      acquisition = this.host.acquire(runId);
+    } catch (error) {
+      acquisition = Promise.reject(error);
+    }
+    active.completion = this.perform(active, prepared, acquisition);
+    this.changed();
+    return { ok: true, runId, status: run.status };
   }
   private async workflow(
     active: Active,
@@ -909,6 +999,14 @@ export class TestController {
     }
   }
 
+  private verifyRealTraffic(test: TestCase, http: HistoryEntry[], ws: WsMessage[]) {
+    if (
+      test.mode === 'real_api' &&
+      (http.some((entry) => entry.mocked || entry.requestRuleId || entry.responseRuleId) ||
+        ws.some((entry) => entry.outcome !== 'original' || entry.ruleId))
+    )
+      throw new TestError('TEST_MOCK_DETECTED', '真实请求测试检测到 Mock 或修改过的网络记录。');
+  }
   private async observe(active: Active, prepared: Prepared, getBaseline: () => NetworkBaseline) {
     const { test, inputs } = prepared;
     let baseline = getBaseline();
@@ -926,6 +1024,7 @@ export class TestController {
       check(active);
       const freshHttp = http.filter((entry) => !httpIds.has(entry.id) && entry.startedAt >= baseline.at);
       const freshWs = ws.filter((entry) => !wsIds.has(entry.id) && entry.timestamp >= baseline.at);
+      this.verifyRealTraffic(test, freshHttp, freshWs);
       let previousDone = true;
       for (const raw of test.expect.http ?? []) {
         if (!previousDone) break;
@@ -1179,6 +1278,7 @@ export class TestController {
     const candidates = bindTemplates(prepared.test.outcomes!, prepared.inputs, active.run.runId, active.vars);
     const probe = async () => {
       const [http, ws] = await Promise.all([this.host.http(baseline), this.host.ws(baseline)]);
+      this.verifyRealTraffic(prepared.test, http, ws);
       const results: Array<{
         branch: (typeof candidates)[number];
         evidence: NonNullable<TestAssertionResult['evidence']>;
@@ -1479,10 +1579,14 @@ export class TestController {
     let acquired = false,
       preparedAttempted = false;
     let observation: Promise<unknown> | undefined;
-    const timeout = setTimeout(
-      () => this.abort(active, new TestError('TEST_TIMEOUT', '测试超过总超时时间，操作结果需要检查。')),
-      prepared.test.timeoutMs ?? 120000,
-    );
+    const budget = prepared.test.timeoutMs ?? 120000;
+    const started = performance.now();
+    const arm = (ms: number) =>
+      setTimeout(
+        () => this.abort(active, new TestError('TEST_TIMEOUT', '测试超过总超时时间，操作结果需要检查。')),
+        ms,
+      );
+    let timeout = arm(budget);
     const { run } = active;
     try {
       await acquisition;
@@ -1493,20 +1597,25 @@ export class TestController {
         run.runId,
         bindTemplates(prepared.test.sceneId, prepared.inputs, run.runId),
         prepared.mock,
-        {
-          http: !!prepared.test.expect.http?.length,
-          ws: !!(
-            prepared.test.expect.ws?.length ||
-            prepared.test.events?.length ||
-            prepared.test.outcomes?.some(({ when }) => !('match' in when))
-          ),
-        },
+        testNetworkRequirements(prepared.test),
         prepared.scenes,
         active.controller.signal,
       );
       run.mockSceneId =
-        this.host.mockSceneId?.() ?? bindTemplates(prepared.test.sceneId, prepared.inputs, run.runId) ?? null;
+        prepared.test.mode === 'real_api'
+          ? null
+          : (this.host.mockSceneId?.() ??
+            bindTemplates(prepared.test.sceneId, prepared.inputs, run.runId) ??
+            null);
       check(active);
+      if (prepared.test.requiresLogin) {
+        clearTimeout(timeout);
+        const remaining = budget - (performance.now() - started);
+        if (remaining <= 0) throw new TestError('TEST_TIMEOUT', '测试准备超时。');
+        await this.waitForLogin(active);
+        check(active);
+        timeout = arm(remaining);
+      }
       for (const [index, setup] of (prepared.test.setup ?? []).entries()) {
         const execute = async () => {
           await this.workflow(
@@ -1720,7 +1829,8 @@ export class TestController {
           .slice(0, 2048),
         uncertain,
       };
-      await this.captureFailure(active, prepared);
+      if (!prepared.test.requiresLogin || run.steps[0]?.status === 'completed')
+        await this.captureFailure(active, prepared);
     } finally {
       clearTimeout(timeout);
       if (run.status === 'passed') await this.captureFailure(active, prepared);

@@ -21,6 +21,7 @@ export const capabilityPromptTemplates = {
       '接入客户端可在工作台 MCP → Agent 适配中选择 Claude Code CLI、Codex CLI、Codex App 或 Cursor，再选择项目 / 全局并一键适配。Cursor 使用独立的 .cursor/mcp.json，在 Cursor MCP 设置中确认 flutter-pilot 已启用；详细路径见 overview.agentAdapters。配置成功和桥接自检不代表目标客户端已连接，实际握手单独显示；读取本 Prompt 不会写入配置。',
       `用户任务 → 功能 → 工具与前提：\n${describeCapabilityRoutes()}`,
       '截图、截屏、screenshot、长截图或布局验收的目标是当前 Flutter App 时，优先读取 app_screenshot 并使用 take_screenshot；普通截图不需要 Key、Scene、Mock 或 Appium。',
+      'Flutter 业务测试按宿主用例选择默认 mock_scene 或真实链路 real_api，详见 workflow.testing.connectedFlutter。requiresLogin:true 时等用户登录并确认，使用 resume_test_run 继续原运行。',
       '已有登录、填表或导航操作：读取 scene_action_quick_run。它覆盖复用或 start_app 启动已有 Debug 配置、发现 actions、准备 Mock、后台执行、查询/取消及最终 UI 和本轮网络验证。工作台 Scene 详情的「UI 操作（Workflow）」也支持参数、通道、步骤 Key 预览、手动运行和取消。',
       '新增或整理操作：读取 scene_action_authoring。它覆盖目录资源、显式 v1 迁移、v2 交换包、分页搜索、摘要与详情分离、targets 别名到真实 Widget Key、hide_keyboard、跨 Scene call、秘密参数、公共操作归档和 Test Case v2 引用。操作来源与当前 Mock 独立，激活、重载、重连和重开 IDE 不自动执行 UI。',
       '网络目标先查阅 overview.runtimeTargets：list_sessions 返回 runtimeTargets，网络工具可传 target:{runtimeId,generation}。多连接目标必须明确选择；旧 sessionId 在唯一连接目标时兼容。VM 与代理历史分别路由，查询失败不回退另一库，代次失效不自动重放；此阶段尚未提供浏览器自动化。',
@@ -66,7 +67,7 @@ export const capabilityPromptTemplates = {
       '把复用步骤放在 scenes/ 目录中的纯操作 Scene，按不同起始页保留稳定业务入口 ID，各入口 call 公共核心。目录只索引 sceneId/actionId、前提、参数、终点和验证状态，不复制步骤或另建运行 catalogue；可复用模板按项目约定归档。配置不写真实凭据、临时 sessionId 或认证 VM 地址。',
       '目录配置由 scenes/index.json version:2 映射到 Scene 目录，scene.json 映射 http/、ws/、actions/ 独立文件，targets.json 为选择器字典，非空正文默认 bodyFile/textFile 指向所属 bodies/；不可越界或用符号链接。list_scenes(offset,limit,search) 默认50、最多200。旧 scenes.json 使用显式迁移工具 --check / --apply，保留旧文件、拒绝覆盖已有目录；v2 自包含交换包正文内联，导出包含 call 依赖，追加导入不改变激活。overview.sceneStorage 与 workflow.reusable.storage 提供完整结构及冲突恢复说明。托管 Chromium 的 loopback HTTP 场景支持 dynamic JSONata，以 request 和 Context 内 state 生成响应，详见 http.fields.dynamic。',
       '保存后 reload_rules 加载快照，再 list_scene_actions 复核。无效 target、缺参数、坏引用、调用循环和展开限额必须在 UI 动作前预检拒绝；整理旧动作要比较展开后的原子工具、选择器、输入及 secret 传播。按 scene_action_quick_run 实际验证最终 UI 和本轮网络，分别记录 schema 校验、设备实测与未验证范围。',
-      '宿主使用手册 .flutter-pilot/docs/README.md 介绍 Scene、API Mock、UI 操作与测试，配套模板在 .flutter-pilot/docs/example/。环境和断言按 files.tests 定位到 tests/index.json 目录库或旧 tests.json，支持 v2/v3：外层 sceneId 选择 Mock，action:{sceneId,actionId} 指定操作来源，setup 用同样 action 引用及显式输入映射。list_tests / run_test / get_test_run / cancel_test_run 负责执行、证据及临时环境清理；工作台迁移旧 workflowId 时要求唯一匹配健康 Scene action。',
+      '宿主使用手册 .flutter-pilot/docs/README.md 介绍 Scene、API Mock、UI 操作与测试，配套模板在 .flutter-pilot/docs/example/。环境和断言按 files.tests 定位到 tests/index.json 目录库或旧 tests.json，支持 v2/v3：mock_scene 下外层 sceneId 选择 Mock，real_api 只复用操作。action:{sceneId,actionId} 指定操作来源，setup 用同样 action 引用及显式输入映射。list_tests / run_test / get_test_run / resume_test_run / cancel_test_run 负责执行、证据及临时环境清理；工作台迁移旧 workflowId 时要求唯一匹配健康 Scene action。',
     ],
   },
 } as const satisfies Record<string, PromptTemplate>;

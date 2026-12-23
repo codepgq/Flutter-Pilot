@@ -277,6 +277,76 @@ async function terminal(controller: TestController, runId: string): Promise<Test
   return controller.get(runId).run;
 }
 
+describe('connected Flutter business tests', () => {
+  const real = (): TestCase => {
+    const test = definition();
+    delete test.events;
+    test.mode = 'real_api';
+    test.requiresLogin = true;
+    test.expect.http![0].mocked = false;
+    test.expect.ws![0].outcome = 'original';
+    return test;
+  };
+  it('keeps login outside the observation window, continues once, and checks original HTTP and WS', async () => {
+    const test = real();
+    const { controller, host, requests, messages, log } = await fixture(test, { noRequest: true });
+    host.connectedFlutter = true;
+    host.mockSceneId = () => 'previous';
+    const { runId } = await controller.start(test.id);
+    await vi.waitFor(() => expect(controller.get(runId).run.waitingForLogin).toBe(true));
+    expect(log).toEqual(['acquire', 'prepare']);
+    expect(controller.get(runId).run.mockSceneId).toBeNull();
+    requests.push(request('old', 'login'));
+    messages.push(wsMessage('old', 'login'));
+    const original = host.execute;
+    host.execute = async (...args) => {
+      if (args[1] === 'tap') {
+        requests.push({ ...request('new', runId), mocked: false });
+        messages.push({ ...wsMessage('new', runId), outcome: 'original' });
+      }
+      return original(...args);
+    };
+    expect(() => controller.resumeLogin('other')).toThrow();
+    controller.resumeLogin(runId);
+    expect(() => controller.resumeLogin(runId)).toThrow();
+    const run = await terminal(controller, runId);
+    expect(run.status, run.failure?.message).toBe('passed');
+    expect(run.steps[0]).toMatchObject({ tool: 'wait_for_login', status: 'completed' });
+    expect(run.assertions[0].evidence).toMatchObject({ httpId: 'new', mocked: false });
+    expect(log.filter((x) => x === 'tap:confirm')).toHaveLength(1);
+    expect(host.injectWs).not.toHaveBeenCalled();
+    expect(host.cleanup).toHaveBeenCalledTimes(1);
+  });
+  it('cancels a login wait without UI side effects, releases ownership and rejects late confirmation', async () => {
+    const { controller, host, log } = await fixture(real());
+    host.connectedFlutter = true;
+    const { runId } = await controller.start('pending');
+    await vi.waitFor(() => expect(controller.get(runId).run.waitingForLogin).toBe(true));
+    controller.cancel(runId);
+    expect((await terminal(controller, runId)).status).toBe('cancelled');
+    expect(() => controller.resumeLogin(runId)).toThrow();
+    expect(log).toEqual(['acquire', 'prepare', 'cleanup', 'release']);
+  });
+  it('rejects incompatible configuration or a mocked response even without mocked assertions', async () => {
+    for (const patch of [
+      { sceneId: 'mock' },
+      { mock: {} },
+      { events: definition().events },
+      { expect: definition().expect },
+      { mode: 'other' },
+    ])
+      expect(() => validateTestDocument({ version: 2, tests: [{ ...real(), ...patch }] })).toThrow();
+    const test = real();
+    delete test.requiresLogin;
+    delete test.expect.http![0].mocked;
+    const { controller, host } = await fixture(test);
+    await expect(controller.start(test.id)).rejects.toMatchObject({ code: 'TEST_VM_REQUIRED' });
+    host.connectedFlutter = true;
+    const run = await terminal(controller, (await controller.start(test.id)).runId);
+    expect(run.failure?.code).toBe('TEST_MOCK_DETECTED');
+  });
+});
+
 describe('test case execution and network correlation', () => {
   it('keeps the Mock environment independent from the Scene that defines the operation', async () => {
     const test = definition();
