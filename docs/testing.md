@@ -279,7 +279,7 @@ npm run pilot-debug -- center --project examples/flutter --device '<精确设备
 
 已选套件保留原顺序，新增套件按项目定义顺序追加。整批选择沿用 `suites`，以后新增的用例也会执行。部分勾选会在 `quick-test.json` 额外写入 `caseFilters`，只运行对应批次内勾选的项。批内按定义顺序执行，同一 ID 第二次出现用 `#2` 标记，跨批次保留各自夹具并分别执行。命令行和 MCP 显式指定的独立批次不继承筛选。旧配置无需迁移，使用部分选择时请同步升级测试中心。
 
-启动入口缺失时仍可选择和保存。运行前请核对 `tests/index.json` 的 `launch.flutterRoot` 和 `launch.entry`（旧项目在 `suites.json` 顶层），确认入口文件存在并满足当前 Mock 模式。若批次或用例已删除，重新加载、核对并保存选择，不会自动改跑整批。
+启动入口缺失时仍可选择和保存。运行独立批次前，请核对 `tests/index.json` 的 `launch.flutterRoot` 和 `launch.entry`（旧项目在 `suites.json` 顶层）。入口由补丁生成时，按[隔离测试宿主](#隔离测试宿主)配置。运行真实 API 用例时，选择已连接的 Flutter App。若批次或用例已删除，重新加载、核对并保存选择，不会自动改跑整批。
 
 默认「业务测试」按 `.flutter-pilot/quick-test.json` 的 `suites` 顺序执行。通过 `functional` 配置功能验证套件。配置示例为 `{"suites":["orders"],"functional":["preflight","storage","startup"]}`。旧配置字段 `selfCheck` 仍可使用。套件 ID 必须存在，组内和跨组不可重复。原有仅含 `suites` 的配置沿用原顺序。项目只有一个套件时可以省略该文件。项目有两个或更多套件时必须指定 `suites`；缺少该文件时，业务测试会提示「请在 `.flutter-pilot/quick-test.json` 的 suites 数组中指定业务套件。」
 

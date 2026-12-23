@@ -950,7 +950,7 @@ describe('Scene 操作与业务测试扩展整合', () => {
       await message('vm.connect', { url: 'ws://127.0.0.1:12345/ws' });
       await saveScenes({ ...sceneDocument, scenes: [{ ...actionScene, httpRules: [rule] }] });
       await message('scenes.activate', { id: 'operations' });
-      expect(vm.state.mockEnabled).toBe(true);
+      await vi.waitFor(() => expect(vm.state.mockEnabled).toBe(true));
       const root = join(fake.workspace, '.flutter-pilot');
       const test = {
         id: 'live',
@@ -1035,6 +1035,31 @@ describe('Scene 操作与业务测试扩展整合', () => {
       expect(empty).toContain('0 / 0');
       expect(latest().state.tests.quick.passed).toBe(false);
 
+      await writeFile(
+        join(root, 'suites.json'),
+        JSON.stringify({ version: 1, suites: [{ id: 'release', cases: ['live', 'live'] }] }),
+      );
+      await message('tests.chooseBusiness', { requestId: 'selection' });
+      const picker = fake.panels.at(-1).webview.messages.find((m: any) => m.requestId === 'selection');
+      expect(picker.data.batches[0].cases.map((item: { key: string }) => item.key)).toEqual([
+        'live',
+        'live#2',
+      ]);
+      await message('tests.chooseBusiness', {
+        requestId: 'save',
+        revision: picker.data.revision,
+        selection: [{ suite: 'release', keys: ['live#2'] }],
+        run: true,
+      });
+      const filtered = await waiting();
+      await call(descriptor, 'resume_test_run', { runId: filtered });
+      await vi.waitFor(() =>
+        expect(latest().state.tests.quick).toMatchObject({ running: false, passed: true, report: true }),
+      );
+      const partial = await readFile(opened.mock.calls.at(-1)![0].fsPath, 'utf8');
+      expect(partial).toContain('1 / 1');
+      expect(action.mock.calls.filter((args) => args[1] === 'tap')).toHaveLength(4);
+
       const disconnected = await call(descriptor, 'run_test', { testId: 'live', backend: 'flutter' });
       await waiting();
       vm.state.status = 'disconnected';
@@ -1045,7 +1070,7 @@ describe('Scene 操作与业务测试扩展整合', () => {
           failure: { code: 'SESSION_INVALIDATED' },
         }),
       );
-      expect(action.mock.calls.filter((args) => args[1] === 'tap')).toHaveLength(3);
+      expect(action.mock.calls.filter((args) => args[1] === 'tap')).toHaveLength(4);
     } finally {
       for (const spy of [connect, capture, mock, action, baseline]) spy.mockRestore();
     }
@@ -2940,8 +2965,10 @@ describe('项目文件与工作区绑定整合', () => {
   it('代理控制连接快速重连后重新同步场景且同步前不显示已应用', async () => {
     await open();
     await message('rules.save', { rule });
+    await vi.waitFor(() => expect(latest().state.scenes.scenes[0].httpRules).toHaveLength(1));
     const id = latest().state.scenes.scenes[0].id;
     await message('scenes.activate', { id });
+    await vi.waitFor(() => expect(latest().state.sceneRuntime.http.status).toBe('applied'));
     const engine = fake.engines[0];
     const previousSyncs = engine.calls.filter((call: any) => call.method === 'rules.sync').length;
     engine.state = { ...engine.state, status: 'error' };

@@ -57,6 +57,7 @@ if len(sys.argv) == 3:
     root = directory / entry["relativeLocation"]
 
 with ZipFile(sys.argv[1]) as package:
+    source_names = {"LICENSE.txt": "LICENSE", "readme.md": "README.md", "changelog.md": "CHANGELOG.md"}
     files = [name for name in package.namelist()
              if name.startswith("extension/") and not name.endswith("/")]
     for required in ("package.json", manifest["main"].removeprefix("./"), "dist/mcp-bridge.cjs"):
@@ -64,9 +65,7 @@ with ZipFile(sys.argv[1]) as package:
             sys.exit(f"VSIX 缺少 {required}")
     for name in files:
         relative = name[len("extension/"):]
-        path = root / relative
-        if len(sys.argv) == 2 and relative == "LICENSE.txt" and not path.exists():
-            path = root / "LICENSE"
+        path = root / (source_names.get(relative, relative) if len(sys.argv) == 2 else relative)
         actual, expected = path.read_bytes(), package.read(name)
         if relative == "package.json":
             actual, expected = json.loads(actual), json.loads(expected)
