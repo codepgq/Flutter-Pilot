@@ -1,0 +1,4 @@
+{
+  "suites": ["navigation_smoke"],
+  "caseFilters": [{ "suite": "navigation_smoke", "keys": ["help_mocked"] }]
+}

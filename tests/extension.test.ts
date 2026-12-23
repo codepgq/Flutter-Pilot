@@ -2871,7 +2871,26 @@ describe('项目文件与工作区绑定整合', () => {
     const prompt = await readFile('resources/memory/viktor-integration.md', 'utf8');
     await vi.waitFor(() => expect(fake.clipboard).toBe(prompt));
     expect(prompt).toContain('全文加载 .harness/memory/integrations.md');
-    expect(prompt).toContain('<!-- FLUTTER-PILOT:END -->');
+    const parts = prompt.split(/<!-- FLUTTER-PILOT:(?:BEGIN|END) -->/);
+    expect(parts).toHaveLength(3);
+    const block = parts[1];
+    const guide = await readFile('resources/testing/docs/viktor-guide.md', 'utf8');
+    expect(block).toContain(guide.trim().split('\n').slice(2).join('\n').replace(/^#/gm, '##'));
+    expect(block).not.toContain('.flutter-pilot/docs/');
+    for (const obligation of [
+      '延迟加载',
+      'linked worktree',
+      'navigate_browser_page',
+      'inject_ws_message',
+      'get_test_run',
+      'get_debug_batch',
+      '禁止换工具重复提交',
+      'deactivate_scene',
+      'delivery.md',
+      'Evidence',
+    ]) {
+      expect(block).toContain(obligation);
+    }
   });
 
   it('项目配置和规则入口在编辑器打开对应文件', async () => {

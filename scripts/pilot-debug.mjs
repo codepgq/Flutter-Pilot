@@ -24,9 +24,11 @@ const { positionals, values } = parseArgs({
     'batch-id': { type: 'string' },
     'continue-on-error': { type: 'boolean' },
     'queue-worker': { type: 'boolean' },
+    'quick-revision': { type: 'string' },
     'definition-hash': { type: 'string' },
     position: { type: 'string' },
     reports: { type: 'string' },
+    subset: { type: 'string' },
     suites: { type: 'string' },
     suite: { type: 'string' },
     test: { type: 'string' },
@@ -98,6 +100,7 @@ const launch = (
   signal,
   onChange,
   selection = {
+    subset: values.subset === undefined ? undefined : JSON.parse(values.subset),
     suiteIds: values.suites === undefined ? undefined : JSON.parse(values.suites),
     suite: values.suite,
     testId: values.test,
@@ -142,6 +145,7 @@ async function main() {
       fileURLToPath(import.meta.url),
       values['batch-id'] ?? randomUUID(),
       values.mode,
+      values['quick-revision'],
     );
     console.log(JSON.stringify(result));
     if (!result.passed) process.exitCode = 1;
@@ -159,7 +163,7 @@ async function main() {
       throw new Error('该报告没有可校验的恢复元数据。');
     const { matches, configHash } = await api().verifyDebugDefinition(
       workspace,
-      { suiteIds: saved.suiteIds, suite: saved.suiteId, testId: saved.testId },
+      { subset: saved.subset, suiteIds: saved.suiteIds, suite: saved.suiteId, testId: saved.testId },
       saved.configHash,
     );
     console.log(JSON.stringify({ matches, configHash, sourceRevision: saved.sourceRevision }, null, 2));
@@ -255,6 +259,7 @@ async function main() {
         });
       const result = await api().enqueueDebugBatch(center, {
         continueOnError: values['continue-on-error'],
+        subset: values.subset === undefined ? undefined : JSON.parse(values.subset),
         suiteIds: values.suites === undefined ? undefined : JSON.parse(values.suites),
         suiteId: values.suite,
         testId: values.test,
@@ -432,6 +437,7 @@ async function main() {
               '--batch-id',
               id,
               ...(selection.continueOnError ? ['--continue-on-error'] : []),
+              ...(selection.subset ? ['--subset', JSON.stringify(selection.subset)] : []),
               ...(selection.suiteIds ? ['--suites', JSON.stringify(selection.suiteIds)] : []),
               ...(selection.suite ? ['--suite', selection.suite] : []),
               ...(selection.testId ? ['--test', selection.testId] : []),
@@ -715,16 +721,19 @@ async function main() {
           /^(suite|test)\/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:\?suite=([A-Za-z0-9][A-Za-z0-9_.-]{0,127}))?$/.exec(
             route,
           );
-        if (match || route === 'enqueue') {
+        const partial = route === 'enqueue-subset';
+        if (match || route === 'enqueue' || partial) {
           let selection;
           try {
-            if (route === 'enqueue') {
+            if (route === 'enqueue' || partial) {
               let body = '';
               for await (const chunk of req) {
                 body += chunk.toString();
-                if (Buffer.byteLength(body) > 16384) return json(res, 413, { error: '参数超过容量上限。' });
+                if (Buffer.byteLength(body) > (partial ? 32768 : 16384))
+                  return json(res, 413, { error: '参数超过容量上限。' });
               }
-              const { suiteIds, suiteId, testId, deviceId, continueOnError } = JSON.parse(body);
+              const { subset, suiteIds, suiteId, testId, deviceId, continueOnError } = JSON.parse(body);
+              if (partial !== (subset !== undefined)) return json(res, 400, { error: '用例范围无效。' });
               if (
                 [suiteId, testId].some(
                   (value) =>
@@ -736,6 +745,7 @@ async function main() {
               )
                 return json(res, 400, { error: '套件、用例或设备 ID 无效。' });
               selection = {
+                subset,
                 suiteIds,
                 suite: suiteId,
                 testId,

@@ -42,7 +42,7 @@ HTTP / WS 接入方式、采集前提、Mock 生效的验证依据。
 
 ## 可复用操作与测试
 
-按业务目的列 Scene / Action ID、起点、Mock 要求、测试或套件 ID 和验收标准。不复制步骤和响应。
+按业务目的列 Scene / Action ID、起点、Mock 要求、测试或套件 ID 和验收标准。不复制步骤和响应。工作台批跑可在「选择业务套件」按批次和用例勾选，核对 quick-test.json 的 suites 和 caseFilters，未分组用例只做单条调试。
 
 ## 已验证经验与待验证项
 

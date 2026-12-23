@@ -587,7 +587,10 @@ try {
       webUrl: ownedUrl,
       reportScreenshots: 'case_end',
       webProfile: 'dev',
-      suites: [{ id: 'owned', cases: ['owned'] }],
+      suites: [
+        { id: 'owned', cases: ['owned'] },
+        { id: 'repeated', cases: ['owned', 'owned'] },
+      ],
     }),
   );
   const result = await promisify(execFile)(
@@ -631,7 +634,12 @@ try {
   try {
     let base;
     await until(async () => !!(base = await api.findDebugCenter(root)), 'center ready', 12000);
-    const first = await api.startDebugBatch(host, { suiteId: 'owned' });
+    const { config } = await api.readDebugProject(root);
+    const subset = api.batchSubset(
+      [config.suites.find((s) => s.id === 'repeated')],
+      [{ suite: 'repeated', keys: ['owned#2'] }],
+    );
+    const first = await api.startDebugBatch(host, { suiteIds: ['repeated'], subset });
     await until(
       async () =>
         (await api.debugBatch(root, first.batchId).catch(() => undefined))?.report?.status === 'running',
@@ -668,6 +676,9 @@ try {
     );
     assert.equal(terminal.report.status, 'passed');
     assert.equal(terminal.report.cleanup, 'browser_confirmed');
+    assert.equal(terminal.report.cases.length, 1);
+    assert.equal(terminal.report.cases[0].suiteId, 'repeated');
+    assert.match(await readFile(terminal.reportPath, 'utf8'), /owned/);
     const fromCli = JSON.parse(
       (await promisify(execFile)(process.execPath, [host.entry, 'status', first.batchId, '--project', root]))
         .stdout,

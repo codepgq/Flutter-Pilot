@@ -868,6 +868,7 @@ test('业务测试支持一键回归、运行互斥与查看汇总报告', async
   await page.getByRole('button', { name: /^测试/ }).click();
   await page.getByRole('button', { name: '选择业务套件' }).click();
   expect(await messages(page)).toContainEqual(expect.objectContaining({ action: 'tests.chooseBusiness' }));
+  await page.keyboard.press('Escape');
   await expect(page.locator('optgroup[label="业务测试"] option')).toHaveCount(1);
   await page.getByRole('button', { name: '使用手册' }).click();
   expect(await messages(page)).toContainEqual(expect.objectContaining({ action: 'tests.manual' }));
@@ -930,4 +931,66 @@ test('业务测试支持一键回归、运行互斥与查看汇总报告', async
   await page.getByRole('button', { name: '查看报告' }).click();
   expect(await messages(page)).toContainEqual(expect.objectContaining({ action: 'tests.report' }));
   expect(await page.locator('.business-tests').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test('业务多选支持跨批次、筛选、未分组、窄屏和保存冲突', async ({ page }) => {
+  await page.goto('/');
+  await update(page, { tests: { ...base.tests, quick: { running: false } } });
+  await page.getByRole('button', { name: /^测试/ }).click();
+  await page.getByRole('button', { name: '选择业务套件' }).click();
+  const dialog = page.getByRole('dialog');
+  const reply = async (result: object) => {
+    const request = (await messages(page)).filter((m: any) => m.action === 'tests.chooseBusiness').at(-1);
+    await page.evaluate((m) => window.postMessage(m, '*'), {
+      type: 'tests.business',
+      requestId: request.payload.requestId,
+      ...result,
+    });
+  };
+  const entry = (name: string, key: string) => ({ name, key, testId: key, selected: false });
+  const data = {
+    revision: 'one',
+    batches: [
+      { id: 'login', cases: [entry('正常登录', 'ok'), entry('密码错误', 'bad')] },
+      { id: 'trade', cases: [entry('转账成功', 'ok'), entry('转账失败', 'fail')] },
+    ],
+    ungrouped: [entry('余额查询', 'balance')],
+  };
+  await reply({ data });
+  await dialog.getByLabel('选择批次 login').check();
+  await dialog.getByRole('button', { name: /trade/ }).click();
+  await dialog.getByLabel('转账成功 ok').check();
+  expect(await dialog.getByLabel('选择批次 trade').evaluate((el: HTMLInputElement) => el.indeterminate)).toBe(
+    true,
+  );
+  await dialog.getByRole('button', { name: /未分组/ }).click();
+  await expect(dialog.getByText('余额查询', { exact: false })).toBeVisible();
+  await dialog.getByRole('searchbox').fill('密码');
+  await dialog.getByLabel('全选当前结果').uncheck();
+  await dialog.getByRole('searchbox').clear();
+  await dialog.getByLabel('只看已选').check();
+  await page.setViewportSize({ width: 375, height: 650 });
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByRole('button', { name: '保存选择' }).click();
+  expect((await messages(page)).at(-1).payload).toMatchObject({
+    revision: 'one',
+    selection: [
+      { suite: 'login', keys: ['ok'] },
+      { suite: 'trade', keys: ['ok'] },
+    ],
+    run: false,
+  });
+  await reply({ error: '配置已更改' });
+  await expect(dialog.getByRole('alert')).toContainText('配置已更改');
+  await dialog.getByRole('button', { name: '重新加载' }).click();
+  await reply({ data });
+  await expect(dialog.getByRole('button', { name: /运行已选/ })).toBeDisabled();
+  await dialog.getByLabel('选择批次 login').check();
+  await dialog.getByRole('button', { name: /运行已选/ }).click();
+  expect((await messages(page)).at(-1).payload).toMatchObject({
+    selection: [{ suite: 'login', keys: ['ok', 'bad'] }],
+    run: true,
+  });
+  await reply({ saved: true });
+  await expect(dialog).toHaveCount(0);
 });

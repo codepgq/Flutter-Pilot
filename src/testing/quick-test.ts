@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { caseFilters, members, selectedMembers, batchSubset, type CaseFilters } from './business-selection';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,25 +19,36 @@ import {
   type ReportEntry,
   readDebugReportFile,
 } from './debug-report';
-import { readDebugProject, type DebugBatchReport } from './debug-runner';
+import { listTestDefinitions, readDebugProject, type DebugBatchReport } from './debug-runner';
 
 import {
   formatDuration,
   modeNames,
   quickMode,
+  type BusinessPickerData,
   type QuickMode,
   type QuickSuite,
   type QuickCase,
 } from './quick-modes';
 const suiteList = z.array(z.string().min(1)).min(1).max(100);
-export function quickGroups(raw: string | undefined, available: string[]) {
-  if (raw === undefined && available.length !== 1)
+export function quickGroups(raw: string | undefined, available: string[], editing = false) {
+  if (!editing && raw === undefined && available.length !== 1)
     throw Error('请在 .flutter-pilot/quick-test.json 的 suites 数组中指定业务套件。');
   const config =
     raw === undefined
-      ? { suites: available }
+      ? {
+          suites: available.length === 1 ? available : [],
+          caseFilters: undefined,
+          functional: undefined,
+          selfCheck: undefined,
+        }
       : z
-          .object({ suites: suiteList, functional: suiteList.optional(), selfCheck: suiteList.optional() })
+          .object({
+            caseFilters: caseFilters.optional(),
+            suites: suiteList,
+            functional: suiteList.optional(),
+            selfCheck: suiteList.optional(),
+          })
           .strict()
           .parse(JSON.parse(raw));
   if (config.functional && config.selfCheck)
@@ -44,19 +56,87 @@ export function quickGroups(raw: string | undefined, available: string[]) {
   const business = config.suites;
   const selfCheck = config.functional ?? config.selfCheck ?? [];
   const all = [...selfCheck, ...business];
-  if (new Set(all).size !== all.length || all.some((id) => !available.includes(id)))
+  if (
+    new Set(all).size !== all.length ||
+    (!editing && all.some((id) => !available.includes(id))) ||
+    selfCheck.some((id) => !available.includes(id))
+  )
     throw Error('一键测试包含重复或不存在的套件，请检查 quick-test.json。');
-  return { business, selfCheck, all };
+  const filters = config.caseFilters;
+  if (
+    filters &&
+    (new Set(filters.map((f) => f.suite)).size !== filters.length ||
+      filters.some((f) => !business.includes(f.suite) || new Set(f.keys).size !== f.keys.length))
+  )
+    throw Error('请检查 quick-test.json 中 caseFilters 的套件和重复用例。');
+  return { business, selfCheck, all, ...(filters?.length ? { filters } : {}) };
+}
+
+type Library = Awaited<ReturnType<typeof listTestDefinitions>>;
+export function businessPicker(library: Library, raw?: string): BusinessPickerData {
+  const available = library.suites.map((s) => s.id);
+  if (new Set(available).size !== available.length) throw Error('套件 ID 重复，请检查测试配置。');
+  const { business, selfCheck, filters } = quickGroups(raw, available, true);
+  const order = [...new Set([...business, ...available])].filter(
+    (id) => !selfCheck.includes(id) && available.includes(id),
+  );
+  const names = new Map(library.tests.map((t) => [t.id, t.name]));
+  const grouped = new Set(library.suites.flatMap((s) => members(s.cases).map((m) => m.testId)));
+  const stale = business.filter((id) => !available.includes(id));
+  const batches = order.map((id) => {
+    const suite = library.suites.find((s) => s.id === id)!;
+    const keys = filters?.find((f) => f.suite === id)?.keys;
+    const cases = members(suite.cases).map(({ key, testId }) => ({
+      key,
+      testId,
+      name: names.get(testId) ?? testId,
+      selected: business.includes(id) && (!keys || keys.includes(key)),
+    }));
+    if (keys && keys.length !== cases.filter((c) => c.selected).length) stale.push(id);
+    return { id, cases };
+  });
+  return {
+    revision: createHash('sha256')
+      .update(JSON.stringify([raw, library.suites, library.tests]))
+      .digest('hex'),
+    batches,
+    warning: stale.length ? '以下批次或已选用例已移除，请核对后保存：' + stale.join('、') : undefined,
+    ungrouped: library.tests.filter((t) => !grouped.has(t.id)).map((t) => ({ testId: t.id, name: t.name })),
+  };
+}
+export function pickerSelection(data: BusinessPickerData, input: unknown) {
+  const selections = caseFilters.parse(input);
+  const filters: CaseFilters = [],
+    suites: string[] = [];
+  for (const batch of data.batches) {
+    const pick = selections.find((s) => s.suite === batch.id);
+    if (!pick) continue;
+    const keys = batch.cases.filter((c) => pick.keys.includes(c.key)).map((c) => c.key);
+    if (keys.length !== pick.keys.length) throw Error('用例已变更，请重新选择。');
+    suites.push(batch.id);
+    if (keys.length !== batch.cases.length) filters.push({ suite: batch.id, keys });
+  }
+  if (!suites.length || suites.length !== selections.length) throw Error('请选择有效的业务批次。');
+  return { suites, filters };
 }
 export async function saveBusinessSuites(
   root: string,
   original: string | undefined,
   available: string[],
   suites: string[],
+  filters?: CaseFilters,
 ) {
   if (!suites.length) throw Error('请至少选择一个业务套件。');
   const text =
-    JSON.stringify({ ...(original === undefined ? {} : JSON.parse(original)), suites }, null, 2) + '\n';
+    JSON.stringify(
+      {
+        ...(original === undefined ? {} : JSON.parse(original)),
+        suites,
+        caseFilters: filters?.length ? filters : undefined,
+      },
+      null,
+      2,
+    ) + '\n';
   quickGroups(text, available);
   if (Buffer.byteLength(text) > 65536) throw Error('quick-test.json 超过 64 KiB。');
   await new SceneFiles(root).locked(async () => {
@@ -71,6 +151,13 @@ export async function saveBusinessSuites(
       await rm(temp, { force: true });
     }
   });
+  return text;
+}
+
+export function quickRevision(raw: string | undefined, suites: Library['suites']) {
+  return createHash('sha256')
+    .update(JSON.stringify([raw, suites]))
+    .digest('hex');
 }
 
 export function quickPlan(raw: string | undefined, available: string[], mode: QuickMode = 'business') {
@@ -82,7 +169,10 @@ function requireQuickSuites(groups: ReturnType<typeof quickGroups>, mode: QuickM
   return groups[mode];
 }
 export function quickTimeline(
-  project: Awaited<ReturnType<typeof readDebugProject>>,
+  project: {
+    config: { suites: Awaited<ReturnType<typeof listTestDefinitions>>['suites'] };
+    tests: { tests: { id: string; name: string }[] };
+  },
   groups: ReturnType<typeof quickGroups>,
   mode: QuickMode,
 ): QuickSuite[] {
@@ -92,8 +182,7 @@ export function quickTimeline(
     return {
       suite,
       stage: groups.selfCheck.includes(suite) ? 'selfCheck' : 'business',
-      cases: definition.cases.map((item) => {
-        const testId = typeof item === 'string' ? item : item.testId;
+      cases: selectedMembers(definition, groups.filters).map(({ testId }) => {
         return { testId, name: names.get(testId), status: 'pending' };
       }),
     };
@@ -224,7 +313,13 @@ export function confirmed(report: DebugBatchReport) {
     report.status === 'passed' && canContinue(report) && report.cases.every((c) => c.status === 'passed')
   );
 }
-export async function runQuickTest(workspace: string, entry: string, id: string, requestedMode?: unknown) {
+export async function runQuickTest(
+  workspace: string,
+  entry: string,
+  id: string,
+  requestedMode?: unknown,
+  expectedRevision?: string,
+) {
   const startedAt = Date.now();
   let durationMs: number | undefined;
   const mode = quickMode(requestedMode);
@@ -257,8 +352,11 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
     await lease.acquire('quick');
     const definition = await readDebugProject(workspace);
     const { config, tests } = definition;
+    const raw = await readText(project, 'quick-test.json', 65536);
+    if (expectedRevision !== undefined && quickRevision(raw, config.suites) !== expectedRevision)
+      throw Error('保存后批次或选择已更改，未启动测试，请重新核对。');
     const groups = quickGroups(
-      await readText(project, 'quick-test.json', 65536),
+      raw,
       config.suites.map((s) => s.id),
     );
     for (const suite of quickTimeline(definition, groups, mode)) rows.push({ ...suite, status: 'skipped' });
@@ -271,7 +369,15 @@ export async function runQuickTest(workspace: string, entry: string, id: string,
     if (business.length) batches.push(business);
     for (const group of batches) {
       const suiteIds = group.map((row) => row.suite);
-      const selection = group.length === 1 ? { suiteId: suiteIds[0] } : { suiteIds };
+      const subset = batchSubset(
+        suiteIds.map((id) => config.suites.find((s) => s.id === id)!),
+        groups.filters,
+      );
+      const selection = subset
+        ? { suiteIds, subset }
+        : group.length === 1
+          ? { suiteId: suiteIds[0] }
+          : { suiteIds };
       const label = modeNames[group[0].stage!] + ' · ' + group[0].suite;
       const planned = group.flatMap((row) => row.cases);
       await progress(label + ' · 启动中');
