@@ -276,6 +276,15 @@ describe('project-local identity and configuration', () => {
       { testId: registered.id },
     ]);
 
+    const isolated = await json(join(sample, 'isolated-launch.json'));
+    await mkdir(join(workspace, isolated.flutterRoot), { recursive: true });
+    const generated = await readDebugProject(workspace, {
+      file: 'suites.json',
+      raw: JSON.stringify({ ...isolated, suites: project.config.suites }),
+    });
+    expect(generated.entry).toBe('lib/main_flutter_pilot.dart');
+    expect(generated.config.isolatedHost?.patches).toEqual([{ file: 'ios-host.patch' }]);
+
     const combined = await json(index);
     combined.cases.push(realMapping);
     combined.suites.push(suiteMapping);

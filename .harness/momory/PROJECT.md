@@ -10,6 +10,10 @@
 - 每次新增或调整功能，完工前全面核对并同步更新三处文档，不等发版。仓库侧检查 README、docs 下所有相关指南及示例。MCP 侧检查工具描述、同名 Prompt、任务场景 Prompt、初始化提示、capabilities、overview 和离线指南。宿主侧更新 resources/testing/docs/README.md、相关 example/ 与适用的 resources/memory/init.md，新增随包文件登记到 src/project.ts 的 ensureProjectDocs。
 - 说明入口、参数、调用顺序、适用范围、失败处理与升级影响。可执行示例用生产 schema 或编译器验证，回归离线 Prompt 和宿主初始化同步、差异备份。在 IMPLEMENTATION.md 记录验证与未验收范围。区分随包模板已更新和具体宿主已同步，发布时继续核对 VSIX 与安装内容。
 
+## 严格 Mock 的隔离测试宿主（2026-12-22）
+
+- `launch.isolatedHost` 仅用于显式声明的 `strict_mock` 生成入口。查询、保存与流程图读取不执行宿主准备。独立运行器持有原项目与设备租约后，每批在临时副本复制 `include` 中的 Git 工作文件、按套件应用 `patches`，在 `flutterRoot` 离线解析依赖。仅从副本启动，结束清理副本。Scene、用例、报告与锁留在原项目。不根据文件名自动运行宿主脚本。
+
 ## 测试报告统一模板（核心约束）
 
 - 所有新生成的 HTML 测试报告必须通过 `src/testing/debug-report.ts` 的 `renderReportPage` 使用已验收的新版模板。入口只适配数据；一键测试、工作台、测试中心、CLI、MCP、独立看板和 E2E 会话不得自建或回退旧模板。Flutter / Web、单例 / 批次、失败、取消、未执行和清理未确认均适用。

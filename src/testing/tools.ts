@@ -80,7 +80,7 @@ const batch = z.object({ ...debugSession, batchId: z.string().uuid() }).strict()
 export const debugTestMcpTools = {
   list_debug_tests: {
     description:
-      '可用 offset 和 limit（1–200）分页。从 tests/index.json 目录库或旧清单读取项目独立 Flutter Debug 测试套件、用例及设备设置；不需要连接 Flutter VM，不执行 App 或用例。',
+      '配置 isolatedHost 后，查询不要求生成的入口存在，也不会准备副本。可用 offset 和 limit（1–200）分页。从 tests/index.json 目录库或旧清单读取项目独立 Flutter Debug 测试套件、用例及设备设置；不需要连接 Flutter VM，不执行 App 或用例。',
     schema: z
       .object({
         ...debugSession,
@@ -91,7 +91,7 @@ export const debugTestMcpTools = {
   },
   run_debug_suite: {
     description:
-      'real_api 或 requiresLogin:true 需在已连接 Flutter App 使用 run_test。vm_mock 须显式配置 after_attach，启动可能访问真实网络；套件 loginProfile 按需登录与宿主 fixture 互斥，均禁止例内重启。严格 Mock 同页换场景与登录态复用须在套件启用 betweenCases=reuse 并接入 residentReuse。显式在当前本机项目启动独立 Debug 批次，不继承工作台 quick-test.json 的 caseFilters。Web 套件在 launch 声明 runtime=web 和本地 webUrl，托管 Chromium 首次导航前安装 Mock，逐例使用独立 Context，无需 Flutter 设备。可选择单个 suiteId、按序合批的 suiteIds 或单条 testId。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。运行器自动捕获 VM，每批最多冷启动一次。严格 Mock 默认走宿主握手，显式离线 UI 可直接运行普通入口并使用 Scene 恢复和验证。关闭 IDE 或 MCP 不停止已派发批次；使用 batchId 查询，不自动重试。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。',
+      'real_api 或 requiresLogin:true 需在已连接 Flutter App 使用 run_test。vm_mock 须显式配置 after_attach，启动可能访问真实网络；套件 loginProfile 按需登录与宿主 fixture 互斥，均禁止例内重启。严格 Mock 同页换场景与登录态复用须在套件启用 betweenCases=reuse 并接入 residentReuse。strict_mock 的 isolatedHost 在每批启动前复制源码、应用补丁并离线解析依赖。显式在当前本机项目启动独立 Debug 批次，不继承工作台 quick-test.json 的 caseFilters。Web 套件在 launch 声明 runtime=web 和本地 webUrl，托管 Chromium 首次导航前安装 Mock，逐例使用独立 Context，无需 Flutter 设备。可选择单个 suiteId、按序合批的 suiteIds 或单条 testId。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。运行器自动捕获 VM，每批最多冷启动一次。严格 Mock 默认走宿主握手，显式离线 UI 可直接运行普通入口并使用 Scene 恢复和验证。关闭 IDE 或 MCP 不停止已派发批次；使用 batchId 查询，不自动重试。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。',
     schema: z
       .object({
         ...debugSession,

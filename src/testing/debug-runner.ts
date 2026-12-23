@@ -1,4 +1,10 @@
 import { filteredSuites, type BatchSubset } from './business-selection';
+import {
+  isolatedHostSchema,
+  createIsolatedHost,
+  prepareIsolatedHost,
+  selectedPatches,
+} from './isolated-host';
 import { FixtureLease } from './fixture-lifecycle';
 import { loginProfile, ensureLogin, protectLogin } from './login-profile';
 import { AfterAttach } from './after-attach';
@@ -115,6 +121,7 @@ const spec = z
       })
       .optional(),
     launchConfiguration: z.string().min(1).max(256).optional(),
+    isolatedHost: isolatedHostSchema.optional(),
     flutterRoot: z.string().min(1).default('.'),
     flavor: id.optional(),
     dartDefines: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(2048)).default({}),
@@ -448,13 +455,23 @@ export async function readDebugProject(
     channels.some(({ id }) => ['http', 'ws'].includes(id))
   )
     throw new TestError('INVALID_SUITE', '网络通道 ID 重复，http 和 ws 保留给内置探针。');
+  if (config.isolatedHost) {
+    if (config.runtime !== 'strict_mock')
+      throw new TestError('INVALID_SUITE', '隔离宿主仅用于 strict_mock。');
+    if (
+      config.isolatedHost.patches.some((p) => p.suites?.some((id) => !config.suites.some((s) => s.id === id)))
+    )
+      throw new TestError('INVALID_SUITE', '隔离宿主补丁引用了不存在的套件。');
+  }
   const inside = (parent: string, path: string) => {
     const local = relative(parent, path);
     return local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local);
   };
   if (isAbsolute(config.flutterRoot) || isAbsolute(config.entry))
     throw new TestError('INVALID_SUITE', 'Flutter 工作目录和测试入口必须位于项目内。');
-  const flutterRoot = await realpath(resolve(root, config.flutterRoot));
+  const flutterRoot = await realpath(resolve(root, config.flutterRoot)).catch(() => {
+    throw new TestError('INVALID_SUITE', '找不到 Flutter 工作目录，请检查 flutterRoot。');
+  });
   if (!inside(root, flutterRoot)) throw new TestError('INVALID_SUITE', 'Flutter 工作目录必须位于项目内。');
   const web = config.runtime === 'web';
   if (!web && (config.webFailureTrace || config.webConcurrency || config.webEngine || config.webViewport))
@@ -477,16 +494,21 @@ export async function readDebugProject(
     webProfile = selected;
   }
   if (web !== !!config.webUrl) throw new TestError('INVALID_SUITE', 'Web 启动配置需要本地 webUrl。');
+  // A generated entry exists only in the prepared copy. Never run preparation for read-only discovery.
+  const path = resolve(flutterRoot, config.entry);
   const entry = web
     ? flutterRoot
-    : await realpath(resolve(flutterRoot, config.entry)).catch((error) => {
-        if (error.code === 'ENOENT')
+    : config.isolatedHost
+      ? path
+      : await realpath(path).catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
           throw new TestError(
             'INVALID_SUITE',
-            '找不到测试入口 ' + config.entry + '，请检查测试配置的 flutterRoot 和 entry。',
+            '找不到测试入口 ' +
+              config.entry +
+              '，请检查 flutterRoot 和 entry。由补丁生成的严格 Mock 入口需配置 isolatedHost。',
           );
-        throw error;
-      });
+        });
   if (!web && (!inside(flutterRoot, entry) || !entry.endsWith('.dart')))
     throw new TestError('INVALID_SUITE', '测试入口必须是 Flutter 工作目录内的 Dart 文件。');
   const local = relative(flutterRoot, entry);
@@ -1047,7 +1069,9 @@ export function debugSelection(
   if (
     matches.some(({ suiteId: _id, ...item }) => {
       const { suiteId: _firstId, ...first } = matches[0];
-      return !isDeepStrictEqual(item, first);
+      const host = config.isolatedHost;
+      const patches = (id?: string) => host && selectedPatches(host, new Set(id ? [id] : []));
+      return !isDeepStrictEqual(item, first) || !isDeepStrictEqual(patches(_id), patches(_firstId));
     })
   )
     throw new TestError('FIXTURE_AMBIGUOUS', `用例 ${testId} 有多个不同环境；请指定含唯一夹具的套件。`);
@@ -1166,7 +1190,8 @@ export async function runDebugSuite(options: {
   batchId?: string;
 }) {
   const definition = await readDebugProject(options.workspace);
-  const { root, flutterRoot, config, tests, entry } = definition;
+  const { root, config, tests, entry } = definition;
+  let { flutterRoot } = definition;
   const { suite, cases } = debugSelection(config, tests, options);
   const casesById = new Map(tests.tests.map((test) => [test.id, test]));
   if (
@@ -1312,7 +1337,8 @@ export async function runDebugSuite(options: {
   const deviceLock = new DeviceLease(join(homedir(), '.flutter-pilot', 'automation', 'leases'));
   const appLock = new DeviceLease(join(homedir(), '.flutter-pilot', 'test-app-leases'));
   const vm = new VmServiceClient({ timeoutMs: 10000 });
-  const machine = new FlutterMachine(flutterRoot, flutter);
+  let machine!: FlutterMachine;
+  let isolated: Awaited<ReturnType<typeof createIsolatedHost>> | undefined;
   const http = new StrictHttp();
   const ui = new VmUiController(vm, {
     templatePath: join(options.resources, 'vm', 'ui.dart.txt'),
@@ -2439,6 +2465,20 @@ export async function runDebugSuite(options: {
     }
     batch.startup = { validationMs: Date.now() - batch.startedAt };
     const deviceStart = performance.now();
+    if (config.isolatedHost) {
+      isolated = await createIsolatedHost();
+      const suiteIds = new Set(cases.flatMap((item) => (item.suiteId ? [item.suiteId] : [])));
+      flutterRoot = await prepareIsolatedHost(
+        isolated.root,
+        definition,
+        config.isolatedHost,
+        suiteIds,
+        flutter,
+        signal,
+      );
+      await assertOwnership();
+    }
+    machine = new FlutterMachine(flutterRoot, flutter);
     const environment = await probeDevice(flutter, flutterRoot, device, signal);
     const platform =
       environment.platform === 'ios'
@@ -2733,7 +2773,7 @@ export async function runDebugSuite(options: {
     await close('设备自动化', () => automation.dispose());
     await close('Flutter UI', () => ui.dispose());
     try {
-      await machine.stop();
+      await machine?.stop();
       if (simulatorOwner) await confirmSimulatorStop(simulatorOwner);
       if (androidOwner) await confirmAndroidStop(androidOwner);
       if (batch.coldStarts && batch.cleanup !== 'unconfirmed')
@@ -2750,6 +2790,7 @@ export async function runDebugSuite(options: {
         );
       }
     }
+    if (isolated) await close('隔离宿主副本', isolated.dispose);
     await close('VM Service', () => vm.dispose());
     await close('测试网络桥接', () => http.close());
     if (locksSafe) {

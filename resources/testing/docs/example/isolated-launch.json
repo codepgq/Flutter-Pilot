@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "runtime": "strict_mock",
+  "flutterRoot": "apps/demo",
+  "entry": "lib/main_flutter_pilot.dart",
+  "isolatedHost": {
+    "include": ["apps", "packages", "pubspec.yaml", "pubspec.lock"],
+    "patches": [{ "file": "ios-host.patch" }]
+  }
+}

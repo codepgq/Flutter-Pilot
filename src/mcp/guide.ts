@@ -200,6 +200,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       '需要完成 Mock 配置 → 页面操作 → 网络与界面验证时，读取 workflow。',
       '登录、填表、下单确认等固定操作需要加速时，读取 workflow：探索一次保存 Scene 操作，后续参数化执行，无需逐步模型判断。',
       '需要沉淀业务测试时，读取 workflow.testing。Flutter 流程回归用 mock_scene，真实链路用 real_api，登录接续见 workflow.testing.connectedFlutter。Test Case 复用 Scene 操作并关联 HTTP、WS 和 UI 证据。',
+      '严格 Mock 的入口由补丁生成时，查看 workflow 的 isolatedHost。只读列举无需准备副本。',
       '工作台或侧栏一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites。工作台「选择业务套件」可跨批次勾选用例，部分选择保存在 quick-test.json 的 caseFilters，未分组仅支持单条调试。独立批次仍用 run_debug_suite 显式指定套件。',
       '需要通过MCP热重载源码、热重启应用以展示不同状态和UI时，读取 workflow 的 lifecycle；无需额外终端操作入口。',
     ],
@@ -571,6 +572,8 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
         'vm_mock 须显式配置 after_attach，启动可能访问真实网络；套件 loginProfile 按需登录与宿主 fixture 互斥，均禁止例内重启。Web 套件使用 runtime=web 和本地 webUrl，托管 Chromium 在首次导航前应用 Mock，逐例创建独立 Context。Flutter 独立批次默认严格 Mock 并验证宿主启动屏障。显式 offline_ui 可以直接运行普通 Debug 入口，自动捕获 VM。严格 Mock 套件 betweenCases=reuse 需要宿主 residentReuse 和 isolation 中的恢复、只读起点校验，例内显式刷新并核对本轮命中。ui_reset 使用 Scene 恢复动作和只读起点验证，host_reset 使用经宿主声明的同 isolate 清理能力。批次索引提供摘要，完整证据见逐例报告。run_debug_suite 的 suiteIds 以显式顺序合批。MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。可传 continueOnError:false 关闭环境错误后继续。',
       independentFlutter:
         'list_tests 和 list_debug_tests 支持 offset 和 limit（1–200），返回 totalTests，独立批次列表还返回 totalSuites。CLI list 可用 --offset 和 --limit。关闭 IDE 使用 pilot-debug list/run/center。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。在线 MCP 用 list_debug_tests → run_debug_suite → get_debug_batch，cancel_debug_batch 请求取消。已有运行目标使用 run_test。',
+      isolatedHost:
+        'strict_mock 的 launch.isolatedHost.include 列出 Git 工作树顶层文件或目录，patches 按序声明 .flutter-pilot 下的补丁文件名 file，可用 suites 限定套件。list_debug_tests 不生成入口。一键测试和 run_debug_suite 每批在临时副本应用补丁、检查 entry 并从 flutterRoot 执行 flutter pub get --offline。准备失败时查看报告，不改用普通入口。示例见 .flutter-pilot/docs/example/isolated-launch.json。',
       independentFlutterLaunch:
         'Monorepo 在项目根保留 .flutter-pilot 目录；目录库的 tests/index.json 在 launch 中配置启动项，旧版为 suites.json 顶层。可用 flutterRoot 选子包、entry 选子包内 Debug 入口，另可设置 flavor、非秘密 dartDefines 和 startupTimeoutMs；项目与套件级 commonScenes 共同冻结，network.wsReplyRules 引用需要原连接应答的 outbound replace 规则。',
       files: {

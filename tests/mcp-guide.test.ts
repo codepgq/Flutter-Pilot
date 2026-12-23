@@ -38,6 +38,17 @@ describe('Agent usage guide contracts', () => {
     }
     expect(getMcpPrompt('run_debug_suite').messages[0].content.text).toContain('real_api');
   });
+
+  it('explains isolated host discovery and preparation offline', () => {
+    for (const text of [
+      agentInstructions,
+      ...['capabilities', 'list_debug_tests', 'run_debug_suite'].map(
+        (name) => getMcpPrompt(name).messages[0].content.text,
+      ),
+      ...(['overview', 'workflow'] as const).map((topic) => JSON.stringify(getUsageGuide(topic))),
+    ])
+      expect(text).toContain('isolatedHost');
+  });
   it('routes interactive discovery through offline prompts and guides', () => {
     for (const name of [
       'get_interactive_elements',

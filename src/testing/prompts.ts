@@ -4,6 +4,7 @@ export const testPromptPlans = {
     topics: ['workflow'],
     steps: [
       '用例和套件模板见宿主 .flutter-pilot/docs/README.md。测试中心流程图读取 tests/index.json 目录库或旧清单。自动迁移失败时按工作台提示修复引用。list_debug_tests 支持 offset 和 limit（1–200），分别返回 totalTests 和 totalSuites。确定宿主项目 sessionId，读取已保存的独立测试套件、用例与默认设备。无需接入已有 App；只查定义，不自动重试启动。',
+      '已配置 isolatedHost 时，只读查询无需生成 Dart 入口，不执行补丁。列出用例不能证明启动或 Mock 已通过。',
       'Monorepo 仍以 .flutter-pilot 所在项目为入口，不以启动子包为项目；tests/index.json 的 launch 或旧 suites.json 顶层可用 flutterRoot 选择包，entry 相对该包。',
     ],
   },
@@ -13,6 +14,7 @@ export const testPromptPlans = {
       '独立批次不支持 real_api 或 requiresLogin:true。请用已连接的 Flutter App 和 run_test，真实 API 批量回归可在工作台或侧栏单独选择全真实业务套件。',
       'MCP 独立批次默认在可恢复错误且清理完成后继续下一例，保留失败记录；崩溃、取消、结果未确认或清理失败时停止。如需在用例环境错误时停下，显式设置 continueOnError:false。',
       '工作台「选择业务套件」可跨批次勾选用例，部分选择保存在 quick-test.json 的 caseFilters，未分组仅支持单条调试。run_debug_suite 独立指定执行范围，不继承工作台筛选。',
+      'strict_mock 可在 launch.isolatedHost 声明 include 和 patches。运行时在临时副本按序应用匹配的补丁，再从 flutterRoot 执行 flutter pub get --offline。失败时检查 Git 文件、补丁、入口及缓存，不向开发目录打补丁或改用普通入口。',
       '先 list_debug_tests。Web 套件在 launch 声明 runtime=web 和本地 webUrl，托管 Chromium 首次导航前安装 Mock，逐例使用独立 Context，无需 Flutter 设备。使用已保存的套件或用例，合批使用有序 suiteIds。iOS 批次只复用唯一已启动的 Flutter Pilot Test，省略设备时自动选择其 UDID。不按用例创建或克隆设备。查询 get_debug_batch 直到终态，区分环境错误、业务失败和未确认。',
       'vm_mock 须显式配置 after_attach，启动可能访问真实网络；套件 loginProfile 按需登录与宿主 fixture 互斥，均禁止例内重启。普通入口可用 vm_mock + after_attach，启动流量不受控，接管 Dio 后执行，已连接 VM 可用 run_test。需要覆盖启动首请求的测试使用默认 strict_mock 和已接入启动屏障的宿主。纯离线 UI 套件在 launch 声明 offline_ui，省略 entry 时自动读取 Flutter Debug 启动项或使用 lib/main.dart。多个启动项用 launchConfiguration 指定。VM 地址自动捕获。严格 Mock 同页换 Mock 或登录态复用使用 betweenCases=reuse、宿主 residentReuse 和 isolation。每例检查身份，在主步骤显式刷新并断言本轮命中。ui_reset 需引用公共恢复动作与只读起点验证动作。核对逐例验收、截图、实际 Mock 命中与清理。',
       '套件可用 commonScenes 冻结公共启动 Mock。需要同连接模拟 WebSocket 回包时，在 network.wsReplyRules 引用明确的 outbound replace 规则；单帧可按 textEquals 精确匹配。',

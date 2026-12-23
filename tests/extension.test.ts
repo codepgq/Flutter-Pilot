@@ -462,6 +462,36 @@ describe('Scene 操作与业务测试扩展整合', () => {
     ).rejects.toMatchObject({ code: 'EDIT_CONFLICT' });
     expect((await call(descriptor, 'list_tests')).tests[0].name).toBe('更新后的用例');
   });
+  it('lists generated strict Mock suites through MCP without preparing a host', async () => {
+    const descriptor = await enable();
+    const root = join(fake.workspace, '.flutter-pilot');
+    const launch = JSON.parse(await readFile('resources/testing/docs/example/isolated-launch.json', 'utf8'));
+    await mkdir(join(fake.workspace, launch.flutterRoot), { recursive: true });
+    await mkdir(join(root, 'tests/cases'), { recursive: true });
+    await mkdir(join(root, 'tests/suites'), { recursive: true });
+    for (const file of [
+      'cases/help_visible.json',
+      'cases/help_mocked.json',
+      'suites/navigation_smoke.json',
+    ]) {
+      await writeFile(
+        join(root, 'tests', file),
+        await readFile(join('resources/testing/docs/example/tests', file)),
+      );
+    }
+    const index = JSON.parse(await readFile('resources/testing/docs/example/tests/index.json', 'utf8'));
+    await writeFile(join(root, 'tests/index.json'), JSON.stringify({ ...index, launch }));
+    expect(await call(descriptor, 'list_debug_tests', { limit: 1 })).toMatchObject({
+      totalSuites: 1,
+      totalTests: 2,
+      runtime: 'strict_mock',
+      suites: [{ id: 'navigation_smoke' }],
+    });
+    await expect(realpath(join(fake.workspace, launch.flutterRoot, launch.entry))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    expect(fake.appStarts).toEqual([]);
+  });
   it('pages MCP results without truncating the workbench or enabling suites on a tests-only project', async () => {
     const descriptor = await enable();
     await saveScenes();

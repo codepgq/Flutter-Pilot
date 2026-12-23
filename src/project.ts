@@ -149,6 +149,7 @@ export async function ensureProjectDocs(directory: string) {
     'example/tests/cases/help_mocked.json',
     'example/tests/suites/navigation_smoke.json',
     'example/tests/index.json',
+    'example/isolated-launch.json',
     'example/vm-launch.json',
     'example/quick-test.json',
     'example/quick-test-partial.json',
