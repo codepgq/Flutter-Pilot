@@ -242,6 +242,15 @@ describe('project-local identity and configuration', () => {
       { testId: registered.id },
     ]);
 
+    const isolated = await json(join(sample, 'isolated-launch.json'));
+    await mkdir(join(workspace, isolated.flutterRoot), { recursive: true });
+    const generated = await readDebugProject(workspace, {
+      file: 'suites.json',
+      raw: JSON.stringify({ ...isolated, suites: project.config.suites }),
+    });
+    expect(generated.entry).toBe('lib/main_flutter_pilot.dart');
+    expect(generated.config.isolatedHost?.patches).toEqual([{ file: 'ios-host.patch' }]);
+
     const launch = await json(join(sample, 'vm-launch.json'));
     await writeFile(join(workspace, 'lib/main.dart'), 'void main() {}');
     const candidate = (policy: string | undefined) =>

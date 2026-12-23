@@ -406,6 +406,8 @@ HTTP direct 使用 Chromium 请求和响应拦截，保留真实 OPTIONS/CORS/TL
 
 关闭 IDE 的 Flutter 测试批次不经 MCP 的 `run_test`。用终端的 `pilot-debug` 或本机宿主测试中心运行；在线本机项目可调用 `list_debug_tests`、`run_debug_suite`、`get_debug_batch`、`cancel_debug_batch` 控制同一批次执行器；关闭 MCP 不会停止已经派发的批次。独立入口、v3 步骤与覆盖边界见[独立 Debug runner](testing.md#独立-debug-runner终端和宿主测试中心)。`list_tests` 可查 v2/v3 和关联动作；已有运行目标继续用 `run_test`，显式 `runtime` 热更新步骤只由独立 runner 执行。
 
+项目使用 [isolatedHost](testing.md#隔离测试宿主) 时，`list_debug_tests` 无需生成入口。`run_debug_suite` 自动准备副本。通过 `get_debug_batch` 查看补丁、入口和离线依赖的准备结果。准备失败时保持严格 Mock，先核对宿主配置。
+
 测试列表工具 list_tests、list_debug_tests 支持 offset 和 limit（1–200）。按 totalTests 翻页，独立测试还提供 totalSuites。旧库自动迁移失败的处理步骤见[测试规范](testing.md)。
 
 ## Web 独立批次

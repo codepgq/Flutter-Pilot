@@ -1,5 +1,13 @@
 # 实现与验证结论
 
+## 严格 Mock 隔离宿主与 EXIO 一键测试（2026-12-22，本地修复，未发布）
+
+- 安装后补验：原窗口在「选择业务套件」报 `Unrecognized key: isolatedHost`，当时 VM 未连接、启动未开始。仅重启该窗口的扩展宿主，重新打开 Flutter Pilot 并关闭失效旧面板后，业务测试显示 6 套 39 例。实际点击选择器列出 13 套，原 6 套勾选无误，取消退出未改配置。新会话 MCP 列出 13 套 78 例。此轮未再次触发运行。
+
+- 旧 EXIO 会话的 `list_debug_tests` 复现 `ENOENT realpath .../main_flutter_pilot.dart`。新增显式 `isolatedHost` 声明，目录查询不要求生成入口。批次锁内复制 Git 工作文件，选择并应用补丁，校验副本内入口，离线解析依赖并从副本运行，清理与报告沿用原项目。旧手工脚本预检和现货附加补丁离线准备通过，未执行现货套件。
+- 修复入口后首轮 742389d3-f11a-44af-afd8-a501452dd7db 因 OTC 未覆盖的 GET 停止。核对隔离现场和业务读取链路后，公共 Scene 补充初始空活跃、历史订单与成交 GET，023 专用规则仍优先。安装版一键业务批次 49046195-45eb-415b-8952-3226df4573a6，汇总 quick-e3ccaeb1-8a64-4fef-adee-940f3d7b6e81。专用 iOS 模拟器一次冷启动，OTC 24 例和 Home 15 例、175 项断言通过，1594/1594 HTTP 命中，104 张截图，39 例清理完成，simulator_confirmed 且临时副本已删除。只验证严格 Mock 场景，不覆盖真实后端。
+- 类型、格式、构建、77 文件 Vitest 1096 通过 1 跳过，追加扩展 MCP 缺入口查询回归单独通过，测试中心与独立批次 Playwright 4 项通过。宿主示例与差异备份测试、EXIO 手册同步和离线工具描述、同名 Prompt、capabilities、overview、workflow 验证通过。按授权备份并覆盖安装 Cursor 0.0.57，源码或构建、VSIX 和安装目录 88 文件一致（忽略安装元数据）。本地包 SHA256 为 afa2e4ad991c6d22ef9b78c44a4c5d15d1529d52d1159df806f7977b4c1019cf。未重载 IDE，原窗口 MCP 仍报 DEBUG_UNAVAILABLE，未验收重载后的实际按钮。
+
 ## 0.0.56 发布验收（2026-12-22）
 
 - main 发布 Viktor 集成提示词与宿主指南。类型、格式、构建、124 项 Playwright 通过。Vitest 首轮 1088 通过、1 跳过、2 失败（代理快速重连和 MCP 代理状态），单独串行复跑 extension.test.ts 全部 105 项通过，未确定首次失败原因。

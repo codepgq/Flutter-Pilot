@@ -16,6 +16,7 @@ alwaysApply: true
 
 - 不熟悉能力时按需查 get_usage_guide。用 list_sessions 核对项目和目标，复用已有 Debug 会话；不可用时说明未验证范围。
 - Flutter 页面查看优先 take_screenshot；交互优先稳定 Key 和真实输入。修改运行中页面后，适用时 hot_reload 并核对实际画面。
+- 若严格 Mock 入口由补丁生成，检查 tests/index.json 的 launch.isolatedHost。list_debug_tests 不生成入口，一键测试和 run_debug_suite 自动在副本中准备。核对补丁和离线依赖，勿把补丁应用到开发目录。
 - 接口问题先查 get_network_status，再查 get_requests / get_request 或 get_ws_messages。Mock 和操作先查 list_scenes、list_scene_actions，回归先查 list_tests 或 list_debug_tests。
 - 仅在授权范围执行操作；超时先核实，不自动重放。联调前记录基线，分别核对运行终态、最终 UI 和本轮网络命中。
 - 联调后将已验证且可复用的新经验增量合并到记忆中，保留人工内容，不写秘密、个人信息或临时身份。

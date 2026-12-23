@@ -1,5 +1,11 @@
 # 问题与验证记录
 
+## EXIO 严格 Mock 查询报入口不存在（2026-12-22）
+
+- `list_debug_tests` 和一键测试共用的定义读取原先对开发树的 `entry` 直接调用 `realpath`。EXIO 用 `ios-host.patch` 仅在临时副本创建 `lib/main_flutter_pilot.dart`。手工脚本能跑并不表示从原树启动也有入口。
+- 严格 Mock 的生成入口显式配置 `launch.isolatedHost`。查询只验证路径边界、配置和引用，运行时才校验副本内的普通 Dart 文件。未升级的测试中心和 IDE 内存实例仍需重新加载。禁止将宿主补丁应用到开发树或退回普通入口。
+- 启动后若出现 `missing_mock`，单独对照本轮请求与业务读取链路。EXIO 交易首页刷新读取活跃订单、历史订单和随后请求的成交列表，需分别核验命中。
+
 ## 不完整 GIT_CONFIG 导致 Flutter 预检失败，以及同 URL 私有连接推送（2026-12-20）
 
 - 宿主 shell 若设置了 `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_*` 却缺少对应 `GIT_CONFIG_VALUE_*`，git 以 128 退出。Flutter 启动会调用 git，设备预检因此失败，界面只显示「Flutter SDK 或设备枚举失败」。运行器现在丢弃不完整的 GIT_CONFIG 覆盖，并在预检失败时保留命令输出。

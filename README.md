@@ -134,6 +134,8 @@ node dist/pilot-debug.mjs list --project examples/flutter
 
 ### 运行示例套件
 
+严格 Mock 项目若用补丁生成测试入口，可配置 [isolatedHost](docs/testing.md#隔离测试宿主)。查询用例无需生成入口。一键测试和独立批次会在临时副本中准备宿主，报告仍写回原项目。
+
 iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。
 
 先启动一台专用模拟器，再从 Flutter Pilot 仓库根目录执行。将 `DEVICE` 换成 `flutter devices` 显示的**精确设备 ID**。如果 PATH 中的 Flutter SDK 不是宿主要求的版本，使用 `--flutter /绝对路径/bin/flutter`。

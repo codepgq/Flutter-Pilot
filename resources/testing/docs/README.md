@@ -86,6 +86,7 @@
 | [检查接口和页面的用例](example/tests/cases/help_mocked.json) | 另填 Mock Scene ID、接口匹配条件、响应字段和页面预期文字 |
 | [完整测试清单](example/tests/index.json)                     | 用例与套件映射、独立 Debug 入口                          |
 | [导航冒烟套件](example/tests/suites/navigation_smoke.json)   | 本批次执行的用例 ID 和顺序                               |
+| [隔离测试宿主](example/isolated-launch.json) | 在临时副本生成严格 Mock 入口的启动配置 |
 | [一键测试范围](example/quick-test.json)                      | 业务套件列表；多个套件时复制到 `.flutter-pilot/quick-test.json` |
 
 ### 第一次先跑通 UI
@@ -355,6 +356,17 @@ node dist/pilot-debug.mjs save-test --project "DIR" --file "FILE" --revision "HA
 2. 打开「测试 → 单条调试」，点击「刷新」，选择用例并核对操作来源，按需填参数。单击「运行测试」。本轮使用冻结的定义和设备锁，等运行结束再调整环境。
 3. 查看运行 ID、步骤、断言和清理结果。`applied` 表示环境已同步，`completed` 表示操作步骤已完成。用例全部通过的状态是 `passed`。
 4. 若需要中止，点击「取消测试」并等待清理结果。断线后先查本轮 UI 和请求，连接恢复后按提示「恢复测试环境」。清理只恢复测试环境，已发生的业务提交需要单独核对。
+
+## 隔离测试宿主
+
+如果严格 Mock 的 Dart 入口由补丁生成，在 `.flutter-pilot/tests/index.json` 的 `launch` 中合并[隔离启动示例](example/isolated-launch.json)，旧库写在 `suites.json` 顶层。使用支持 `isolatedHost` 的插件和 CLI。旧版无法识别该字段，已有固定入口的项目无需改动。
+
+1. 保持 `runtime` 为 `strict_mock`，指定已有的 Flutter 包目录 `flutterRoot` 和相对该目录的 `entry`。把可信的 Git 补丁放在 `.flutter-pilot/` 下。
+2. `isolatedHost.include` 逐项列出项目顶层目录和文件名。复制 Git 已跟踪文件的当前内容和未忽略的新文件，跳过本地已删除文件。仅支持普通文件，避免把本地配置、密钥或符号链接列入范围。
+3. `patches` 按顺序应用。每项的 `file` 是一个以 `.patch` 结尾的文件名。可加 `"suites":["orders"]`，批次包含任一指定套件时才应用该项。合批共用同一个宿主，补丁必须兼容。
+4. `list_debug_tests` 和测试中心查询无需生成入口。显式运行一键测试、CLI 或 `run_debug_suite` 时，每批在临时副本应用补丁，校验包内入口，从该包执行 `flutter pub get --offline` 后启动。Scene、用例、项目锁和报告仍在原项目，批次结束清理副本。
+
+准备失败会在启动前停止。按报告检查 Git 工作树、补丁版本、生成路径和 SDK 依赖缓存。不要把补丁应用到开发目录，也不要切换到普通入口。若旧脚本已在副本完成准备，只在该副本中移除 `launch.isolatedHost`，避免重复应用。
 
 ## 一键测试
 

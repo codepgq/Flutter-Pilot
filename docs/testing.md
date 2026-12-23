@@ -231,6 +231,17 @@ npm run pilot-debug -- center --project examples/flutter --device '<精确设备
 
 构建产物也可以直接用 `node dist/pilot-debug.mjs ...`，不要求 npm 或 IDE 进程。`center` 打印专用的本机地址。打开后可单跑、选择下一例、取消、按套件／用例／结果检索报告；表单支持新建、复制、编辑、删除、动作和 Mock 选择、HTTP/WS/UI 与组合 UI 断言、等待锚点、热更新及套件排序。JSON Pointer 和结果分支等高级字段仍可编辑 JSON。删除被引用的用例、Scene 或 action 前会列出引用并阻止写入。保存复用生产 schema、验证引用，并用文件修订号拒绝覆盖并发编辑。IDE 命令 **Flutter Pilot: 打开独立测试中心** 显示项目专用 IDE 标签页；使用同一个本机中心服务。中心启动时派发独立 CLI 子进程，关闭浏览器、IDE 或中心服务都不会取消批次。`status ID`、`cancel ID`、`report ID` 与 `run` 使用相同 `--project` / `--reports`；无法连接运行器时，显示最后持久化的逐例证据，标明批次和清理未确认；不自动接管租约或重跑。测试中心合并项目默认报告和显式 `--reports` 的历史；中心在线时 MCP 也可查询本项目的报告。Ctrl-C 请求取消，不自动重放。默认报告目录是宿主的 `.flutter-pilot/reports/`，请保持忽略；每例有 JSON、JSONL 时间线与网络证据；批次有 `batch.json`、脱敏 `definition.json` 和 `report.html`。不保存 VM 地址、认证头和原始敏感正文。页面截图按下方策略单独保存。
 
+### 隔离测试宿主
+
+如果严格 Mock 的 Dart 入口由补丁生成，在 `.flutter-pilot/tests/index.json` 的 `launch` 中合并[隔离启动示例](../resources/testing/docs/example/isolated-launch.json)，旧库写在 `suites.json` 顶层。使用支持 `isolatedHost` 的插件和 CLI。旧版无法识别该字段，已有固定入口的项目无需改动。
+
+1. 保持 `runtime` 为 `strict_mock`，指定已有的 Flutter 包目录 `flutterRoot` 和相对该目录的 `entry`。把可信的 Git 补丁放在 `.flutter-pilot/` 下。
+2. `isolatedHost.include` 逐项列出项目顶层目录和文件名。复制 Git 已跟踪文件的当前内容和未忽略的新文件，跳过本地已删除文件。仅支持普通文件，避免把本地配置、密钥或符号链接列入范围。
+3. `patches` 按顺序应用。每项的 `file` 是一个以 `.patch` 结尾的文件名。可加 `"suites":["orders"]`，批次包含任一指定套件时才应用该项。合批共用同一个宿主，补丁必须兼容。
+4. `list_debug_tests` 和测试中心查询无需生成入口。显式运行一键测试、CLI 或 `run_debug_suite` 时，每批在临时副本应用补丁，校验包内入口，从该包执行 `flutter pub get --offline` 后启动。Scene、用例、项目锁和报告仍在原项目，批次结束清理副本。
+
+准备失败会在启动前停止。按报告检查 Git 工作树、补丁版本、生成路径和 SDK 依赖缓存。不要把补丁应用到开发目录，也不要切换到普通入口。若旧脚本已在副本完成准备，只在该副本中移除 `launch.isolatedHost`，避免重复应用。
+
 ### 分类批量测试
 
 在 Flutter Pilot 工作台的「测试」页选择批量测试类别并点击运行。Cursor 侧栏也可选择类别后点击「一键测试」。单条调试按功能验证、业务测试及其他用例分组。两个入口共享运行进度和报告。运行器会查找唯一的 `Flutter Pilot Test`，必要时启动这台已有的 iOS 模拟器。显式 SDK 配置优先，其次读取 `.fvmrc` 对应的本地 FVM 安装。同一轮业务测试按选择顺序合并为一个批次，只冷启动一次，例间按套件隔离策略执行。每条用例使用所属套件的公共 Scene 和自身夹具。功能验证仍逐套件独立启动。时间线按执行顺序显示每次运行的状态、耗时和失败原因。总耗时从一键测试开始计至清理结束，包含模拟器准备、套件启动和切换。单例耗时从用例运行开始计至该例清理结束，重复用例分别计时。逐例 HTML 报告可展开「步骤耗时」，其中包含操作前的控件等待。打开测试中心时沿用中心队列。完成后自动打开 `.flutter-pilot/reports/quick-<ID>/report.html`，与批次报告共用可检索的用例列表、耗时图和执行时间线。可以跨套件筛选用例，查看失败原因、脱敏日志和截图；展开「测试范围」可查看套件状态和范围外用例。关闭 IDE 后运行器继续执行，报告保留在该目录。
