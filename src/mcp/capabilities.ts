@@ -100,7 +100,16 @@ export const capabilityRoutes = [
   {
     id: 'http',
     title: 'HTTP 请求排查与 API Mock',
-    requests: ['接口报错', '查请求响应', '空数据', '接口失败', '余额不足', '资产数据', 'API Mock'],
+    requests: [
+      '接口报错',
+      '读取 API 请求和响应正文',
+      '查看现有 Mock 和实际命中',
+      '空数据',
+      '接口失败',
+      '余额不足',
+      '资产数据',
+      'API Mock',
+    ],
     tools: [
       'get_network_status',
       'get_requests',
@@ -115,7 +124,7 @@ export const capabilityRoutes = [
     prompt: 'http_mock',
     topics: ['http'],
     workflow:
-      '日常 Chrome 的本机同源 HTTP Mock 见 overview.localBrowserMock 或 http.localBrowserMock，不使用 MCP target。其他场景先从 list_sessions.runtimeTargets 选择运行目标，网络工具可传 target:{runtimeId,generation}；多连接目标必须显式选择，HTTP 查询失败不回退另一库。VM 与代理的历史、采集和 Mock 分别路由。查 HTTP 详情需先 get_requests 再 get_request；清理当前目标历史须 clear_network_history 并传 confirm:true。只查请求无需开启 Mock。需要模拟时按实际接口契约增量编辑 files.scenes，请求体条件见 http.fields.bodyJson/bodyRegex，reload_rules 后激活所需场景；检查相关 Dio 接入，以本轮新请求、规则命中与页面验证，不能从 applied 推断命中。',
+      '先从 list_sessions.runtimeTargets 固定当前目标。get_requests 列 API，mocked:true 或 ruleId 可筛选实际命中，再用 get_request 读原始/生效请求头、响应头和正文。get_network_status 看采集及分域应用状态，list_scenes 和 files.scenes 查已配置的 Mock。只读查询无需开启 Mock；需要模拟时增量编辑目标 Scene，reload_rules 后激活，记录基线并用本轮记录和 UI 验证。日常 Chrome 本机同源 Mock 见 overview.localBrowserMock。',
   },
   {
     id: 'ws',
@@ -123,6 +132,8 @@ export const capabilityRoutes = [
     requests: [
       '查 WS 消息',
       '查看所有 WS 推送正文',
+      '查断开或关闭后的 WS 历史',
+      '查 WS Mock 实际命中',
       '清理当前网络历史',
       '模拟推送',
       '订单状态变化',
@@ -130,11 +141,20 @@ export const capabilityRoutes = [
       '向服务端发送',
       'WebSocket Mock',
     ],
-    tools: ['get_ws_connections', 'get_ws_messages', 'inject_ws_message', 'send_ws_message'],
+    tools: [
+      'get_ws_connections',
+      'get_ws_messages',
+      'get_ws_message',
+      'clear_network_history',
+      'get_network_status',
+      'list_scenes',
+      'inject_ws_message',
+      'send_ws_message',
+    ],
     prompt: 'websocket_mock',
     topics: ['ws'],
     workflow:
-      '从 list_sessions.runtimeTargets 选择 Flutter 目标并固定 target:{runtimeId,generation}；代理 WS 不支持，不切换 VM 重试。确认准确业务连接及 WS 采集。查阅目标下所有服务端推送时省略 connectionId、设置 direction=inbound/includeBodies:true 并按 total/limit/offset 遍历所有页，读取 original/effective；清理须调用 clear_network_history 并明确确认。inject_ws_message 向 App 注入模拟服务端消息，send_ws_message 经 App 当前真实连接向服务端发送；text 与 topic/data 二选一，仅收发无需激活场景。规则替换/丢弃按场景配置，以本轮消息和业务结果验证。',
+      'Flutter 或托管浏览器在线时固定 target，读本地历史时用 history:flutter 或 history:browser，无需启动 App 或 Context。get_ws_messages 按 direction、outcome 或 ruleId 分页；用 includeBodies:true 批量读正文，或 get_ws_message 读单条原始/生效消息。通过 get_network_status、list_scenes 和 files.scenes 查配置，用本轮消息与 UI 验证命中。仅在任务需要时对准确在线连接 inject_ws_message 模拟推送或 send_ws_message 真实发送。',
   },
   {
     id: 'ui',

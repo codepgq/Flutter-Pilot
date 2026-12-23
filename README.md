@@ -1,5 +1,7 @@
 # Flutter Pilot
 
+**0.0.59 · WebSocket 本地历史与 MCP 网络排查**　托管 Chromium 开启 WS 采集后会按工作区保存消息，可在页面关闭后通过 MCP 查阅原文、Mock 后正文和命中规则。HTTP 历史也可按 Mock 命中筛选。[网络排查步骤](docs/mcp.md#读取网络正文和-mock-命中)
+
 **0.0.58 · Flutter 业务测试支持两种方式**　日常流程和逻辑回归用 [Mock Scene](resources/testing/docs/example/tests/cases/help_mocked.json)（默认 `mock_scene`），上线前验证真实链路用 [Real API](resources/testing/docs/example/help-real.json)（`real_api`）。宿主按用例选择，复用同一套操作。需要手工登录时设置 `requiresLogin: true`，登录后点击继续或通知 Agent。[宿主手册](resources/testing/docs/README.md#flutter-业务测试怎么选) · [运行与登录](docs/testing.md#真实-api-与人工登录)
 
 **0.0.57 · 侧栏刷新**　点击项目名右侧的刷新图标即可重读场景、测试和套件。
@@ -26,7 +28,7 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 - 当前仓库文档索引：[docs/README.md](docs/README.md)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.58`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。侧栏项目名右侧的刷新图标和工作台「刷新全部」均可重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.55` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.59`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。侧栏项目名右侧的刷新图标和工作台「刷新全部」均可重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.55` 对应的源码。
 
 调试时如果 Flutter 快照或截图失败，Agent 可通过 `list_sessions` 的 `recentIssues` 回看异常，继续核对网络等独立项目。MCP 独立批次默认在可恢复错误且清理完成后继续下一例。[查看调试策略](docs/mcp.md)。
 
@@ -103,8 +105,8 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.58.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.58.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.59.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.59.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -119,7 +121,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.58.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.59.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 
@@ -298,6 +300,8 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 | 场景                   | 推荐顺序                                                                                                                                |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | 首次使用               | `get_usage_guide` / MCP Prompt → `list_sessions`，明确项目、运行目标及当前代次。                                                        |
+| 读取 API / WS 正文     | `get_requests` → `get_request`，或 `get_ws_messages` → `get_ws_message`。可按 HTTP `mocked`、WS `outcome` 或规则 ID 筛选。              |
+| 查已保存的 WS          | `history:"flutter"` 或 `history:"browser"` 可读取 IDE 私有历史，App 或托管 Chromium Context 关闭后仍可查询。                            |
 | Mock 和网络            | `list_scenes` → `activate_scene` → `get_network_status` → 触发一次 → 查 `get_requests` / `get_ws_messages`。修改文件后 `reload_rules`。 |
 | 已保存的 UI 操作与测试 | `list_scene_actions` → `run_scene_action` → `get_scene_action_run`；已有 VM / Web 目标的测试走 `run_test` → `get_test_run`。            |
 | 独立 Flutter 批次      | `list_debug_tests` → `run_debug_suite` → `get_debug_batch`；用 `cancel_debug_batch` 请求取消。关 IDE 时用 CLI 或测试中心。              |

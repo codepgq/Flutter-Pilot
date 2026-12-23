@@ -196,6 +196,8 @@ describe('project-local identity and configuration', () => {
       'enter_text',
     ]);
     for (const item of examples) parseTool(item.tool, item.arguments);
+    for (const item of await json(join(sample, 'network-inspection.json')))
+      expect(parseTool(item.tool, item.arguments)).toEqual(item.arguments);
     const snippets = [...guide.matchAll(/```json\n([\s\S]*?)\n```/g)].map((match) => JSON.parse(match[1]));
     const mapping = snippets.find((item) => item.file);
     const minimal = snippets.find((item) => item.testVersion);

@@ -9,10 +9,19 @@ export interface WsHistorySettings {
   maxRecords: number;
   maxBodyBytes?: number;
 }
+export interface WsHistoryScope {
+  runtimeId: string;
+  generation: number;
+}
+export const browserWsHistoryFile = 'browser-ws-history.sqlite3';
+const browserHistoryBytes = 32 * 1024 * 1024;
 const sqlText = (value: string) => `CAST(X'${Buffer.from(value, 'utf8').toString('hex')}' AS TEXT)`;
 function number(value: number): string {
   if (!Number.isFinite(value)) throw new Error('WS 历史数值无效');
   return String(value);
+}
+function targetPredicate(target: WsHistoryScope) {
+  return `json_extract(payload,'$.runtimeId')=${sqlText(target.runtimeId)} AND json_extract(payload,'$.generation')=${number(target.generation)}`;
 }
 function summary(value: WsMessage): WsMessageSummary {
   const { original, effective, ...metadata } = value;
@@ -30,6 +39,7 @@ export class WsHistoryStore {
   constructor(
     readonly folder: string,
     settings: WsHistorySettings,
+    filename: 'ws-history.sqlite3' | typeof browserWsHistoryFile = 'ws-history.sqlite3',
   ) {
     if (
       !Number.isInteger(settings.retentionDays) ||
@@ -44,7 +54,7 @@ export class WsHistoryStore {
           settings.maxBodyBytes > 10 * 1024 * 1024))
     )
       throw new Error('WS 历史保留配置无效');
-    this.file = join(folder, 'ws-history.sqlite3');
+    this.file = join(folder, filename);
     this.settings = { ...settings, maxBodyBytes: Math.min(settings.maxBodyBytes ?? 1024 * 1024, 256 * 1024) };
   }
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -120,11 +130,21 @@ export class WsHistoryStore {
     });
     return this.initializing;
   }
+  private cutoff() {
+    return number(Date.now() - this.settings.retentionDays * 86400000);
+  }
   private pruneSql(): string {
-    const cutoff = Date.now() - this.settings.retentionDays * 86400000;
-    return `DELETE FROM ws_messages WHERE timestamp<${number(cutoff)};
+    const cutoff = this.cutoff();
+    return `DELETE FROM ws_messages WHERE timestamp<${cutoff};
       DELETE FROM ws_messages WHERE id IN (SELECT id FROM ws_messages ORDER BY timestamp DESC,id DESC LIMIT -1 OFFSET ${this.settings.maxRecords});
-      DELETE FROM ws_connections WHERE updated<${number(cutoff)} AND json_extract(payload,'$.status')!='open';
+      ${
+        this.file.endsWith(browserWsHistoryFile)
+          ? `DELETE FROM ws_messages WHERE id IN (
+        SELECT id FROM (SELECT id, sum(length(CAST(payload AS BLOB))) OVER (ORDER BY timestamp DESC,id DESC) AS bytes FROM ws_messages)
+        WHERE bytes>${browserHistoryBytes});`
+          : ''
+      }
+      DELETE FROM ws_connections WHERE updated<${cutoff} AND json_extract(payload,'$.status')!='open';
       DELETE FROM ws_connections WHERE id IN (SELECT id FROM ws_connections WHERE json_extract(payload,'$.status')!='open' ORDER BY updated DESC,id DESC LIMIT -1 OFFSET ${this.settings.maxRecords});`;
   }
   async putConnection(connection: WsConnection): Promise<void> {
@@ -150,18 +170,19 @@ export class WsHistoryStore {
       }
     }
     if (Buffer.byteLength(JSON.stringify(copy)) > 64 * 1024) throw new Error('WS 连接元数据超过上限');
-    await this.init();
-    await this.enqueue(async () => {
-      await this
-        .sql(`INSERT INTO ws_connections(id,opened,updated,payload) VALUES(${sqlText(copy.id)},${number(copy.openedAt)},${number(copy.closedAt ?? copy.openedAt)},${sqlText(JSON.stringify(copy))})
-        ON CONFLICT(id) DO UPDATE SET updated=excluded.updated,payload=excluded.payload; ${this.pruneSql()}`);
-    });
+    await this.write(this.connectionSql(copy, copy.closedAt ?? copy.openedAt));
   }
-  async connections(): Promise<WsConnection[]> {
+  private connectionSql(connection: WsConnection, updated: number) {
+    return `INSERT INTO ws_connections(id,opened,updated,payload) VALUES(${sqlText(connection.id)},${number(connection.openedAt)},${number(updated)},${sqlText(JSON.stringify(connection))})
+      ON CONFLICT(id) DO UPDATE SET updated=excluded.updated,payload=excluded.payload;`;
+  }
+  async connections(target?: WsHistoryScope, limit = 256, offset = 0): Promise<WsConnection[]> {
     await this.init();
     return this.enqueue(async () => {
       const rows = await this.sql<{ payload: string }>(
-        `SELECT payload FROM ws_connections ORDER BY opened DESC,id DESC LIMIT 256;`,
+        `SELECT payload FROM ws_connections WHERE (updated>=${this.cutoff()} OR json_extract(payload,'$.status')='open')
+         ${target ? `AND ${targetPredicate(target)}` : ''}
+         ORDER BY opened DESC,id DESC LIMIT ${number(limit)} OFFSET ${number(offset)};`,
       );
       return rows.map((row) => JSON.parse(row.payload) as WsConnection);
     });
@@ -193,32 +214,49 @@ export class WsHistoryStore {
     return copy;
   }
   async putMessage(message: WsMessage): Promise<void> {
+    await this.write(this.messageSql(message));
+  }
+  private messageSql(message: WsMessage) {
     const copy = this.bounded(message);
+    return `INSERT OR IGNORE INTO ws_messages(id,connection_id,timestamp,direction,original,effective,summary,payload) VALUES(${sqlText(copy.id)},${sqlText(copy.connectionId)},${number(copy.timestamp)},${sqlText(copy.direction)},${sqlText(copy.original)},${copy.effective === undefined ? 'NULL' : sqlText(copy.effective)},${sqlText(JSON.stringify(summary(copy)))},${sqlText(JSON.stringify(copy))});`;
+  }
+  async putObservations(records: { message: WsMessage; connection: WsConnection }[]) {
+    const latest = new Map<string, (typeof records)[number]>();
+    for (const record of records) latest.set(record.connection.id, record);
+    await this.write(
+      [...latest.values()]
+        .map(({ connection, message }) => this.connectionSql(connection, message.timestamp))
+        .concat(records.map(({ message }) => this.messageSql(message)))
+        .join('\n'),
+    );
+  }
+  private async write(statements: string) {
     await this.init();
     await this.enqueue(async () => {
-      await this.sql(
-        `INSERT OR IGNORE INTO ws_messages(id,connection_id,timestamp,direction,original,effective,summary,payload) VALUES(${sqlText(copy.id)},${sqlText(copy.connectionId)},${number(copy.timestamp)},${sqlText(copy.direction)},${sqlText(copy.original)},${copy.effective === undefined ? 'NULL' : sqlText(copy.effective)},${sqlText(JSON.stringify(summary(copy)))},${sqlText(JSON.stringify(copy))}); ${this.pruneSql()}`,
-      );
+      await this.sql(`BEGIN IMMEDIATE; ${statements} ${this.pruneSql()} COMMIT;`);
     });
   }
-  async get(id: string): Promise<WsMessage> {
+  async get(id: string, target?: WsHistoryScope): Promise<WsMessage> {
     await this.init();
     return this.enqueue(async () => {
       const rows = await this.sql<{ payload: string }>(
-        `SELECT payload FROM ws_messages WHERE id=${sqlText(id)};`,
+        `SELECT payload FROM ws_messages WHERE id=${sqlText(id)} AND timestamp>=${this.cutoff()}${target ? ` AND ${targetPredicate(target)}` : ''};`,
       );
       if (!rows[0]) throw new Error('WS 消息不存在或已被清理');
       return JSON.parse(rows[0].payload) as WsMessage;
     });
   }
-  async list(query: WsMessageQuery = {}): Promise<WsMessageResult> {
+  async list(query: WsMessageQuery = {}, target?: WsHistoryScope): Promise<WsMessageResult> {
     await this.init();
     const predicates: string[] = [];
+    if (target) predicates.push(targetPredicate(target));
     if (query.connectionId) predicates.push(`connection_id=${sqlText(query.connectionId)}`);
     if (query.direction) {
       if (!['inbound', 'outbound'].includes(query.direction)) throw new Error('WS 消息方向无效');
       predicates.push(`direction=${sqlText(query.direction)}`);
     }
+    if (query.outcome) predicates.push(`json_extract(payload,'$.outcome')=${sqlText(query.outcome)}`);
+    if (query.ruleId) predicates.push(`json_extract(payload,'$.ruleId')=${sqlText(query.ruleId)}`);
     if (query.search) {
       if (query.search.length > 16384) throw new Error('WS 搜索内容过长');
       const escaped = sqlText(`%${query.search.replace(/[\\%_]/g, '\\$&')}%`);
@@ -228,13 +266,22 @@ export class WsHistoryStore {
     const limit = Number.isFinite(query.limit) ? Math.max(1, Math.min(200, Math.trunc(query.limit!))) : 50;
     const offset = Number.isFinite(query.offset) ? Math.max(0, Math.trunc(query.offset!)) : 0;
     return this.enqueue(async () => {
-      await this.sql(this.pruneSql());
+      const row = query.includeBodies
+        ? `json_set(payload,'$.preview',json_extract(summary,'$.preview'))`
+        : 'summary';
       const rows = await this.sql<{ result: string }>(
-        `SELECT json_object('total',(SELECT count(*) FROM ws_messages${where}),'items',json((SELECT coalesce(json_group_array(json(summary)),'[]') FROM (SELECT summary FROM ws_messages${where} ORDER BY timestamp DESC,id DESC LIMIT ${limit} OFFSET ${offset})))) AS result;`,
+        `${this.pruneSql()}
+        SELECT json_object('total',(SELECT count(*) FROM ws_messages${where}),'items',json((SELECT coalesce(json_group_array(json(record)),'[]') FROM (SELECT ${row} AS record FROM ws_messages${where} ORDER BY timestamp DESC,id DESC LIMIT ${limit} OFFSET ${offset})))) AS result;`,
       );
       if (!rows[0]) throw new Error('SQLite 未返回查询结果。');
       return JSON.parse(rows[0].result) as WsMessageResult;
     });
+  }
+  async clearTarget(target: WsHistoryScope, through?: number) {
+    const predicate = targetPredicate(target);
+    await this
+      .write(`DELETE FROM ws_messages WHERE ${predicate}${through === undefined ? '' : ` AND timestamp<=${number(through)}`};
+      DELETE FROM ws_connections WHERE ${predicate}${through === undefined ? '' : ` AND updated<=${number(through)}`};`);
   }
   async clear(connectionId?: string): Promise<void> {
     await this.init();

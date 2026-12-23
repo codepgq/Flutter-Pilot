@@ -18,30 +18,30 @@ const templates = {
       '先 list_sessions 查看 runtimeTargets；网络工具可传 target:{runtimeId,generation}，多个连接目标必须明确选择。VM 与代理历史、采集和 Mock 分别路由，同目标工作台与 MCP 一致，查询失败不回退其他库。',
       '根据任务确定请求 method、host、path、预期响应和触发方式；先用 get_network_status 查看 files.scenes、采集与 Dio Mock 状态，必要时查询已有请求确认接口，不能猜测业务字段。',
       '任务包含多种状态时，按实际业务协议列出本次需要的场景，例如下单成功、业务失败、余额不足或不同资产信息；区分 HTTP 错误与 HTTP 200 中的业务失败码，逐个切换场景并验证，不同时启用互相冲突的规则。',
-      '使用 Agent 文件工具读取 files.scenes，在目标场景的 httpRules 中按 ID 增量修改或追加规则，保留其他场景和规则。核对匹配范围、priority 与 enabled；JSON 正文序列化为字符串，避免空 match 意外匹配全部请求。',
+      '用 list_scenes 查看已有场景与激活情况，按 files.scenes 根清单找到该 Scene 的 scene.json、http 规则文件和 bodies/。只读任务到此可查看完整配置；需要调整时按规则 ID 增量修改。',
       '用 match.bodyJson 完全匹配原始 JSON 的顶层字段，用 match.bodyRegex 对字符串字段做整值正则匹配。组合条件须全部命中。Web 托管、Flutter Dio 和 HTTP 代理共用规则。使用测试凭证，为错误密码明确配置低优先级失败响应。',
       '保存后调用 reload_rules，检查 loaded 和 status.scene.runtime.http。校验失败时修正规则；pending 表示仍待应用，不能据此宣称 Mock 已生效。',
       '调用 list_scenes 取得目标 sceneId，再 activate_scene；它统一开启场景所需采集和 Mock。检查 runtime.http、attachedDioInstances 及 coverageMessage，确认本流程所需客户端接入，不要求无关 WS 就绪；以新记录验证实际覆盖。',
       '需要修改API后从应用入口展示新状态时，读取workflow指南并调用hot_restart；它重置内存并重跑入口，不会代替reload_rules。检查返回的network和新请求，启动首请求可能早于重新注入，必要时待Mock已接入再按Key触发。仅源码变更且需保留页面状态时使用hot_reload。',
       '记录触发前的请求 ID 或时间作为基线；需要界面操作时先读取 ui 指南，再按真实 Key 触发一次任务要求的请求，不重放未知业务请求。',
-      '通过 get_requests 筛选本次新记录，再用 get_request 检查 mocked、requestRuleId/responseRuleId、实际请求和响应；按任务核对状态码、正文及页面表现。未命中时检查匹配范围、优先级、开关和 Dio 接入，不把旧记录当作本次证据。',
+      '通过 get_requests 筛选本次新记录，可传 mocked:true 或 ruleId，再用 get_request 查原始与生效请求、响应正文及命中 ID。排查漏 Mock 时去掉命中过滤，按基线检查真实请求和最终 UI。',
       '登录后继续检查目录、资产和后台初始化请求，漏 Mock 的测试 token 可能导致真实 401、刷新循环或 429；补齐已确认的接口契约。若某能力有意 Mock 503 退避，明确范围，不能把它当作业务成功。',
     ],
   },
   websocket_mock: {
-    description: '模拟 WS 业务事件：替换/丢弃消息、向 App 注入推送或通过真实连接发送 topic/data。',
+    description: '读本地 WS 正文与 Mock 命中，替换/丢弃消息、向 App 注入推送或经真实连接发送。',
     topics: ['ws'],
     steps: [
-      '托管 Web 使用 list_browser_pages 固定 Context，连接创建前已安装路由；get_ws_connections/get_ws_messages 与 get_browser_ws_message 读取原始/有效消息。send/inject 传准确 Context target 和 connectionId，不能猜同 URL 连接。HMR 排除，二进制/超限不编辑，关闭采集暂停 Mock；默认验证 WSS TLS，开发 CA 只可显式信任临时 Profile。以下 VM 注入步骤仅用于 Flutter。',
+      '只读历史先 list_sessions，再以 history:flutter 或 history:browser 调用 get_ws_connections/get_ws_messages。可用 includeBodies:true，或用 get_ws_message 读返回 ID。无需启动 App、创建 Context 或激活 Mock。托管 Web 在线操作先固定 Context，HMR 排除，二进制/超限只读，默认验证 WSS TLS。',
       '先从 list_sessions.runtimeTargets 选择 Flutter 运行目标并在网络调用传 target:{runtimeId,generation}；代理不支持 WS，不切换到 VM 重试。目标失效或断开先重新发现并核对业务结果，不自动重放。',
       '先用 get_network_status 获取 files.scenes 和 WS 状态，再调用 get_ws_connections 确认业务连接、URL 和方向。业务 WebSocket 与 Dart VM 调试连接不同；没有连接时先完成任务需要的正常业务导航。',
       '确定本次是规则 Mock、向 App 注入模拟服务端事件，还是通过 App 的真实连接发送给服务端；按已知业务协议确定 topic 和 data，例如订单状态变化或资产更新，不凭示例猜测字段。',
-      '需要规则 Mock 时，使用 Agent 文件工具增量编辑 files.scenes 中目标场景的 wsRules，保留其他场景和规则；按明确 URL、inbound/outbound 和 contains 缩小匹配范围。replace 为整条文本替换，JSON 必须序列化；drop 为丢弃，二进制消息只读。仅注入或发送消息时无需创建规则或激活场景，只需 WS 采集接入。',
+      '通过 list_scenes 和 files.scenes 查看已有 Mock；目标 Scene 的 scene.json 指向 ws 规则和 bodies/。需要调整时增量修改并按明确 URL、方向和消息匹配范围。replace 替换全文，drop 丢弃。仅注入或发送只需 WS 采集已接入。',
       '修改规则后调用 reload_rules，检查 loaded 和 status.scene.runtime.ws；显式调用 set_capture_enabled(domain=ws, enabled=true)，再次检查目标连接的 capture、status 与 URL。URL 无法关联时不能使用 URL 匹配规则，但可选择已准确识别的连接发送或注入；不猜 URL，不把 connectionId 临时规则写入持久文件。',
       '需要场景规则 Mock 时调用 activate_scene(sessionId, sceneId) 统一启用该场景涉及的 HTTP/WS Mock；只查询消息或仅注入、发送消息时无需激活场景。',
       '记录消息 ID 或时间基线；使用 inject_ws_message 向 App 注入模拟服务端消息，或用 send_ws_message 经当前准确连接发往服务端。两者需要 WS 采集已接入，不新建连接；传 text 或 topic/data 二选一，topic/data 会序列化为 {topic,data}，自定义信封或 Socket.IO 等协议应按实际格式传 text。',
       'send_ws_message 走当前 outbound 规则，可能被替换或丢弃；发送工具返回成功不代表服务端业务处理成功，需要查询消息结果和任务要求的响应。规则 Mock 则通过正常业务操作触发或有界等待事件；采集前消息无法补抓。',
-      '调用 get_ws_messages，按 connectionId、方向和 includeBodies=true 检查新消息的 original/effective、outcome 与 ruleId，并核对页面变化。连接重建后重新查询连接 ID；未收到事件或未命中时明确说明，不能把规则加载成功当作消息验证成功。',
+      '调用 get_ws_messages，用 connectionId、direction、outcome 或 ruleId 筛选本轮消息，核对 original/effective 和 UI。replaced/dropped 表示规则处置，synthetic 表示注入。排查漏规则时去掉命中过滤，同时核对未变更的 original。',
     ],
   },
   flutter_ui: {
@@ -143,7 +143,7 @@ export const toolPromptPlans = {
   get_requests: {
     topics: ['http'],
     steps: [
-      '调用 get_requests 按 method/host/path/search 过滤并使用 limit/offset 分页，触发前保存时间或 ID 基线。按基线筛选新记录，get_request 查看正文和命中；汇总唯一接口/状态，避免反复输出整段重试日志，不能改写记录事实。',
+      '调用 get_requests 按 method/host/path/search 分页，mocked:true 或 ruleId 筛选实际 Mock。触发前保存时间或 ID 基线，按基线查新记录，再用 get_request 读正文；排查漏 Mock 时去掉命中过滤。',
     ],
   },
   get_request: {
@@ -155,20 +155,27 @@ export const toolPromptPlans = {
   clear_network_history: {
     topics: ['http', 'ws'],
     steps: [
-      '先确认用户明确要求清理，并从 list_sessions 选择当前项目/worktree 的准确 target；该工具不可恢复，只允许清理当前网络目标。按需求选 domain=http、ws 或 all，必须传 confirm:true。',
+      '按用户明确指定的项目和 target 清理，必须传 confirm:true。当前目标可选 domain=http、ws 或 all。已关闭的浏览器 Context 使用 history:browser、domain:ws，target 取对应历史记录的 runtimeId/generation。',
       'HTTP 代理不支持 ws/all；不支持时工具应在任何删除前拒绝。根据返回的 cleared/errors 逐域报告结果；部分失败时不得声称全部完成。成功清理保留 API 目录、Mock 规则、Scene、项目配置、在线 WS 连接与其他目标历史。',
     ],
   },
   get_ws_connections: {
     topics: ['ws'],
     steps: [
-      '调用 get_ws_connections 选择当前业务连接，检查 URL、status=open 和 capture=attached。不是 VM 调试连接；未知 URL 不能猜，重启或连接重建后重新取 connectionId。',
+      '用 get_ws_connections 查询业务连接。执行收发前检查在线且 capture=attached，连接重建后重新取 ID。只想查已保存连接时传 history:flutter 或 history:browser，浏览器可按旧 target 和 limit/offset 查阅。',
     ],
   },
   get_ws_messages: {
     topics: ['ws'],
     steps: [
+      '查项目已保存正文可显式传 history:flutter（省略 target）或 history:browser（可传历史 target）。按 outcome 或 ruleId 筛实际命中；单条用 get_ws_message。',
       '先调用 get_ws_connections 确认当前目标的业务连接。若任务要求读取目标下全部服务端推送，调用 get_ws_messages 时省略 connectionId、设置 direction=inbound 与 includeBodies:true，并按 total/limit/offset 遍历所有页；若只查特定连接再传准确 connectionId。逐条读取 original/effective、encoding、bytes、truncated、outcome 和 ruleId。超大/二进制/被截断消息要如实标记，采集前消息不可补抓。需要清理当前目标时仅用 clear_network_history，明确选择 http/ws/all 并传 confirm:true；不得声称能清理其他项目。',
+    ],
+  },
+  get_ws_message: {
+    topics: ['ws'],
+    steps: [
+      '沿用 get_ws_messages 的 sessionId、target 或 history，用列表返回的 id 阅读 original/effective、encoding、bytes、truncated、outcome 和 ruleId。history:flutter 省略 target；history:browser 可用已关闭 Context 的身份。只读查询不触发应用。',
     ],
   },
   inject_ws_message: {
@@ -228,6 +235,7 @@ const networkTargetTools = new Set([
   'clear_network_history',
   'get_ws_connections',
   'get_ws_messages',
+  'get_ws_message',
   'inject_ws_message',
   'send_ws_message',
   'reload_rules',

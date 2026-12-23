@@ -225,7 +225,11 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
     for (const id of c.states.keys()) if (!live.has(id)) c.states.delete(id);
     return { capture: c.capture, mock: c.mock };
   }
-  if (method === 'ws.connections') return c.sockets.list();
+  if (method === 'ws.connections') {
+    const rows = c.sockets.list();
+    const offset = args.query?.offset ?? 0;
+    return rows.slice(offset, args.query?.limit === undefined ? undefined : offset + args.query.limit);
+  }
   if (method === 'ws.messages') return c.sockets.history(args.query);
   if (method === 'ws.clear') return c.sockets.clearHistory();
   if (method === 'ws.message') return c.sockets.get(args.id);

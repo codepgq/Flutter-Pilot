@@ -15,8 +15,8 @@ Web 和 Flutter 项目按以下优先级选择工具。只执行当前验收和�
 
 例如防重复提交，Widget Test 验证首次点击后按钮禁用、连续点击只触发一次回调，失败后按钮恢复。若还需验证跨页提交结果，E2E 跑一条代表性路径，核对请求次数和返回列表后的记录数。仅验证按钮行为时，Widget Test 即可。
 
-- **网络排查与 API Mock** 在触发前记录基线，用 `get_network_status`、`get_requests`、`get_request` 核对本轮请求与响应。只排查时保持环境原样。需要构造状态时用 `list_scenes` 复用规则，按项目约定修改规则后用 `reload_rules`，再用 `activate_scene` 激活。核对新增请求、规则实际命中和 UI 结果。
-- **WebSocket Mock** 用 `get_ws_connections` 和 `get_ws_messages` 确认业务连接及消息基线。用 `inject_ws_message` 模拟入站事件，或按场景规则替换、丢弃消息。核对本轮实际消息与业务状态变化。禁止用向真实服务端发消息的 `send_ws_message` 代替本地注入。
+- **网络排查与 API Mock** 在触发前记录基线，用 `get_network_status`、`get_requests`、`get_request` 核对本轮原始与生效请求和响应。用 mocked 或 ruleId 筛 HTTP 命中，通过 list_scenes 和 files.scenes 查看已有规则。只排查时保持环境原样。需要构造状态时用 `list_scenes` 复用规则，按项目约定修改规则后用 `reload_rules`，再用 `activate_scene` 激活。核对新增请求、规则实际命中和 UI 结果。
+- **WebSocket Mock** 用 `get_ws_connections` 和 `get_ws_messages` 确认业务连接及消息基线，按 outcome 或 ruleId 筛命中，用 `get_ws_message` 读原始和生效正文。已断开时用 history:flutter 或 history:browser 读本地记录。用 `inject_ws_message` 模拟入站事件，或按场景规则替换、丢弃消息。核对本轮实际消息与业务状态变化。禁止用向真实服务端发消息的 `send_ws_message` 代替本地注入。
 - **实时验证与截图** 修改代码后按需用 `hot_reload` 保留状态或 `hot_restart` 重跑入口，Web 使用项目热更新或 `reload_browser_page`。确认新代码生效并重新验证相关状态。普通 UI 前后图及 Figma 对应的实现图优先用 `take_screenshot`，按目标选 `source=flutter` 或 `source=web`。沿用截图规范与 Figma 逐项对照，设计图仍由原设计流程采集。
 - **元素定位** Flutter 改动涉及交互时，在验证途经的关键状态优先用 `inspect_key_issues` 检查已挂载控件，聚焦改动范围。复用已有动作中的唯一匹配和结果断言，有歧义时用 `find_widget` 核实。Web 使用 `source=web` 和 `role`／`name` 或 `testId`。列表重排后仍应命中同一业务对象。诊断无告警不能替代操作断言。
 

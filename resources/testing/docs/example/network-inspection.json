@@ -1,0 +1,59 @@
+[
+  { "tool": "list_sessions", "arguments": {} },
+  {
+    "tool": "get_network_status",
+    "arguments": {
+      "sessionId": "session-id",
+      "target": { "runtimeId": "flutter-runtime-id", "generation": 1 }
+    }
+  },
+  {
+    "tool": "list_scenes",
+    "arguments": {
+      "sessionId": "session-id",
+      "target": { "runtimeId": "flutter-runtime-id", "generation": 1 }
+    }
+  },
+  {
+    "tool": "get_requests",
+    "arguments": {
+      "sessionId": "session-id",
+      "target": { "runtimeId": "flutter-runtime-id", "generation": 1 },
+      "path": "/v1/help",
+      "mocked": true,
+      "limit": 10
+    }
+  },
+  {
+    "tool": "get_request",
+    "arguments": {
+      "sessionId": "session-id",
+      "target": { "runtimeId": "flutter-runtime-id", "generation": 1 },
+      "id": "request-id-from-list"
+    }
+  },
+  {
+    "tool": "get_ws_messages",
+    "arguments": {
+      "sessionId": "session-id",
+      "history": "flutter",
+      "direction": "inbound",
+      "includeBodies": true,
+      "limit": 5
+    }
+  },
+  {
+    "tool": "get_ws_messages",
+    "arguments": {
+      "sessionId": "session-id",
+      "history": "browser",
+      "outcome": "replaced",
+      "ruleId": "help-updated",
+      "limit": 10
+    }
+  },
+  {
+    "tool": "get_ws_message",
+    "arguments": { "sessionId": "session-id", "history": "browser", "id": "message-id-from-list" }
+  }
+]

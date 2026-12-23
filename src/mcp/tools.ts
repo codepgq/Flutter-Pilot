@@ -20,6 +20,9 @@ const page = {
   limit: z.number().int().min(1).max(100).optional(),
   offset: z.number().int().min(0).max(1000000).optional(),
 };
+const wsHistory = { ...networkSession, history: z.enum(['flutter', 'browser']).optional() };
+const validWsHistory = (args: { history?: string; target?: unknown }) =>
+  args.history !== 'flutter' || !args.target;
 const wsMessage = z
   .object({
     ...networkSession,
@@ -106,7 +109,7 @@ export const mcpTools = {
   },
   get_requests: {
     description:
-      '分页查询指定运行目标已采集 HTTP 请求摘要；VM、代理或浏览器读取各自历史，与同目标工作台一致。使用返回的 id 调用 get_request 可读取可用的原始/生效请求响应完整详情。多连接目标须传 target:{runtimeId,generation}；查询失败不回退另一来源。',
+      '分页查询指定运行目标已采集 HTTP 请求摘要；可用 mocked:true 筛选实际 Mock 记录，也可按 ruleId 查命中的规则。用返回的 id 调用 get_request 读取原始/生效请求与响应正文。VM、代理、托管浏览器分别读取同目标工作台的历史；多连接目标须传 target:{runtimeId,generation}。',
     schema: z
       .object({
         ...networkSession,
@@ -115,6 +118,8 @@ export const mcpTools = {
         method: z.string().max(20).optional(),
         host: z.string().max(512).optional(),
         path: z.string().max(2000).optional(),
+        mocked: z.boolean().optional(),
+        ruleId: z.string().min(1).max(512).optional(),
       })
       .strict(),
   },
@@ -125,29 +130,48 @@ export const mcpTools = {
   },
   clear_network_history: {
     description:
-      '清理当前 sessionId 和可选 target 对应项目/worktree 的网络历史；domain 选择 http、ws 或 all，必须显式传 confirm:true。仅清理 HTTP 请求历史及 WS 消息/已关闭连接历史，不关闭在线连接、不清 API 目录统计、规则、Scene、项目配置或其他项目；HTTP 代理不支持 ws/all。此操作不可恢复。',
+      '清理当前项目/worktree 内指定目标的历史，须 confirm:true。当前目标用 domain:http/ws/all。已关闭的浏览器 Context 用 history:browser、domain:ws 和历史记录返回的 target。保留在线连接、API 目录统计、规则、Scene 和项目配置；代理仅支持 HTTP。',
     schema: z
-      .object({ ...networkSession, domain: z.enum(['http', 'ws', 'all']), confirm: z.literal(true) })
-      .strict(),
+      .strictObject({
+        ...networkSession,
+        history: z.literal('browser').optional(),
+        domain: z.enum(['http', 'ws', 'all']),
+        confirm: z.literal(true),
+      })
+      .refine(
+        (args) => !args.history || (args.domain === 'ws' && !!args.target),
+        '清理浏览器归档需要 domain:ws 和准确的历史 target。',
+      ),
   },
   get_ws_connections: {
     description:
-      '查询指定 Flutter 或托管浏览器运行目标的业务 WebSocket 连接；浏览器返回 Page 身份。代理目标不支持 WS，不切换到 VM。',
-    schema: z.object(networkSession).strict(),
+      '查询 Flutter 或托管浏览器的业务 WebSocket 连接。只读查本地历史可传 history:flutter（省略 target）或 history:browser（可按历史 target 及 limit/offset 筛选，不要求 Context 在线）。浏览器返回 Page 身份，历史连接只能读取。',
+    schema: z
+      .strictObject({ ...wsHistory, ...page })
+      .refine(validWsHistory, '查 Flutter 本地历史请省略 target。'),
   },
   get_ws_messages: {
     description:
-      '分页查询指定 Flutter 或托管浏览器运行目标已采集的全部方向 WebSocket 消息；不传 connectionId 可查询该 target 下所有连接，传 includeBodies:true 返回每条消息 original/effective 正文，配合 limit/offset 遍历 total 条记录。direction=inbound 可只查所有服务端推送。检查 truncated、encoding 和 bytes 判断内容边界；采集关闭前/开启前的消息无法补查，HTTP 代理目标不支持 WS。',
+      '分页查询已采集 WS 消息，可按 direction、outcome（original/replaced/dropped/synthetic）、ruleId 或 connectionId 筛选。includeBodies:true 返回 original/effective 正文，单条详情用 get_ws_message。省略 connectionId 可跨连接；按 total/limit/offset 分页。history:flutter 或 history:browser 可读取项目私有本地历史，无需 App 或 Context 在线。',
     schema: z
-      .object({
-        ...networkSession,
+      .strictObject({
+        ...wsHistory,
         ...page,
         connectionId: z.string().max(512).optional(),
         direction: z.enum(['inbound', 'outbound']).optional(),
         search: z.string().max(1000).optional(),
         includeBodies: z.boolean().optional(),
+        outcome: z.enum(['original', 'replaced', 'dropped', 'synthetic']).optional(),
+        ruleId: z.string().min(1).max(512).optional(),
       })
-      .strict(),
+      .refine(validWsHistory, '查 Flutter 本地历史请省略 target。'),
+  },
+  get_ws_message: {
+    description:
+      '按 get_ws_messages 返回的 id 读取一条 WS 消息的 original/effective、encoding、bytes、truncated、outcome 和 ruleId。沿用列表的 target 或 history。history:flutter 省略 target；history:browser 可传历史 target。仅读取，首次采集前的消息无法补录。',
+    schema: z
+      .strictObject({ ...wsHistory, id: z.string().min(1).max(512) })
+      .refine(validWsHistory, '查 Flutter 本地历史请省略 target。'),
   },
   inject_ws_message: {
     description:

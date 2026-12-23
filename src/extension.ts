@@ -642,12 +642,18 @@ class Workbench {
     this.projectSettings = { ...project.config.settings };
     this.configuredPort = project.config.connection.configuredPort;
     this.mode = project.config.connection.mode;
+    const historySettings = {
+      retentionDays: this.config().get<number>('retentionDays', 7),
+      maxRecords: this.config().get<number>('maxRecords', 10000),
+      maxBodyBytes: this.config().get<number>('maxBodyBytes', 1048576),
+    };
     this.browser = new BrowserController({
       project: { projectId: project.projectId, workspacePath: folder.uri.fsPath },
       rulesDirectory: project.rulesDirectory,
       storage,
       resources: join(context.extensionPath, 'resources/browser'),
       workerPath: join(context.extensionPath, 'dist/browser-worker.cjs'),
+      wsHistorySettings: historySettings,
     });
     this.browser.on('changed', () => this.push());
     this.browser.on('log', (message) => this.log(message));
@@ -668,11 +674,7 @@ class Workbench {
       );
     this.vm = new VmSession(
       this.storage,
-      {
-        retentionDays: this.config().get<number>('retentionDays', 7),
-        maxRecords: this.config().get<number>('maxRecords', 10000),
-        maxBodyBytes: this.config().get<number>('maxBodyBytes', 1048576),
-      },
+      historySettings,
       join(this.context.extensionPath, 'resources', 'vm', 'interceptor.dart.txt'),
     );
     this.ui = new VmUiController(this.vm.client, {
@@ -1018,6 +1020,7 @@ class Workbench {
               : {
                   captureEnabled: this.vm.websocket.state.captureEnabled,
                   mockEnabled: this.vm.websocket.state.mockEnabled,
+                  history: { local: true, omitted: this.vm.websocket.state.omitted },
                   runtimeApplied: scenes.runtime.ws.status === 'applied',
                   rules: this.vm.websocket.state.rules.length,
                   syncError: this.vm.websocket.state.ruleSyncError,
@@ -1032,22 +1035,9 @@ class Workbench {
             throw new McpToolError('TARGET_UNSUPPORTED', 'HTTP 代理目标不支持 WS 历史清理。');
           return this.vm.websocket.store.clear();
         },
-        connections: () => this.vm.websocket.store.connections(),
-        messages: async (query) => {
-          const { includeBodies, ...filters } = query as typeof query & { includeBodies?: boolean };
-          const result = await this.vm.websocket.store.list(filters);
-          return includeBodies
-            ? {
-                ...result,
-                items: await Promise.all(
-                  result.items.map(async (item) => ({
-                    ...item,
-                    ...(await this.vm.websocket.store.get(item.id)),
-                  })),
-                ),
-              }
-            : result;
-        },
+        connections: (query) => this.vm.websocket.store.connections(undefined, query.limit, query.offset),
+        messages: (query) => this.vm.websocket.store.list(query),
+        getWsMessage: (id) => this.vm.websocket.store.get(id),
         setCapture: (domain, enabled) => scenes.setCapture(domain, enabled),
         injectWs: (connectionId, text, signal) => this.vm.websocket.push(connectionId, text, signal),
         sendWs: (connectionId, text, signal) => this.vm.websocket.send(connectionId, text, signal),
@@ -3214,6 +3204,12 @@ class Workbench {
             if (Object.hasOwn(debugTestMcpTools, tool))
               return this.executeDebugTestTool(tool, args, context.signal);
             if (tool === 'get_automation_status') return this.automation.execute(tool, args, context.signal);
+            if (args.history === 'browser') return this.browser.execute(tool, args, context.signal);
+            if (
+              args.history === 'flutter' &&
+              ['get_ws_connections', 'get_ws_messages', 'get_ws_message'].includes(tool)
+            )
+              return this.networks.vm.execute(tool, args, context.signal);
             const isNetwork = [
               'get_network_status',
               'get_requests',
@@ -3221,6 +3217,7 @@ class Workbench {
               'clear_network_history',
               'get_ws_connections',
               'get_ws_messages',
+              'get_ws_message',
               'inject_ws_message',
               'send_ws_message',
               'reload_rules',

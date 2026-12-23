@@ -71,7 +71,7 @@ Test Case v2 的 setup、主动作和 Mock 使用冻结快照。同一 Context �
 
 托管 Context 使用直接 HTTP 拦截，首次显式导航前安装；与代理 Mock 分别选择，不叠加。真实 OPTIONS/CORS/TLS 规则仍执行，Service Worker 被阻止，HTTP cache 关闭。HTTP 正文快照上限 1 MiB，历史 1000 条/32 MiB；二进制、流式及超限正文透传，不能据截断内容判定完整业务数据。
 
-WS/WSS 仅覆盖 Page 接入后的业务连接。支持文本方向匹配、优先级替换/丢弃、准确 connectionId 发送和本地 synthetic 注入。发送只表示投递，需另查业务确认；二进制及超过 256 KiB 内容只读，HMR socket 排除。消息历史 1000 条/16 MiB。
+WS/WSS 仅覆盖 Page 接入且开启采集后的业务消息。支持文本方向匹配、优先级替换/丢弃、准确 connectionId 发送和本地 synthetic 注入。发送只表示投递，需另查业务确认。二进制及超过 256 KiB 内容只读，HMR socket 排除。在线 Context 最近记录为 1000 条/16 MiB。IDE 托管浏览器同时保存项目私有 WS 历史，Context 关闭后用 `get_ws_messages` 和 `get_ws_message` 的 `history:"browser"` 查询，历史可按 Context 身份筛选。独立 Web 批次继续通过测试报告查看本轮证据。详见 [MCP 历史查询](mcp.md#读取网络正文和-mock-命中)。
 
 默认校验 TLS。测试私有 CA 可在首个 Context 显式传 `trustedCertificates` PEM；只写本轮私有 Chromium Profile，同 Worker Context 共享此明确范围，返回指纹。关闭 Worker 清理 Profile，不修改系统信任或用户浏览器。
 

@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { createWebMcpFixture } from './web-mcp-fixture.mjs';
 import { until } from './web-test-support.mjs';
-const fixture = await createWebMcpFixture();
+const fixture = await createWebMcpFixture({ wsHistory: true });
 const artifact = resolve(
   'artifacts/web-flutter-runtime/phase-07',
   new Date().toISOString().replace(/[:.]/g, '-'),
@@ -53,6 +53,8 @@ try {
     'session discovery',
     (await call('list_sessions')).sessions.some((s) => s.sessionId === fixture.sessionId),
   );
+  await call('prepare_browser');
+  const archived = [];
   for (const kind of ['html', 'react', 'vue']) {
     const context = await call('create_browser_context');
     const target = { runtimeId: context.runtimeId, generation: context.generation };
@@ -72,7 +74,7 @@ try {
       return actionRun.run.status !== 'running';
     }, 'action terminal');
     check(kind + ' Scene action completed', actionRun.run.status === 'completed');
-    const history = await call('get_requests', { target, path: '/value' });
+    const history = await call('get_requests', { target, path: '/value', mocked: true, ruleId: 'web-value' });
     const detail = await call('get_request', { target, id: history.items[0].id });
     check(
       kind + ' HTTP Mock rule and body',
@@ -101,8 +103,47 @@ try {
     );
     const image = screen.content.find((c) => c.type === 'image');
     await writeFile(join(artifact, kind + '.png'), Buffer.from(image.data, 'base64'));
+    const ws = await call('get_ws_messages', { target, outcome: 'synthetic' });
+    check(kind + ' live WS evidence', ws.total === 1);
+    const messageId = ws.items[0].id;
+    const live = await call('get_ws_message', { target, id: messageId });
     await call('close_browser_context', { target });
+    const historyQuery = { history: 'browser', target };
+    const saved = await call('get_ws_message', { ...historyQuery, id: messageId });
+    check(
+      kind + ' closed Context keeps exact WS body and Page identity',
+      live.original === saved.original &&
+        live.effective === saved.effective &&
+        saved.pageId === selected.pageId,
+    );
+    archived.push({ target, messageId });
   }
+  await fixture.browser.worker.stop();
+  const query = { history: 'browser', target: archived[0].target };
+  const stored = await call('get_ws_messages', { ...query, direction: 'inbound', includeBodies: true });
+  check(
+    'MCP can read original WS after Worker stops',
+    stored.items.some((message) => message.original.includes('confirmed')),
+  );
+  const sockets = await call('get_ws_connections', query);
+  check(
+    'archived connection is discoverable with correct identity',
+    sockets.result.some(
+      (socket) => socket.runtimeId === query.target.runtimeId && socket.status === 'disconnected',
+    ),
+  );
+  await call('clear_network_history', { ...query, domain: 'ws', confirm: true });
+  check(
+    'archive clear removes only selected target',
+    (await call('get_ws_messages', query)).total === 0 &&
+      (
+        await call('get_ws_message', {
+          history: 'browser',
+          target: archived[1].target,
+          id: archived[1].messageId,
+        })
+      ).id === archived[1].messageId,
+  );
   check(
     'Mock order/value requests never hit upstream',
     !fixture.upstream.some((p) => p === '/orders' || p === '/value'),

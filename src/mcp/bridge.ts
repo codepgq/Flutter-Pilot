@@ -116,6 +116,7 @@ export function createMcpBridge(options: BridgeOptions): { server: Server; close
           'get_request',
           'get_ws_connections',
           'get_ws_messages',
+          'get_ws_message',
         ].includes(name),
         openWorldHint: name !== 'get_usage_guide',
         ...(name === 'clear_network_history' ? { destructiveHint: true, idempotentHint: false } : {}),

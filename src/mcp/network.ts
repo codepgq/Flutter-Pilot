@@ -1,5 +1,5 @@
 import type { HistoryQuery, HistoryResult, HistoryEntry } from '../model';
-import type { WsMessageQuery, WsMessageResult } from '../ws/model';
+import type { WsMessage, WsMessageQuery, WsMessageResult } from '../ws/model';
 import { encodeWsMessage } from './tools';
 
 export interface NetworkHost {
@@ -13,8 +13,9 @@ export interface NetworkHost {
   getHttp(id: string): Promise<HistoryEntry>;
   clearHttp(): Promise<unknown>;
   clearWs(): Promise<unknown>;
-  connections(): Promise<unknown>;
+  connections(query: { limit?: number; offset?: number }): Promise<unknown>;
   messages(query: WsMessageQuery): Promise<WsMessageResult>;
+  getWsMessage(id: string): Promise<WsMessage>;
   setCapture(domain: 'http' | 'ws', enabled: boolean): Promise<void>;
   injectWs(connectionId: string, text: string, signal?: AbortSignal): Promise<void>;
   sendWs(connectionId: string, text: string, signal?: AbortSignal): Promise<void>;
@@ -35,7 +36,7 @@ export class McpNetworkController {
       },
       loaded: this.loaded,
       instructions:
-        'files.scenes 是 v2 根清单；按清单编辑独立资源后调用 reload_rules；旧 scenes.json 需显式迁移；用 list_scenes / activate_scene / deactivate_scene 统一控制 HTTP/WS Mock，并以新记录验证命中。',
+        '用 list_scenes 和 files.scenes 查看已配置的 Mock。改规则后 reload_rules，再按需 activate_scene/deactivate_scene。用 get_requests/get_request 和 get_ws_messages/get_ws_message 读正文并核对实际命中；只查本地 WS 历史可传 history。',
     };
   }
 
@@ -50,7 +51,7 @@ export class McpNetworkController {
   }
 
   async execute(tool: string, args: Record<string, any>, signal?: AbortSignal) {
-    const { sessionId: _, target: _target, ...query } = args;
+    const { sessionId: _, target: _target, history: _history, ...query } = args;
     switch (tool) {
       case 'get_network_status':
         return this.status();
@@ -97,9 +98,11 @@ export class McpNetworkController {
         };
       }
       case 'get_ws_connections':
-        return this.host.connections();
+        return this.host.connections(query);
       case 'get_ws_messages':
         return this.host.messages(query);
+      case 'get_ws_message':
+        return this.host.getWsMessage(args.id);
       case 'inject_ws_message':
       case 'send_ws_message': {
         const text = encodeWsMessage(args);

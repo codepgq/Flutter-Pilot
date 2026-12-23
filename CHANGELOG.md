@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.59 — WebSocket 本地历史与 MCP 网络排查（2026-12-23）
+
+- 托管 Chromium 开启 WS 采集后，按项目和工作区保存消息、原文、生效正文及 Mock 命中。关闭页面或重启 IDE 后可继续查询已保存的记录。
+- MCP 新增 `get_ws_message` 逐条读取正文，WS 列表可按 `outcome` 或 `ruleId` 筛选，HTTP 列表可按 `mocked` 或 `ruleId` 筛选。
+- 更新 MCP 离线指南、宿主手册和网络排查示例，涵盖已有 Mock 配置、实际命中和联调步骤。升级无需迁移 Scene 或用例。
+
 ## 0.0.58 — Flutter 真实 API 业务测试与人工登录（2026-12-23）
 
 - 业务用例默认沿用 `mock_scene`。选择 `real_api` 后，在已连接的 Flutter Debug App 复用 Scene 操作，临时暂停插件的 HTTP 和 WS Mock，结束后恢复。宿主选择环境和账号，真实提交无法自动撤回。

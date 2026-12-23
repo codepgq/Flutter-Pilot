@@ -88,6 +88,7 @@ describe('Agent usage guide contracts', () => {
       'clear_network_history',
       'get_ws_connections',
       'get_ws_messages',
+      'get_ws_message',
       'inject_ws_message',
       'send_ws_message',
       'reload_rules',
@@ -104,6 +105,42 @@ describe('Agent usage guide contracts', () => {
       expect(text).toContain('target:{runtimeId,generation}');
       expect(text).toContain('runtimeTargets');
     }
+  });
+
+  it('discovers saved WS history and validates shipped network inspection calls', () => {
+    type Example = { tool: string; arguments: Record<string, unknown> };
+    const httpSteps = getUsageGuide('http').readOnly as (Example | string)[];
+    const wsHistory = getUsageGuide('ws').localHistory as { examples: Example[] };
+    for (const example of [...httpSteps, ...wsHistory.examples]) {
+      if (typeof example !== 'string')
+        expect(parseTool(example.tool, example.arguments)).toEqual(example.arguments);
+    }
+    for (const text of [
+      agentInstructions,
+      JSON.stringify(getUsageGuide('overview').networkInspection),
+      getMcpPrompt('capabilities').messages[0].content.text,
+      getMcpPrompt('websocket_mock').messages[0].content.text,
+    ]) {
+      expect(text).toContain('history:browser');
+      expect(text).toContain('get_ws_message');
+    }
+    const target = { runtimeId: 'archived-context', generation: 1 };
+    const sessionId = 'project';
+    expect(() =>
+      parseTool('get_ws_message', { sessionId, id: 'message', history: 'flutter', target }),
+    ).toThrow();
+    expect(() =>
+      parseTool('clear_network_history', {
+        sessionId,
+        history: 'browser',
+        domain: 'all',
+        confirm: true,
+        target,
+      }),
+    ).toThrow();
+    expect(() =>
+      parseTool('clear_network_history', { sessionId, history: 'browser', domain: 'ws', confirm: true }),
+    ).toThrow();
   });
 
   it('validates network target references strictly while retaining sessionId calls', () => {

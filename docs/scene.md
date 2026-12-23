@@ -50,6 +50,8 @@ Flutter 目标保存为 `{ "source": "flutter", "key": "emailEntry.input" }`，�
 
 ## 网络验证和阻塞处理
 
+通过 `get_network_status`、`list_scenes` 和 `files.scenes` 查看配置。用 `get_requests` 的 `mocked` 或 `ruleId` 查实际 HTTP 命中，用 `get_ws_messages` 的 `outcome` 或 `ruleId` 查 WS 规则处置，分别以 `get_request` 和 `get_ws_message` 读取正文。排查遗漏时也查看未命中记录。已关闭运行目标的 WS 读取见 [MCP 历史查询](mcp.md#读取网络正文和-mock-命中)。
+
 `reload_rules` 成功只表示配置被加载；域 `applied` 只表示运行时同步；操作 `completed` 只表示步骤完成。每次触发前建立新请求基线，查询本轮 method / path / status / mocked / ruleId，再看最终 UI。分页历史只输出本轮唯一接口摘要，避免刷新循环把有效证据淹没。相关接口较多时按路径查验，不用旧成功记录代替。
 
 | 现象                       | 处理                                                                                           |

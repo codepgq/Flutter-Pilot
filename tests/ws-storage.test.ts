@@ -100,6 +100,18 @@ describe('WS history using private system SQLite', () => {
     await expect(store.get('expired')).rejects.toThrow('被清理');
     expect((await store.get('1')).timestamp).toBe(now + 1);
   });
+  it('reads original and effective WS bodies by outcome and rule in one paginated query', async () => {
+    await store.putMessage(message('drop', { timestamp: now + 1, outcome: 'dropped', effective: undefined }));
+    await store.putMessage(message('replace'));
+    await store.putMessage(message('original', { outcome: 'original', ruleId: undefined }));
+    const filtered = await store.list({ ruleId: 'price', outcome: 'dropped', includeBodies: true });
+    expect(filtered).toMatchObject({ total: 1, items: [{ id: 'drop', original: '{"price":1}' }] });
+    expect(filtered.items[0]).not.toHaveProperty('effective');
+    expect(await store.list({ search: '789', outcome: 'replaced', includeBodies: true })).toMatchObject({
+      total: 1,
+      items: [{ id: 'replace', original: '{"price":1}', effective: '{"price":789}' }],
+    });
+  });
   it('bounds UTF8 and binary records while preserving original byte counts and caller values', async () => {
     const input = message('utf8', { original: '中'.repeat(20), effective: '文'.repeat(20), bytes: 60 });
     await store.putMessage(input);

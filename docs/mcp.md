@@ -54,7 +54,7 @@ Codex CLI 与 App 可能共用配置；卡片会显示共享来源，配置不�
 
 Cursor 使用独立的 JSON 配置（兼容注释与尾逗号），在 `mcpServers.flutter-pilot` 下保存 `type:"stdio"`、Node 绝对路径和稳定桥接参数，保留其他服务及设置。项目与全局都有同名条目时，提示它们可能分别加载，不将任一范围标记为已覆盖；可在对应范围查看或移除本插件配置。客户端检测只检查 `cursor` 命令或 macOS 应用位置，不启动 IDE。当前已核对的 Cursor MCP 客户端名为 `cursor-vscode`，仅对应范围的实际握手会使卡片显示已连接；其他未知名称仍在客户端列表中展示。
 
-网络历史保存在 IDE 私有存储中，按项目目录/worktree 路径隔离，不写入仓库文件；因此工作区 `.gitignore` 无需为网络历史增加条目。MCP 新增 `clear_network_history`，可在准确的当前 target 下分别清理 HTTP、WS 或两者，需传 `confirm:true`；不会清理其他项目、API 目录统计、规则、Scene 或配置。WS 清理保留在线连接，删除消息及已关闭连接的历史信息。
+Flutter 的 HTTP/WS、代理 HTTP 和 IDE 托管 Chromium 的 WS 历史保存在 IDE 私有存储中，按项目与 worktree 隔离。托管 Chromium 的 HTTP 历史可在当前 Context 内查询。见[读取网络正文和 Mock 命中](#读取网络正文和-mock-命中)及[私有存储结构](project-binding.md#复制worktree-与路径变化)。
 
 路径及 stdio 字段依据 [Cursor 官方 MCP 文档](https://cursor.com/docs/mcp)。本机 Cursor 3.29.15 安装实现另确认客户端名及项目 / 用户配置独立标识；不将源码检查或合成 SDK 握手作为真实 Cursor Agent 业务验收。离线 `overview.agentAdapters`、`capabilities` 和 `get_usage_guide` 同名 Prompt 也可查阅接入入口。
 
@@ -80,14 +80,14 @@ VM 认证地址不写入 Agent 配置。桥接进程通过私有 Unix socket 访
 
 ## Agent 能力发现与使用指南
 
-MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务 → 工具 → 使用前提”指引，引导 Agent 收到适用任务时优先主动使用 Flutter Pilot。初始化说明、`overview.capabilityRoutes` 和 `capabilities` Prompt 共用 [功能映射](../src/mcp/capabilities.ts)，覆盖当前源码全部 71 个工具；`tools/list` 提供工具描述及实际参数 schema。
+MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务 → 工具 → 使用前提”指引。初始化说明、`overview.capabilityRoutes` 和 `capabilities` Prompt 共用[功能映射](../src/mcp/capabilities.ts)，`tools/list` 提供工具描述及实际参数 schema。
 
 | 用户任务示例                               | 功能与主要入口                                                                                                 |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | “截图”“截屏”“screenshot”“长截图”“对比布局” | 当前 Flutter App 优先 `take_screenshot`；长图先 `list_screenshot_targets`                                      |
 | “启动 App”“热重载”“热重启”                 | `list_sessions` 确认已有会话，按需 `start_app`／`hot_reload`／`hot_restart`                                    |
 | “查接口报错”“模拟空数据、失败或资产数据”   | `get_network_status`、`get_requests`／`get_request`，需要 Mock 时重载并激活 Scene                              |
-| “查所有 WS 推送正文”“模拟推送”“发送消息”   | `get_ws_connections`／`get_ws_messages`（`includeBodies:true` 并分页）、`inject_ws_message`／`send_ws_message` |
+| “查 WS 正文和历史”“模拟推送”“发送消息”     | `get_ws_messages`／`get_ws_message`，断开后传 `history`。在线操作用 `inject_ws_message`／`send_ws_message` |
 | “清理当前 HTTP/WS 历史”                    | `clear_network_history`（显式确认，限定当前 target）                                                           |
 | “找控件”“点击”“滚动”“拖拽”“检查 Key”       | `get_interactive_elements`／`get_ui_snapshot`／`find_widget`、交互工具及 `inspect_key_issues`                                              |
 | “输入”“清空”“复制粘贴”“收起键盘”           | `enter_text`／`edit_text`、`get_keyboard_state`／`hide_keyboard` 等键盘工具                                    |
@@ -139,7 +139,7 @@ MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务
 
 同一份指南还可通过 `resources/list` 发现，URI 为 `flutter-pilot://guides/<topic>`，使用 `resources/read` 读取。工具入口兼容只使用 MCP tools 的 Agent，资源入口方便支持参考资料的客户端；两者返回相同内容。
 
-支持 MCP Prompts 的客户端可通过 `prompts/list` 发现、通过 `prompts/get` 读取 79 个模板：四个能力入口、原有 `http_mock`、`websocket_mock`、`flutter_ui`、`mock_workflow` 四个场景模板，以及全部 71 个工具的同名独立模板。`take_screenshot`、`start_app`、`hide_keyboard`、`hot_reload`、`hot_restart`、Scene 操作和测试工具可以直接按同名 Prompt 查找，无需先打开其他场景模板。
+支持 MCP Prompts 的客户端可通过 `prompts/list` 发现、通过 `prompts/get` 读取能力入口、`http_mock`、`websocket_mock`、`flutter_ui`、`mock_workflow` 四个场景模板，以及所有工具的同名模板。`get_ws_message`、`take_screenshot`、`start_app`、`hide_keyboard`、`hot_reload`、`hot_restart`、Scene 操作和测试工具可以直接按同名 Prompt 查找。
 
 | Prompt                   | 查阅内容                                                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
@@ -294,6 +294,23 @@ auto 在设备连接后使用设备输入；失败不会换通道重放。device
 
 截图最高为 2 倍逻辑像素；长图最多 32 屏、30,000 像素高、2,400 万像素或 45 秒。MCP 图片传输上限为 32 MiB（含 Base64 和 JSON），客户端单次工具调用超时建议设置为至少 90 秒。超限或失败时不会返回不完整图片。
 
+## 读取网络正文和 Mock 命中
+
+1. 用 `list_sessions` 选择项目。查看当前流量时固定对应的 `target:{runtimeId,generation}`。读取已保存的 WS 历史时见下表。
+2. HTTP 用 `get_requests` 列表，可传 `mocked:true` 或 `ruleId` 筛选实际命中。用返回的 ID 调用 `get_request`，检查原始与生效的请求、响应、headers、body、状态码和规则 ID。排查漏 Mock 时去掉命中过滤。
+3. WS 用 `get_ws_connections` 查连接，`get_ws_messages` 可按 `connectionId`、`direction`、`search`、`ruleId` 或 `outcome` 分页筛选。省略 `connectionId` 可看所选范围内的所有连接。传 `includeBodies:true` 同页带正文，或用 `get_ws_message` 按 ID 读取单条。`replaced`、`dropped` 表示规则处置，`synthetic` 表示注入。检查 `bytes`、`encoding`、`truncated` 及 `original/effective`，丢弃消息无 `effective`。
+4. 查看已有 Mock 时用 `get_network_status` 查看分域采集和应用状态，`list_scenes` 查看场景及激活情况，由 `files.scenes` 找到规则及正文。变更后 `reload_rules` 并按需 `activate_scene`。测试操作前记下请求或消息基线，结束后独立核对本轮命中及最终 UI。
+
+| 查询范围                     | 传参方式                                                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 当前 Flutter 或托管 Chromium | 传当前 `target`。代理仅支持 HTTP。                                                                           |
+| Flutter 本地 WS 历史         | 传 `history:"flutter"`，省略 `target`。                                                                      |
+| 托管 Chromium 本地 WS 历史   | 传 `history:"browser"`。可省略 `target` 查本项目记录，或按历史返回的 `runtimeId/generation` 固定旧 Context。 |
+
+历史查询需要 IDE 的 MCP 服务可用，即使 App 已断开或 Context 已关闭也可读。正文从开启采集后开始保存，受 `retentionDays`、`maxRecords` 和正文大小限制。WS 正文还受 256 KiB 上限约束，浏览器历史按项目最多保留 32 MiB 消息记录内容。高流量或存储失败时用 `get_network_status.ws.history.omitted` 检查未保存计数，浏览器关闭后可用 `get_browser_status.wsHistory` 查看本会话的计数。
+
+清理当前目标用 `clear_network_history` 并传 `confirm:true` 与 `domain:"http"`、`"ws"` 或 `"all"`。清理旧浏览器 Context 用 `history:"browser"`、`domain:"ws"` 和准确的历史 `target`。WS 清理保留在线连接。规则、Scene、配置、API 目录统计和其他项目数据保留。
+
 ## WebSocket 主动消息
 
 先开启 WS 采集并确认目标连接已接入，再调用 `get_ws_connections` 选择在线且 `capture=attached` 的准确连接。两个工具均复用 App 现有连接，不新建 WebSocket：
@@ -352,6 +369,7 @@ auto 在设备连接后使用设备输入；失败不会换通道重放。device
 | `get_network_status`                               | 查询采集／Mock／规则加载状态和文件位置                                                                                    |
 | `get_requests` / `get_request`                     | 分页查询 HTTP 记录与详情                                                                                                  |
 | `get_ws_connections` / `get_ws_messages`           | 查询 WS 连接和消息；`includeBodies` 请求正文                                                                              |
+| `get_ws_message`                                   | 按 ID 读 WS 原始和生效正文，支持在线目标及本地历史                                                                        |
 | `inject_ws_message`                                | 向 App 注入模拟服务端消息，支持原始文本或 topic/data                                                                      |
 | `send_ws_message`                                  | 经 App 真实 WS 连接发送消息，受当前 outbound 规则影响                                                                     |
 | `reload_rules`                                     | 增量刷新目录摘要并装配当前激活 Scene，无 `domain` 参数                                                                    |
@@ -401,7 +419,7 @@ MCP 配置和 stdio 连接不需要 macOS 钥匙串。隔离 IDE 验收可能触
 
 Web 业务测试继续使用 `tests.json` v2 与 `run_test`，固定 Page target。setup、主动作与临时 Mock 使用同一冻结快照；主流程按 Worker 源时钟建立 HTTP/WS 观察边界，排除旧在途、setup 和其他页面记录。HTTP 断言支持原始请求、响应 JSON、mocked、ruleId，提取 orderId 后关联 WS 与最终 UI。运行证据包含目标、定义指纹、规则与业务 ID；清理结束后才暴露终态。清理失败保留 `cleanupPending` 并阻止新运行，`cancel_test_run` 重试清理，不重跑动作。只有 passed 代表测试通过，仍须说明 Mock 夹具范围。
 
-Web WS/WSS 在 Page 创建时安装路由；`get_ws_connections` 返回准确 Context/Page/connectionId，`get_ws_messages` 列摘要，`get_browser_ws_message` 读原始/有效正文。复用 Scene `wsRules` 的优先级、方向、replace/drop；`send_ws_message` 经真实连接和 outbound 规则，`inject_ws_message` 仅投递页面并标记 synthetic。submitted 不代表业务确认；取消、断线不重发。vite-hmr 子协议及常见开发端点不算业务连接；二进制和超过 256 KiB 内容不编辑，关闭采集暂停该域 Mock，重新开启不补抓旧消息。
+Web WS/WSS 在 Page 创建时安装路由。`get_ws_connections` 返回 Context/Page/connectionId，`get_ws_messages` 列摘要，`get_ws_message` 读取单条原始/生效正文。`get_browser_ws_message` 仍可读取在线 Context 的单条消息。IDE 托管 Context 关闭后可通过 `history:"browser"` 查已保存记录。复用 Scene `wsRules` 的优先级、方向、replace/drop；`send_ws_message` 经真实连接和 outbound 规则，`inject_ws_message` 仅投递页面并标记 synthetic。submitted 不代表业务确认；取消、断线不重发。vite-hmr 子协议及常见开发端点不算业务连接；二进制和超过 256 KiB 内容不编辑，关闭采集暂停该域 Mock，重新开启不补抓旧消息。
 
 WSS 默认校验证书。macOS 首个 `create_browser_context` 可传 `trustedCertificates:[PEM CA]`，只写自有临时 Chromium Profile，返回指纹；同 Worker 的 Context 共用这个显式信任范围，不能在已启动 Worker 中变更。不改系统证书、用户浏览器或使用 TLS 绕过；退出删除该 Profile。
 

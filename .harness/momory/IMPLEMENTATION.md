@@ -1,5 +1,19 @@
 # 实现与验证结论
 
+## 0.0.59 发布验收（2026-12-23）
+
+- 子代理独立复验并修复 IDE 正常退出时的 WS 尾帧漏存，回归覆盖 Context 释放后送达的消息及 SQLite 重开读取。主代理在 `v0.0.58` 基线上更新版本并打包。
+- 类型、格式与构建通过。全量 Vitest 76 文件共 1101 项通过，工作台 Playwright 125 项通过。真实 Chromium MCP stdio 32 项、WS/WSS 22 项及隔离 Dart Debug VM 的 WS/WSS 通过。
+- Cursor CLI 安装并确认 `0.0.59`。核对 VSIX、源码或构建、安装目录中的 89 个扩展文件，清单仅允许 Cursor 安装元数据差异。已安装桥接器离线发现 73 个工具、81 个 Prompt、6 份资源。在临时宿主验证 13 份手册与示例同步及两份本地修改备份。
+- 发布使用远端 `main` 和附注标签 `v0.0.59`，推送和核验见本地 `artifacts/v0.0.59-install-report.json`。未重载活动 Cursor 窗口，未运行真实 Flutter 业务 App 或设备。
+
+## IDE 托管浏览器 WS 本地保存与 MCP 查证（2026-12-23）
+
+- 开启采集后，IDE 托管 Chromium 异步将消息及连接快照保存到项目私有 `browser-ws-history.sqlite3`。归档可按 Context 代次查询，读取无需 App 或 Context 在线。当前 Context 清理按 Worker 时间边界删除已保存记录，保留在线连接及清理后的新消息。Flutter 继续使用原 SQLite，新增无需 VM 在线的显式历史查询入口。
+- 发布前子代理复验修正正常退出时的落盘顺序。宿主释放 Context 后，仍会保存 Worker 已通过校验送达的消息，停止 Worker 后再完成落盘。回归覆盖关闭宿主时最后送达的一帧和重开后的读取。
+- 新增 `get_ws_message`，HTTP 列表开放 `mocked`/`ruleId`，WS 列表支持 `outcome`/`ruleId`。同步工具说明、同名与场景 Prompt、capabilities、overview、离线指南、仓库文档、宿主手册及经生产 schema 校验的示例。宿主初始化同步和备份通过仓库夹具验证。
+- 验证：Vitest 76 文件、1100 项通过和 1 项跳过。工作台 MCP/WS Playwright 14 项通过。真实 Chromium 的 MCP stdio 32 项通过，覆盖关闭 Context、停止 Worker 后读取及按目标清理。浏览器 WS/WSS 22 项以及隔离 Dart Debug VM 的 WS/WSS 通过。类型、格式、构建和 diff 检查通过。未验证真实 Flutter 业务 App 或设备，未向当前 Cursor 安装，宿主手册在夹具中同步。
+
 ## 0.0.58 发布验收（2026-12-23）
 
 - 在远端 main 的 ec2f94b 上发布 Flutter 真实 API 用例、登录等待与恢复、真实业务批次及双模式指南。版本号、锁文件、安装命令、宿主升级说明及 VSIX 文件名同步到 0.0.58。

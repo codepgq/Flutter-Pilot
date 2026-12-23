@@ -36,11 +36,15 @@ export interface WsMessageQuery {
   connectionId?: string;
   direction?: WsDirection;
   search?: string;
+  outcome?: WsMessage['outcome'];
+  ruleId?: string;
+  includeBodies?: boolean;
   limit?: number;
   offset?: number;
 }
+
 export interface WsMessageResult {
-  items: WsMessageSummary[];
+  items: (WsMessageSummary & Partial<Pick<WsMessage, 'original' | 'effective'>>)[];
   total: number;
 }
 export interface WsRule {

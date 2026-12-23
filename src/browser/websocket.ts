@@ -101,7 +101,7 @@ export class BrowserSockets {
             if (removed) this.bytes -= Buffer.byteLength(JSON.stringify(removed));
             else break;
           }
-          this.emit({ event: 'ws', message: record, ...identity });
+          this.emit({ event: 'ws', message: record, connection: { ...info }, ...identity });
         }
       };
       socket.onMessage((message) => transfer(message, 'outbound'));
@@ -136,14 +136,18 @@ export class BrowserSockets {
     this.bytes = 0;
     for (const [id, connection] of this.connections)
       if (connection.info.status !== 'open') this.connections.delete(id);
-    return { ok: true, cleared };
+    return { ok: true, cleared, clearedAt: performance.timeOrigin + performance.now() };
   }
   history(query: WsMessageQuery) {
     const rows = this.messages.filter(
-      (r) =>
-        (!query.connectionId || r.connectionId === query.connectionId) &&
-        (!query.direction || r.direction === query.direction) &&
-        (!query.search || r.original.includes(query.search)),
+      (message) =>
+        (!query.connectionId || message.connectionId === query.connectionId) &&
+        (!query.direction || message.direction === query.direction) &&
+        (!query.outcome || message.outcome === query.outcome) &&
+        (!query.ruleId || message.ruleId === query.ruleId) &&
+        (!query.search ||
+          message.original.includes(query.search) ||
+          message.effective?.includes(query.search)),
     );
     const result = {
       items: rows
@@ -151,9 +155,7 @@ export class BrowserSockets {
         .map(({ original, effective, ...rest }) => ({
           ...rest,
           preview: (effective ?? original).slice(0, 512),
-          ...((query as WsMessageQuery & { includeBodies?: boolean }).includeBodies
-            ? { original, effective }
-            : {}),
+          ...(query.includeBodies ? { original, effective } : {}),
         })),
       total: rows.length,
     };

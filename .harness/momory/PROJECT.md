@@ -22,6 +22,8 @@
 
 ## MCP 网络记录查阅与清理（2026-11-25）
 
+- 2026-12-23：Flutter 历史已存在 `ws-history.sqlite3`。IDE 托管 Chromium 新增 `browser-ws-history.sqlite3`，与 Flutter 分库，沿用项目/worktree 隔离及大小、保留天数和条数设置。浏览器归档附带 Context/代次/Page 和连接身份，消息记录内容最多 32 MiB。采集开启后的消息异步保存，落盘失败计入 omitted。独立 Web 批次继续使用报告证据。
+- MCP 可用 `history:flutter` 或 `history:browser` 查同项目本地 WS，应用或 Context 无需在线；浏览器还可用旧 target 限定。`get_ws_message` 读单条，`get_ws_messages` 可按 outcome/ruleId 筛；HTTP 列表用 mocked/ruleId 查实际命中。读取既有配置用 `get_network_status`、`list_scenes` 和 `files.scenes`。归档清理需要浏览器历史身份、`domain:ws` 和 `confirm:true`。
 - MCP 读取 HTTP 详情用 get_requests 取 ID 后 get_request 返回完整可用请求/响应快照及截断标记；WS 查询 includeBodies:true。读取当前目标下所有服务端推送时省略 connectionId，指定 direction=inbound 并按 total/limit/offset 分页。
 - 新增 clear_network_history，只清当前 session/target 项目工作区的 HTTP、WS 或两者记录，必须 confirm:true；proxy 目标不支持 ws/all。清 WS 历史不关闭在线连接，会清消息及已关闭连接元数据，保留在线连接。
 - API 目录统计、Mock 规则、Scene、项目配置与其他项目数据保留。HTTP/WS 历史继续存 IDE 私有 storage 并按工作区路径隔离，不写进工作树；无需新增 Git ignore 规则。采集开始前内容无法补录，正文受大小/保留策略限制。
@@ -57,9 +59,11 @@
 - 沿用本地 VSIX 发布方式；扩展商店发布不属于此默认约定。活动 Cursor 窗口由用户在调试方便时 Reload Window，不自动重载。将当次版本、验证、安装和推送结果记录到 `IMPLEMENTATION.md` 与验收文档；失败时明确未完成步骤，不将历史验收作为本轮结果。
 - 本约定覆盖下方历史章节对未来发布授权的限制；历史“仅本地安装”“未提交 / 未推送”仍只描述当时状态。
 
-## 当前发布版本（2026-12-22）
+## 当前发布版本（2026-12-23）
 
-- 当前发布版本为 0.0.58，支持 Flutter 业务用例选择 Mock Scene 或真实 API，以及人工登录后继续。0.0.57 新增侧栏项目刷新图标。0.0.56 支持复制 Viktor 集成提示词和同步宿主指南。0.0.55 新增三通道 get_interactive_elements、临时引用及宿主示例。0.0.54 修复 Flutter 预检、热重启采集和 VM WebSocket 投递。0.0.53 将仓库文档收敛为当前使用入口，宿主手册补充一键测试和 `quick-test.json`。项目只有一个套件时可省略该文件，有两个或更多套件时必须指定 `suites`。0.0.52 新增 VM 接管、按需登录和逐例宿主夹具。Flutter 和 Web 独立批次报告按用例展示执行时间线。失败时可查看失败步骤、断言和已记录的等待诊断，复制脱敏日志。支持按关键词、状态和耗时筛选，分项耗时用独立横条展示。独立严格 Mock 支持按 connectionKey 定向推送，Flutter 报告合并连续相同截图并保留检查点。MCP 使用 recentIssues 记录会话内工具异常，跳过依赖失败项的检查，继续独立任务。Flutter 路由工具和 navigate 动作遵循守卫，严禁秘密参数进入路径。严格 Mock 的 reuse 需 residentReuse 和起点验证。Web 批次支持逐例独立 Context 和最多四路并发。独立回归在 Flutter VM 内等待稳定 Key 并派发点击，离线 UI 可验证起点后复用运行环境，严格 Mock 的常驻模式由宿主能力启用。业务套件支持合批，Flutter scroll 支持 offset 与 pageIndex 两种定位方式。工作台支持业务套件选择与测试计时。显式 Flutter 目标点击、输入和滚动前检查连续帧的控件位置，异步业务结果按具体状态验证。测试定义保存在 .flutter-pilot/tests/，SQLite 缓存可重建。宿主手册与示例同步至 .flutter-pilot/docs/。iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。侧栏普通启动独立于 Scene 初始化，旧配置由用户明确迁移。
+- 0.0.59 为 IDE 托管 Chromium 保存本地 WS 历史。当前项目的 MCP 会话可在 App 或浏览器 Context 关闭后查询已保存的 WS，也可按 HTTP/WS Mock 命中筛选。升级无需迁移 Scene 或用例。
+
+- 0.0.58 支持 Flutter 业务用例选择 Mock Scene 或真实 API，以及人工登录后继续。0.0.57 新增侧栏项目刷新图标。0.0.56 支持复制 Viktor 集成提示词和同步宿主指南。0.0.55 新增三通道 get_interactive_elements、临时引用及宿主示例。0.0.54 修复 Flutter 预检、热重启采集和 VM WebSocket 投递。0.0.53 将仓库文档收敛为当前使用入口，宿主手册补充一键测试和 `quick-test.json`。项目只有一个套件时可省略该文件，有两个或更多套件时必须指定 `suites`。0.0.52 新增 VM 接管、按需登录和逐例宿主夹具。Flutter 和 Web 独立批次报告按用例展示执行时间线。失败时可查看失败步骤、断言和已记录的等待诊断，复制脱敏日志。支持按关键词、状态和耗时筛选，分项耗时用独立横条展示。独立严格 Mock 支持按 connectionKey 定向推送，Flutter 报告合并连续相同截图并保留检查点。MCP 使用 recentIssues 记录会话内工具异常，跳过依赖失败项的检查，继续独立任务。Flutter 路由工具和 navigate 动作遵循守卫，严禁秘密参数进入路径。严格 Mock 的 reuse 需 residentReuse 和起点验证。Web 批次支持逐例独立 Context 和最多四路并发。独立回归在 Flutter VM 内等待稳定 Key 并派发点击，离线 UI 可验证起点后复用运行环境，严格 Mock 的常驻模式由宿主能力启用。业务套件支持合批，Flutter scroll 支持 offset 与 pageIndex 两种定位方式。工作台支持业务套件选择与测试计时。显式 Flutter 目标点击、输入和滚动前检查连续帧的控件位置，异步业务结果按具体状态验证。测试定义保存在 .flutter-pilot/tests/，SQLite 缓存可重建。宿主手册与示例同步至 .flutter-pilot/docs/。iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iOS 运行时统计同名设备，包括已关机的设备。请先启动唯一的专用设备，再用完整 UDID 指定它。缺失、重名、不可用或选错设备时停止，不会创建、克隆、抹除或切换模拟器。侧栏普通启动独立于 Scene 初始化，旧配置由用户明确迁移。
 - 0.0.33 包含独立 Flutter 运行器、测试中心、截图与证据报告、运行时稳定性修复和工作台响应式布局优化。0.0.31 为 Web 启动器补充项目 Node.js 版本兼容性，0.0.32 修复 Web Scene 工作台错误分流，支持显式选择或创建托管 Page 执行。此前 0.0.30 中，Web 启动项的可选 `mockSceneId` 自动创建普通 Chrome HTTP Mock 专用入口，侧栏和工作台直接提供可打开/复制的地址，生命周期跟随 Web 启动。已有开发服务器可继续使用命令面板独立入口。原开发端口不受影响。Web 和 Flutter 启动项支持端口冲突恢复，工作台顶部与侧栏底部显示当前加载的插件版本。托管 Chromium 支持本机 HTTP 的声明式响应和 Context 内 JSON 状态。`bodyJson` 精确匹配和 `bodyRegex` 整值正则匹配覆盖托管 Chromium、Flutter Dio 和 HTTP 代理。MCP 提供 71 个工具和 79 个 Prompts，包含 4 个独立批次工具。验收记录见 `IMPLEMENTATION.md`。
 - 当前仓库自动生成的 `.flutter-pilot/` 是本地项目状态，保留但不提交、不进入 VSIX；可复用分发示例仍位于 `resources/`。
 

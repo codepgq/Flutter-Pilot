@@ -44,9 +44,12 @@ export async function createWebMcpFixture(options = {}) {
   const browser = new host.BrowserController({
     project: { projectId: 'mcp-web', workspacePath: root },
     rulesDirectory: options.rulesDirectory ?? join(root, '.flutter-pilot'),
-    storage: resolve('artifacts/web-flutter-runtime/browser-validation'),
+    storage: options.wsHistory
+      ? join(root, 'storage')
+      : resolve('artifacts/web-flutter-runtime/browser-validation'),
     resources: resolve('resources/browser'),
     workerPath: resolve('dist/browser-worker.cjs'),
+    ...(options.wsHistory ? { wsHistorySettings: { retentionDays: 7, maxRecords: 1000 } } : {}),
   });
   const store = new host.SceneStore(options.rulesDirectory ?? join(root, '.flutter-pilot'));
   const sel = (testId) => ({ source: 'web', testId });

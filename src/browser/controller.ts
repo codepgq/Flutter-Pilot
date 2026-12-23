@@ -20,6 +20,8 @@ import { TestNetworkObserver } from '../testing/network';
 import { compileTestMock } from '../testing/mock-model';
 import type { WsConnection } from '../ws/model';
 import { pause } from '../automation/model';
+import { BrowserWsHistory } from './ws-history';
+import type { WsHistorySettings } from '../ws/storage';
 interface ManagedContext {
   state: BrowserContextState;
   store: SceneStore;
@@ -54,16 +56,22 @@ export interface BrowserControllerOptions {
   storage: string;
   resources: string;
   workerPath: string;
+  wsHistorySettings?: WsHistorySettings;
 }
 export class BrowserController extends EventEmitter {
   readonly dependencies: BrowserDependencies;
   readonly worker: BrowserWorkerClient;
+  private readonly wsHistory?: BrowserWsHistory;
   private contexts = new Map<string, ManagedContext>();
   private archivedRuns = new Map<string, { tool: string; target: Record<string, any>; result: any }>();
   constructor(readonly options: BrowserControllerOptions) {
     super();
     this.dependencies = new BrowserDependencies(join(options.storage, 'browser-runtime'), options.resources);
     this.worker = new BrowserWorkerClient(options.workerPath);
+    if (options.wsHistorySettings)
+      this.wsHistory = new BrowserWsHistory(options.storage, options.wsHistorySettings, (message) =>
+        this.emit('log', message),
+      );
     this.dependencies.on('progress', (message) => this.emit('log', message));
     this.worker.on('log', (message) => this.emit('log', message));
     this.worker.on('pages', ({ runtimeId, state }) => {
@@ -74,7 +82,12 @@ export class BrowserController extends EventEmitter {
       }
     });
     this.worker.on('http', (event) => this.emit('http', event));
-    this.worker.on('ws', (event) => this.emit('ws', event));
+    this.worker.on('ws', (event) => {
+      // This project's Worker client authenticates the generation before emitting.
+      // Pending observations may arrive while the host has already released its Contexts.
+      this.wsHistory?.record(event);
+      this.emit('ws', event);
+    });
     this.worker.on('disconnected', () => {
       for (const c of this.contexts.values()) {
         c.scenes.dispose();
@@ -112,6 +125,7 @@ export class BrowserController extends EventEmitter {
   snapshot() {
     return {
       running: this.worker.running,
+      wsHistory: { available: !!this.wsHistory, omitted: this.wsHistory?.omitted ?? 0 },
       archivedRuns: [...this.archivedRuns.values()].map(({ tool, target, result }) => ({
         tool,
         target,
@@ -178,6 +192,27 @@ export class BrowserController extends EventEmitter {
     if (tool === 'get_browser_status') return this.status();
     if (tool === 'prepare_browser') return this.dependencies.prepare(signal);
     if (tool === 'list_browser_pages') return this.snapshot();
+    if (args.history === 'browser') {
+      if (!this.wsHistory) throw new BrowserError('TARGET_UNSUPPORTED', '此入口未启用本地浏览器 WS 历史。');
+      const { sessionId: _, history: _history, target, ...query } = args;
+      const { store } = this.wsHistory;
+      await this.wsHistory.flush();
+      if (tool === 'get_ws_connections') return store.connections(target, query.limit, query.offset);
+      if (tool === 'get_ws_messages') return store.list(query, target);
+      if (tool === 'get_ws_message') return store.get(query.id, target);
+      if (tool === 'clear_network_history' && args.domain === 'ws' && args.confirm === true && target) {
+        // A live target clears both views at the same Worker observation boundary.
+        if (
+          this.contexts.get(target.runtimeId)?.state.generation === target.generation &&
+          this.worker.running
+        )
+          return this.execute(tool, { ...args, history: undefined }, signal);
+        signal?.throwIfAborted();
+        await store.clearTarget(target);
+        return { ok: true, cleared: ['ws'], scope: 'current-target' };
+      }
+      throw new BrowserError('INVALID_ARGUMENTS', '浏览器归档仅支持 WS 历史查询及明确目标的清理。');
+    }
     if (tool === 'create_browser_context') {
       const status = await this.dependencies.status();
       if (!status.prepared || !status.executable)
@@ -266,6 +301,7 @@ export class BrowserController extends EventEmitter {
             supported: true,
             captureEnabled: c.wsCapture,
             mockEnabled: c.wsMock,
+            history: this.wsHistory ? { local: true, omitted: this.wsHistory.omitted } : { local: false },
             coverage: 'Connections created after Page routing only; HMR excluded; binary/oversize read-only.',
           },
           scene: c.scenes.summary(),
@@ -274,10 +310,19 @@ export class BrowserController extends EventEmitter {
         listHttp: (query) => this.worker.request<HistoryResult>('history.list', { target: state, query }),
         getHttp: (id) => this.worker.request<HistoryEntry>('history.get', { target: state, id }),
         clearHttp: () => this.worker.request('history.clear', { target: state }),
-        clearWs: () => this.worker.request('ws.clear', { target: state }),
+        clearWs: async () => {
+          const { clearedAt } = await this.worker.request<{ clearedAt: number }>('ws.clear', {
+            target: state,
+          });
+          if (this.wsHistory) {
+            await this.wsHistory.flush();
+            await this.wsHistory.store.clearTarget(state, clearedAt);
+          }
+        },
         setCapture: (domain, enabled) => c.scenes.setCapture(domain, enabled),
-        connections: () => this.worker.request('ws.connections', { target: state }),
+        connections: (query) => this.worker.request('ws.connections', { target: state, query }),
         messages: (query) => this.worker.request('ws.messages', { target: state, query }),
+        getWsMessage: (id) => this.worker.request('ws.message', { target: state, id }),
         injectWs: async (connectionId, text, signal) => {
           await this.worker.request('ws.inject', { target: state, connectionId, text }, signal);
         },
@@ -435,6 +480,7 @@ export class BrowserController extends EventEmitter {
       'set_capture_enabled',
       'get_ws_connections',
       'get_ws_messages',
+      'get_ws_message',
       'send_ws_message',
       'inject_ws_message',
     ];
@@ -446,6 +492,7 @@ export class BrowserController extends EventEmitter {
         'list_scenes',
         'get_ws_connections',
         'get_ws_messages',
+        'get_ws_message',
       ].includes(tool);
       return read
         ? c.network.execute(tool, args, signal)
@@ -469,6 +516,7 @@ export class BrowserController extends EventEmitter {
         signal,
       );
       if (method === 'close') {
+        await this.wsHistory?.flush();
         await c.tests.dispose();
         c.observer.close();
         await c.workflows.dispose();
@@ -495,6 +543,7 @@ export class BrowserController extends EventEmitter {
     await Promise.all([...this.contexts.values()].map((c) => c.tests.dispose()));
     this.contexts.clear();
     await this.worker.stop();
+    await this.wsHistory?.dispose();
   }
   private runKey(target: Record<string, any>, runId: string) {
     return JSON.stringify([target.runtimeId, target.generation, runId]);

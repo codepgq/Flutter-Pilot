@@ -11,6 +11,7 @@ import { TestStore } from '../src/testing/store';
 import { BrowserError, browserMcpTools, browserUrl } from '../src/browser/protocol';
 import { matchesHttp, patchRequest, selectHttp, bodySnapshot, bodyLimit } from '../src/browser/http';
 import { BrowserSockets } from '../src/browser/websocket';
+import { BrowserWsHistory } from '../src/browser/ws-history';
 let root: string;
 afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true });
@@ -164,6 +165,79 @@ it('status and construction never create dependency state or start a Worker', as
     code: 'BROWSER_NOT_PREPARED',
   });
   await controller.dispose();
+});
+it('reopens browser WS history including observations drained at shutdown and keeps records after a live clear', async () => {
+  root = await mkdtemp(join(tmpdir(), 'pilot-browser-ws-history-'));
+  const settings = { retentionDays: 7, maxRecords: 20 };
+  const warn = vi.fn();
+  const storage = join(root, 'private');
+  const controller = new BrowserController({
+    project: { projectId: 'project', workspacePath: root },
+    rulesDirectory: join(root, 'scenes'),
+    storage,
+    resources: join(process.cwd(), 'resources/browser'),
+    workerPath: 'missing',
+    wsHistorySettings: settings,
+  });
+  controller.on('log', warn);
+  const target = { runtimeId: 'context', generation: 1 };
+  const timestamp = Date.now();
+  const connection = {
+    ...target,
+    id: 'connection',
+    pageId: 'page',
+    endpoint: 'ws://fixture.test/feed',
+    isolateId: 'page',
+    status: 'open',
+    capture: 'attached',
+    sent: 0,
+    received: 2,
+    openedAt: timestamp - 10,
+  } as const;
+  const message = {
+    ...target,
+    pageId: 'page',
+    id: 'before',
+    connectionId: connection.id,
+    timestamp,
+    kind: 'text',
+    direction: 'inbound',
+    outcome: 'replaced',
+    ruleId: 'fill',
+    encoding: 'text',
+    original: 'initial',
+    effective: 'filled',
+    bytes: 7,
+    truncated: false,
+  } as const;
+  (controller as any).contexts.set(target.runtimeId, {
+    state: target,
+    scenes: { dispose: () => {} },
+    workflows: { dispose: async () => {} },
+    tests: { dispose: async () => {} },
+  });
+  controller.worker.emit('ws', { ...target, connection, message });
+  vi.spyOn(controller.worker, 'stop').mockImplementation(async () => {
+    controller.worker.emit('ws', {
+      ...target,
+      connection,
+      message: { ...message, id: 'after', timestamp: timestamp + 1 },
+    });
+  });
+  await controller.dispose();
+  const reopened = new BrowserWsHistory(storage, settings, warn);
+  try {
+    expect(await reopened.store.get('before', target)).toMatchObject(message);
+    expect(await reopened.store.list({}, { ...target, generation: 2 })).toMatchObject({ total: 0 });
+    await reopened.store.clearTarget(target, timestamp);
+    expect(await reopened.store.list({}, target)).toMatchObject({ total: 1, items: [{ id: 'after' }] });
+    expect(await reopened.store.connections(target)).toMatchObject([
+      { id: connection.id, status: 'disconnected' },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    await reopened.dispose();
+  }
 });
 it('pages list_tests for a browser target using the shared Test Case catalogue', async () => {
   root = await mkdtemp(join(tmpdir(), 'pilot-browser-tests-'));

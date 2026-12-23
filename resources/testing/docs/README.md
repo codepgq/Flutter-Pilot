@@ -23,6 +23,8 @@
 
 ## 手册同步与升级
 
+**0.0.59 · WebSocket 本地历史与 MCP 网络排查**　升级后重新加载插件并重连 MCP。托管 Chromium 开启 WS 采集后即可保存新消息。关闭页面后可用 `history: "browser"` 读取，Flutter 用 `history: "flutter"`。原有 Scene 和用例无需迁移。[网络排查示例](example/network-inspection.json)
+
 **0.0.58 · 两种业务测试方式与人工登录**　旧用例默认沿用 `mock_scene`，无需迁移。真实 API 用例显式设置 `real_api`，与 Mock 分批运行。可按需启用 `requiresLogin`。[对照示例和登录步骤](#flutter-业务测试怎么选) · [真实套件登记](#一键测试)。升级后重新加载插件并重连 MCP，让 Agent 发现 `resume_test_run`。
 
 **0.0.57 · 侧栏刷新**　无需迁移配置。外部修改文件后，点击 IDE 侧栏项目名右侧的刷新图标，等同于工作台「刷新全部」。它会重读当前项目设置、启动配置、场景、测试用例和套件，同步已激活的 Mock，不执行测试。若提示任务占用，等待任务结束后再刷新。
@@ -286,6 +288,8 @@ Text(title, key: const ValueKey<String>('help.content'))
 3. 再触发一次事件，查看原始与生效内容、规则 ID、方向和 App 页面变化。持久规则按 URL 匹配，临时规则只绑定本次连接。连接重建后重新确认 ID。二进制和控制帧保持直通。
 4. 想主动模拟一条推送时，选择唯一正确的在线连接，在「模拟服务端推送」填入应用能解析的完整文本并注入一次。它直接进入 App 接收链路，记录为 `synthetic`。需要从客户端向真实服务器发送消息时使用 `send_ws_message`，另查服务端回执或业务变化。
 
+Flutter 和 IDE 托管 Chromium 在开启采集后，将 WS 原始及生效正文、方向、处置结果和命中规则写到 IDE 私有 SQLite，按项目与工作目录隔离。采集开始前的消息无法补录。可参考[网络与 Mock 查询示例](example/network-inspection.json)，替换示例中的项目会话、目标和记录 ID，通过 `history:"flutter"` 或 `history:"browser"` 查断开后的记录。使用更新后的插件并重新连接 MCP 后可发现新增参数和 `get_ws_message`，已有 Scene 和用例格式继续适用。
+
 例如「保存后收到更新」可以先在 `expect.http` 校验保存成功，提取返回的业务 ID，再用 `events[].after` 引用该 HTTP 断言的 ID，向指定 URL 注入带相同业务 ID 的消息。用 `expect.ws` 检查消息，最后核对同一条数据的页面状态。验证真实推送时省略注入，等待实际入站消息。
 
 ## 创建测试用例
@@ -485,7 +489,8 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 | -------------------- | --------------------------------------------------------------------------------------------- |
 | 找到正确的目标和定义 | `list_sessions` → `get_network_status` → `list_scenes` → `list_scene_actions`                 |
 | 修改或关闭 Mock      | 保存 Scene 文件 → `reload_rules` → `activate_scene`，结束时用 `deactivate_scene` 或恢复原场景 |
-| 查本轮 HTTP 或 WS    | `get_requests` → `get_request`，或 `get_ws_connections` → `get_ws_messages`                   |
+| 查本轮 HTTP 或 WS    | `get_requests` → `get_request`，或 `get_ws_messages` → `get_ws_message`。可按 HTTP `mocked`、WS `outcome` 和各自的 `ruleId` 筛选。 |
+| 查看已经配置的 Mock  | `get_network_status` → `list_scenes` → 按 `files.scenes` 读规则与正文，结合本轮新流量核对命中。 |
 | 探索当前页面         | `get_interactive_elements` → 按返回的 `actions` 选择工具并传入 `selector` |
 | 执行已有操作         | `run_scene_action` → `get_scene_action_run`，需要停止时 `cancel_scene_action_run`             |
 | 继续等待登录的用例 | `get_test_run` 确认 `run.status` 为 `running` 且 `run.waitingForLogin` 为 `true`。用户明确确认后，用原 `sessionId` 和 `runId` 调用一次 `resume_test_run`，继续查询原运行 |

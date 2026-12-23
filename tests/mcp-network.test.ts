@@ -15,6 +15,7 @@ function fixture() {
     clearWs: vi.fn(async () => ({ ok: true })),
     connections: vi.fn(async () => []),
     messages: vi.fn(async () => ({ items: [], total: 0 })),
+    getWsMessage: vi.fn(),
     setCapture: vi.fn(async () => {}),
     injectWs: vi.fn(async () => {}),
     sendWs: vi.fn(async () => {}),

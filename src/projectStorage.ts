@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { chmod, copyFile, link, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { browserWsHistoryFile } from './ws/storage';
 
 const execute = promisify(execFile);
 const pending = new Map<string, Promise<unknown>>();
@@ -38,7 +39,13 @@ async function validateDirectory(path: string): Promise<void> {
 }
 
 async function validateDestination(path: string): Promise<void> {
-  for (const name of ['history.sqlite3', 'vm-history.sqlite3', 'ws-history.sqlite3', 'connection.json'])
+  for (const name of [
+    'history.sqlite3',
+    'vm-history.sqlite3',
+    'ws-history.sqlite3',
+    browserWsHistoryFile,
+    'connection.json',
+  ])
     await regularFile(join(path, name));
   const ca = join(path, 'ca');
   if (await exists(ca)) await validateDirectory(ca);

@@ -16,6 +16,7 @@ export const agentInstructions = `Flutter Pilot 是当前 Flutter Debug App 的�
 截图优先：用户说“截图”“截屏”“screenshot”“长截图”或要求查看布局，且上下文指向当前 Flutter App 时，先选择正确项目，再用 take_screenshot；普通截图 source=flutter、mode=screen。只有长图才先 list_screenshot_targets。截图无需先查 Key、运行 Scene、激活 Mock 或准备 Appium。桌面、浏览器网页和其他目标使用对应工具；没有目标上下文时先确认截图对象，不截取无关 App。
 按用户意图选择能力（只执行当前任务需要的步骤）：
 ${describeCapabilityRoutes()}
+只读查网络和已配置 Mock 时，优先用 get_requests/get_request 读 API，get_ws_messages/get_ws_message 读 WS 正文，get_network_status/list_scenes 与 files.scenes 查当前开关和规则。查断线后的 WS 使用 history:flutter 或 history:browser，可在应用离线时读取同一项目的已保存记录。
 首次运行时调用 list_sessions，按 workspace、设备和用户上下文选择 sessionId；网络工具从 runtimeTargets 选择 target:{runtimeId,generation}，多个连接目标必须明确选择，不能用工作台焦点猜测。只有唯一连接目标时兼容旧 sessionId；失效代次、断开或不支持的运行时操作在副作用前拒绝，HTTP 查询失败不回退其他库。离线 Scene 配置仍可查阅和准备。所有有目标的工具都显式传 sessionId，不猜 ID。已有 App 直接复用；未运行且任务需要时才 start_app，启动 TIMEOUT 先查询会话和 IDE，不重复启动、不改设备、不清数据。只截图不重启 App、不导航页面、不切换 Mock；前提不满足时报告诊断，不自动换通道或改用其他工具截图。
 按需 get_usage_guide 读取 overview/screenshot/http/ws/ui/workflow；无需 sessionId 或在线 IDE。也可 resources/list → resources/read。prompts/list 仅列目录，prompts/get 按需读取完整模板；capabilities 查阅全部功能，app_screenshot 提供截图最短路径，scene_action_quick_run 复用操作，scene_action_authoring 编写归档。全部工具均有同名 Prompt 和生产 schema。初始化仅提供本说明，不自动读取所有 Prompt，也不执行任何运行时操作。
 重复操作先 list_scenes → list_scene_actions；targets 别名自动按当前挂载真实 Key 重新匹配，无需 Agent 每步 find_widget 或截图。缺少操作或定位失效时才用 get_interactive_elements 获取可操作 selector，或用 get_ui_snapshot / find_widget 探索，优先真实稳定 ValueKey；不得绕过禁用、遮挡或直接调用业务回调。输入影响布局时 hide_keyboard 确认稳定隐藏，再等待 actionable。等待失败读取 diagnostics / failure.diagnostics 的 selector、condition、timeoutMs、attempts、lastObservation，不用固定延时掩盖问题。
@@ -202,6 +203,11 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       '工作台或侧栏一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites。独立批次仍用 run_debug_suite 显式指定套件。',
       '需要通过MCP热重载源码、热重启应用以展示不同状态和UI时，读取 workflow 的 lifecycle；无需额外终端操作入口。',
     ],
+    networkInspection: {
+      http: '固定当前 target，get_requests 可按 mocked 或 ruleId 筛选，再用 get_request 读原始/生效请求和响应。',
+      ws: 'get_ws_messages 按 direction、outcome、ruleId 分页，get_ws_message 读原始/生效正文。history:flutter 或 history:browser 查 IDE 私有存储中的已保存消息，无需 App 或 Context 在线。',
+      mock: 'get_network_status 查分域采集和应用状态，list_scenes 查已配置场景，按 files.scenes 查看 Scene 规则正文。触发前记录基线，触发后以新的 HTTP mocked/规则 ID 或 WS outcome/ruleId 核对实际命中。',
+    },
     start: [
       '按 capabilityRoutes 选择当前任务的指南和工具；只查能力无需会话，已有足够指引时无需反复读取。',
       step('list_sessions'),
@@ -253,6 +259,13 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       'Flutter 长图最多32屏、30000像素高、2400万像素，MCP 图片传输上限32 MiB（含 Base64/JSON）；客户端调用超时建议至少90 秒。超限或恢复失败按真实结果说明，不能宣称完整成功；横向、反向、嵌套滚动和原生平台视图按实际支持边界报告。',
   },
   http: {
+    readOnly: [
+      step('get_network_status', selected),
+      step('list_scenes', selected),
+      step('get_requests', { ...selected, mocked: true, ruleId: 'orders-empty', limit: 10 }),
+      step('get_request', { ...selected, id: '<get_requests 返回的请求 ID>' }),
+      '按 files.scenes 和 Scene 清单查已配置规则，按独立的请求记录核对实际命中。排查漏 Mock 时去掉 mocked 和 ruleId 过滤。',
+    ],
     webProxy: webProxyGuide,
     localBrowserMock: localBrowserMockGuide,
     runtimeTargets: runtimeTargetGuide,
@@ -334,6 +347,33 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
   ws: {
     runtimeTargets: runtimeTargetGuide,
     title: '业务 WebSocket 规则、模拟推送与真实连接发送',
+    localHistory: {
+      storage:
+        'Flutter WS 与 IDE 托管 Chromium WS 分别保存在 IDE 私有 SQLite，按项目和工作区隔离。只保留开启采集后的消息，正文受大小、保留天数和条数约束。浏览器归档还限制为 32 MiB 的消息记录内容。',
+      discovery:
+        'list_sessions 选择项目。Flutter 历史省略 target，读取项目的 Flutter 记录；浏览器历史可按 runtimeId/generation 筛选旧 Context，也可以先省略 target 发现。读取需要 IDE MCP 服务可用，无需 App 或 Context 在线。',
+      examples: [
+        step('get_ws_connections', { ...selected, history: 'browser', limit: 20 }),
+        step('get_ws_messages', { ...selected, history: 'flutter', direction: 'inbound', limit: 10 }),
+        step('get_ws_messages', {
+          ...selected,
+          history: 'browser',
+          outcome: 'replaced',
+          ruleId: 'orders-status',
+          limit: 10,
+        }),
+        step('get_ws_message', { ...selected, history: 'browser', id: '<get_ws_messages 返回的消息 ID>' }),
+        step('clear_network_history', {
+          ...selected,
+          history: 'browser',
+          target: { runtimeId: '<历史 Context ID>', generation: 1 },
+          domain: 'ws',
+          confirm: true,
+        }),
+      ],
+      verification:
+        'original 是原始消息，effective 是实际转发或投递的内容；dropped 无 effective，synthetic 是注入。使用 ruleId 检查规则，truncated 为 true 时检查已保存片段。仅查历史无需修改任何运行状态。',
+    },
     preparation:
       '先 get_network_status 取得 files.scenes 根清单路径，再按目标 Scene 的 scene.json/ws 映射编辑单条业务 WS 规则。action.textFile 可引用 bodies/ 文件，与 text 互斥；exampleDocument 是 v2 自包含交换包。',
     exampleDocument: sceneExample,

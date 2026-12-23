@@ -3451,6 +3451,36 @@ describe('runtime target routing through production Host and authenticated MCP I
       expect(calls).toEqual(['history.clear']);
     });
   });
+  it('reads retained Flutter WS without a connected VM or implicit proxy fallback', async () => {
+    await withTargets(async ({ call, vm, proxy }: any) => {
+      const original = '{"status":"pending"}';
+      const record = {
+        id: 'historical-ws',
+        connectionId: 'closed-socket',
+        timestamp: Date.now(),
+        direction: 'inbound',
+        kind: 'text',
+        encoding: 'text',
+        original,
+        effective: '{"status":"filled"}',
+        bytes: original.length,
+        truncated: false,
+        outcome: 'replaced',
+        ruleId: 'fill-order',
+      };
+      await vm.websocket.store.putMessage(record);
+      vm.state.status = 'disconnected';
+      const args = { history: 'flutter' };
+      expect(
+        await call('get_ws_messages', { ...args, ruleId: 'fill-order', includeBodies: true }),
+      ).toMatchObject({ total: 1, items: [record] });
+      expect(await call('get_ws_message', { ...args, id: record.id })).toMatchObject(record);
+      await expect(call('get_ws_message', { target: proxy, id: record.id })).rejects.toHaveProperty(
+        'code',
+        'TARGET_UNSUPPORTED',
+      );
+    });
+  });
   it('isolates activation, proxy capture, VM state, and legacy activation ownership across IDE restoration', async () => {
     await withTargets(async ({ call, flutter, proxy, capture, mock, engine }: any) => {
       await message('rules.save', { rule });

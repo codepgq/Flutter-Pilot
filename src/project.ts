@@ -141,6 +141,7 @@ export async function ensureProjectDocs(directory: string) {
   const files = [
     'viktor-guide.md',
     'example/interactive-elements.json',
+    'example/network-inspection.json',
     'example/help-real.json',
     'example/scene-package.json',
     'example/web-batch.json',
