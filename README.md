@@ -100,6 +100,12 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 
 ## 安装插件
 
+### 从当前源码一键安装到 Cursor 或 VS Code
+
+在仓库根目录运行 `npm run install:cursor` 或 `npm run install:vscode`。脚本需要 Bash、Node.js、npm 和 Python 3.9+。首次缺少构建依赖时会执行 `npm ci`，随后构建 VSIX、覆盖安装当前版本并校验安装文件。安装成功后，在方便时执行 `Developer: Reload Window`。
+
+脚本优先使用 PATH 中的 `cursor` 或 `code`，也会查找 macOS 应用内的 CLI。自定义 CLI 和扩展目录可分别设置 `CURSOR_CLI`、`CURSOR_EXTENSIONS_DIR` 或 `VSCODE_CLI`、`VSCODE_EXTENSIONS_DIR`。
+
 ### 从 VSIX 安装
 
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
