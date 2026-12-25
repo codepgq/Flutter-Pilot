@@ -1,0 +1,399 @@
+import { z } from 'zod';
+
+export const defaultRunnerTimeoutSeconds = 14400;
+
+const id = z.string().regex(/^[\w.-]{1,128}$/);
+const count = (limit: number) => z.number().int().min(1).max(limit);
+const actionRef = z.object({ sceneId: id, actionId: id }).strict();
+const limits = z
+  .object({ durationSeconds: count(14400).optional(), maxSteps: count(100000).optional() })
+  .strict();
+const weights = z
+  .object({
+    smart: z.number().int().min(0).max(100),
+    random: z.number().int().min(0).max(100),
+    stress: z.number().int().min(0).max(100),
+  })
+  .strict()
+  .refine(({ smart, random, stress }) => smart + random + stress > 0);
+const detectorDefaults = {
+  actionMs: 10000,
+  healthMs: 2000,
+  healthFailures: 3,
+  blankMs: 5000,
+  loadingMs: 30000,
+  requestWindowMs: 10000,
+  requestLimit: 20,
+};
+const detectors = z
+  .object({
+    actionMs: count(30000).min(100),
+    healthMs: count(30000).min(250),
+    healthFailures: count(10),
+    blankMs: count(120000),
+    loadingMs: count(300000),
+    requestWindowMs: count(120000),
+    requestLimit: count(500).min(2),
+  })
+  .partial()
+  .strict();
+const evidence = z
+  .object({ screenshots: z.enum(['failure', 'off']), network: z.boolean(), trace: z.literal(true) })
+  .partial()
+  .strict();
+const flutterChannelMode = z.enum(['disabled', 'loopback_fixture']);
+const flutterChannels = z
+  .object({
+    nativeSdk: flutterChannelMode,
+    backgroundIsolate: flutterChannelMode,
+    webView: flutterChannelMode,
+  })
+  .strict();
+const profileShape = {
+  runtime: z.enum(['flutter', 'web']),
+  mode: z.enum(['random', 'smart', 'scenario', 'stress', 'hybrid']).default('hybrid'),
+  mockSceneId: id.optional(),
+  mockDelayMsByScene: z
+    .record(id, z.number().int().min(0).max(5000))
+    .refine((entries) => Object.keys(entries).length <= 16)
+    .default({}),
+  setup: actionRef.optional(),
+  verify: actionRef,
+  reset: actionRef.optional(),
+  limits: limits.default({}),
+  strategy: weights.default({ smart: 60, random: 25, stress: 15 }),
+  evidence: evidence
+    .transform(({ screenshots, network }) => ({
+      screenshots: screenshots ?? ('failure' as const),
+      network: network ?? true,
+    }))
+    .default({ screenshots: 'failure', network: true }),
+  flutterIsolation: z.literal('verified_test_host').optional(),
+  flutterChannels: flutterChannels.optional(),
+  flutterDeviceLifecycle: z.boolean().default(false),
+  webAssets: z
+    .array(
+      z
+        .string()
+        .max(512)
+        .regex(/^\/(?!\/)[A-Za-z0-9_./-]*$/),
+    )
+    .max(500)
+    .default([]),
+  webLocale: z
+    .string()
+    .min(2)
+    .max(35)
+    .refine((tag) => {
+      try {
+        return Intl.getCanonicalLocales(tag).length === 1;
+      } catch {
+        return false;
+      }
+    })
+    .optional(),
+  webRotateViewport: z.boolean().default(false),
+  webCycleVisibility: z.boolean().optional(),
+  expectedPolling: z.array(z.string().min(1).max(256)).max(50).default([]),
+  detectors: detectors.transform((patch) => ({ ...detectorDefaults, ...patch })).default(detectorDefaults),
+  syntheticInputs: z.array(z.string().max(16384)).max(32).default([]),
+  maxInputLength: count(16384).default(2048),
+  headless: z.boolean().default(true),
+  crashRestarts: z.number().int().min(0).max(2).default(0),
+  runnerTimeoutSeconds: count(defaultRunnerTimeoutSeconds).optional(),
+};
+export const monkeyProfile = z.object({ id, name: z.string().min(1).max(128), ...profileShape }).strict();
+export const monkeyProfiles = z
+  .array(monkeyProfile)
+  .max(50)
+  .default([])
+  .superRefine((profiles, ctx) => {
+    if (new Set(profiles.map((profile) => profile.id)).size !== profiles.length)
+      ctx.addIssue({ code: 'custom', message: 'Monkey 配置 ID 重复。' });
+  });
+export const monkeyRequest = z
+  .object({
+    ...profileShape,
+    mode: profileShape.mode.unwrap(),
+    mockDelayMsByScene: profileShape.mockDelayMsByScene.unwrap(),
+    limits: profileShape.limits.unwrap(),
+    strategy: profileShape.strategy.unwrap(),
+    evidence,
+    webAssets: profileShape.webAssets.unwrap(),
+    webRotateViewport: profileShape.webRotateViewport.unwrap(),
+    flutterDeviceLifecycle: profileShape.flutterDeviceLifecycle.unwrap(),
+    expectedPolling: profileShape.expectedPolling.unwrap(),
+    maxInputLength: profileShape.maxInputLength.unwrap(),
+    headless: profileShape.headless.unwrap(),
+    crashRestarts: profileShape.crashRestarts.unwrap(),
+    detectors,
+    syntheticInputs: profileShape.syntheticInputs.unwrap(),
+  })
+  .partial()
+  .extend({
+    profileId: id.optional(),
+    mockSceneIds: z
+      .array(id)
+      .min(2)
+      .max(8)
+      .refine((ids) => new Set(ids).size === ids.length)
+      .optional(),
+    deviceId: z.string().min(1).max(200).optional(),
+    durationSeconds: count(14400).optional(),
+    maxSteps: count(100000).optional(),
+    seed: z.number().int().min(0).max(0xffffffff).optional(),
+  })
+  .strict();
+export function resolveMonkeyProfile(
+  runtime: Source,
+  input: MonkeyRequest,
+  selected?: MonkeyConfig,
+): MonkeyConfig {
+  const { profileId, durationSeconds, maxSteps, deviceId, seed, mockSceneIds, ...overrides } = input;
+  // One-shot nested and top-level budgets both replace the saved profile's
+  // budget. A step-only request must not inherit a saved duration (or vice versa).
+  const budget = {
+    durationSeconds: durationSeconds ?? overrides.limits?.durationSeconds,
+    maxSteps: maxSteps ?? overrides.limits?.maxSteps,
+  };
+  return monkeyProfile.parse({
+    id: 'monkey',
+    name: 'Monkey 探索',
+    runtime,
+    ...selected,
+    ...overrides,
+    limits: budget.durationSeconds !== undefined || budget.maxSteps !== undefined ? budget : selected?.limits,
+    mockDelayMsByScene: { ...selected?.mockDelayMsByScene, ...overrides.mockDelayMsByScene },
+    detectors: { ...selected?.detectors, ...overrides.detectors },
+    evidence: { ...selected?.evidence, ...overrides.evidence },
+  });
+}
+export const runIdSchema = z.string().uuid();
+export const issueIdSchema = z.string().regex(/^[a-f0-9]{24}$/);
+
+export type MonkeyConfig = z.infer<typeof monkeyProfile>;
+export type MonkeyRequest = z.infer<typeof monkeyRequest>;
+export type Source = MonkeyConfig['runtime'];
+export type Selector = {
+  source: Source;
+  key?: string | number;
+  testId?: string;
+  role?: string;
+  name?: string;
+  frame?: { testId: string };
+  ref?: string;
+};
+export interface Element {
+  type: string;
+  key?: string | number;
+  testId?: string;
+  frame?: { testId: string };
+  stableRole?: Extract<import('../../browser/ui-schema').WebSelector, { role: string }>;
+  label?: string;
+  obscured?: boolean;
+  selector: Selector;
+  actions: string[];
+  enabled: boolean;
+  actionable: boolean;
+  checked?: boolean;
+  selected?: boolean;
+  context?: string;
+  inputKind?: string;
+}
+export interface Observation {
+  route?: string;
+  blank?: boolean;
+  loading?: boolean;
+  truncated?: boolean;
+  elements: Element[];
+  canGoBack?: boolean;
+  viewport?: { width: number; height: number };
+  orientation?: 'PORTRAIT' | 'LANDSCAPE';
+}
+export interface Diagnostic {
+  kind: string;
+  severity: 'critical' | 'error' | 'warning' | 'environment' | 'blocked' | 'uncertain';
+  source?: 'framework' | 'unhandled';
+  fingerprint?: string;
+  ruleId?: string;
+  summary?: string;
+  frames?: string[];
+}
+export type NetworkReceipt =
+  | {
+      domain: 'http';
+      id: string;
+      at: number;
+      method: string;
+      request: string;
+      status?: number;
+      durationMs?: number;
+      mocked: boolean;
+      rule?: string;
+    }
+  | {
+      domain: 'ws';
+      id: string;
+      at: number;
+      connection: string;
+      direction: 'inbound' | 'outbound';
+      bytes: number;
+      outcome: string;
+      rule?: string;
+    };
+export interface Issue extends Diagnostic {
+  network?: NetworkReceipt[];
+  segment?: number;
+  signature?: string;
+  id: string;
+  firstStep: number;
+  lastStep: number;
+  count: number;
+  state: string;
+  screenshot?: string;
+  screenshotUnavailable?: string;
+  timeline?: Trace[];
+  lastOccurrence?: IssueOccurrence;
+  pathSamples?: IssueOccurrence[];
+}
+export interface IssueOccurrence {
+  step: number;
+  state: string;
+  action?: string;
+  path: string;
+}
+export interface Action {
+  tool: string;
+  identity: string;
+  stable?: Selector;
+  input?: number;
+  direction?: 'up' | 'down' | 'left' | 'right';
+  keyName?: 'Enter' | 'Tab' | 'Escape';
+  viewport?: NonNullable<Observation['viewport']>;
+  orientation?: NonNullable<Observation['orientation']>;
+}
+export interface Trace {
+  step: number;
+  segment?: number;
+  at: number;
+  before: string;
+  after?: string;
+  action: Action;
+  status: 'dispatched' | 'executed' | 'skipped' | 'uncertain';
+  code?: string;
+  durationMs?: number;
+}
+export interface GraphNode {
+  id: string;
+  page?: string;
+  segment?: number;
+  visits: number;
+  firstSeenAt: number;
+  discovered: Record<string, number>;
+  executed: Record<string, number>;
+}
+export interface GraphEdge {
+  from: string;
+  to: string;
+  action: string;
+  tool?: string;
+  count: number;
+}
+export interface MonkeyTrend {
+  elapsedMs: number;
+  states: number;
+  requests?: number;
+  heapBytes?: number;
+}
+export type Status =
+  | 'queued'
+  | 'preparing'
+  | 'running'
+  | 'paused'
+  | 'stopping'
+  | 'finalizing'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'blocked'
+  | 'uncertain';
+export interface MonkeyState {
+  version: 1;
+  runId: string;
+  runtime: Source;
+  mode: MonkeyConfig['mode'];
+  status: Status;
+  startedAt: number;
+  finishedAt?: number;
+  heartbeat: number;
+  seed: number;
+  steps: number;
+  states: number;
+  edges: number;
+  discovered: number;
+  exercised: number;
+  truncated: boolean;
+  issues: number;
+  omittedIssues: number;
+  networkReceipts?: number;
+  omittedNetworkReceipts?: number;
+  recoveries: number;
+  recoveryAttempts?: number;
+  blockedCount?: number;
+  elements?: number;
+  trends?: MonkeyTrend[];
+  cleanup: 'pending' | 'confirmed' | 'unconfirmed';
+  reason?: string;
+  configHash?: string;
+  plan?: {
+    actions: readonly string[];
+    device?: string;
+    profileId: string;
+    mockSceneId?: string;
+    mockSceneIds?: string[];
+    limits: MonkeyConfig['limits'];
+    effective?: {
+      strategy: MonkeyConfig['strategy'];
+      detectors: MonkeyConfig['detectors'];
+      evidence: MonkeyConfig['evidence'] & { trace: true };
+      setup?: MonkeyConfig['setup'];
+      verify: MonkeyConfig['verify'];
+      reset?: MonkeyConfig['reset'];
+      maxInputLength: number;
+      runnerTimeoutSeconds?: number;
+      syntheticInputCount: number;
+      expectedPollingCount: number;
+      mockDelayMsByScene: MonkeyConfig['mockDelayMsByScene'];
+      flutterChannels?: MonkeyConfig['flutterChannels'];
+      flutterDeviceLifecycle?: boolean;
+      webViewport?: { width: number; height: number };
+      webLocale?: string;
+      webCycleVisibility?: boolean;
+      headless?: boolean;
+    };
+  };
+  segment?: number;
+  segments?: {
+    number: number;
+    mockSceneId?: string;
+    steps: number;
+    status: string;
+    cleanup?: string;
+    networkReceipts?: number;
+    report?: string;
+    restartAfterCrash?: boolean;
+  }[];
+  report?: string;
+  result?: 'issues_found' | 'no_issues_observed';
+  elapsedMs?: number;
+  remainingSteps?: number;
+  repeated?: number;
+  remainingMs?: number;
+  currentState?: string;
+  timeline?: Trace[];
+  sourceRunId?: string;
+  replayAttempt?: number;
+  shortestVerifiedSteps?: number;
+  issueId?: string;
+  replay?: 'reproduced' | 'not_reproduced' | 'path_invalid';
+}

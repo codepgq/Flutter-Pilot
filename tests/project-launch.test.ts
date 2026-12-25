@@ -12,6 +12,7 @@ import {
   ProjectLaunchController,
   suggestedLaunchProfiles,
   validateLaunchDocument,
+  WebReadinessRedirectError,
 } from '../src/project-launch';
 
 let root: string;
@@ -384,6 +385,53 @@ describe('project launch configuration', () => {
     expect(controller.snapshot().status).toBe('idle');
     await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toBeDefined();
     await controller.dispose();
+  });
+
+  it('stops an isolated Web launch without following a readiness redirect', async () => {
+    const reached = vi.fn();
+    const canary = createHttpServer((_, response) => {
+      reached();
+      response.end('not the test host');
+    });
+    canary.listen(0, '127.0.0.1');
+    await once(canary, 'listening');
+    const address = canary.address();
+    if (!address || typeof address === 'string') throw new Error('No canary address');
+    const port = await availablePort();
+    const file = join(root, 'launch.json');
+    const url = `http://127.0.0.1:${port}/`;
+    await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { dev: 'node server.cjs' } }));
+    await writeFile(
+      join(root, 'server.cjs'),
+      `require('node:http').createServer((q,r)=>r.writeHead(302, {location: 'http://127.0.0.1:${address.port}/'}).end()).listen(${port},'127.0.0.1');`,
+    );
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        profiles: [{ ...webProfile, packageManager: 'npm', script: 'dev', url, readyTimeoutMs: 5000 }],
+      }),
+    );
+    const controller = new ProjectLaunchController({
+      workspace: root,
+      file,
+      assertMutable: vi.fn(),
+      requireDirectWebReadiness: true,
+      flutterConfigurations: () => [],
+      flutterSessions: () => [],
+      startFlutter: vi.fn(),
+      stopFlutter: vi.fn(),
+    });
+    try {
+      await controller.initialize();
+      await expect(controller.start('web-dev')).rejects.toBeInstanceOf(WebReadinessRedirectError);
+      expect(reached).not.toHaveBeenCalled();
+      await expect(fetch(url, { redirect: 'manual' })).rejects.toBeDefined();
+    } finally {
+      await controller.dispose();
+      canary.closeAllConnections();
+      await new Promise<void>((resolve) => canary.close(() => resolve()));
+    }
   });
 
   it('does not claim an already-running Web URL as the newly started process', async () => {

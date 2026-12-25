@@ -40,6 +40,8 @@ const tools = new Set([
   'list_routes',
   'navigate',
   'get_interactive_elements',
+  'monkey_runtime_monitor',
+  'monkey_target_input',
   'get_ui_snapshot',
   'find_widget',
   'tap',
@@ -62,7 +64,8 @@ export class VmUiController {
   private generation = 0;
   private disposed = false;
   private queue: Promise<unknown> = Promise.resolve();
-  private anchor?: { isolateId: string; libraryId: string; stateId: string; zoneId: string };
+  private anchor?: { isolateId: string; libraryId: string; stateId: string; zoneId: string; monitor?: true };
+  private monitorRequested = false;
   private readonly pending = new Map<
     string,
     { resolve: (value: UiResult) => void; timer: ReturnType<typeof setTimeout> }
@@ -101,10 +104,45 @@ export class VmUiController {
       : { supported: false, reason: result.message };
   }
 
+  get runtimeMonitorActive(): boolean {
+    return this.anchor?.monitor === true;
+  }
+
+  isRuntimeDiagnostic(notification: any): boolean {
+    const event = notification?.params?.event;
+    return (
+      this.monitorRequested &&
+      this.anchor !== undefined &&
+      notification?.method === 'streamNotify' &&
+      notification.params?.streamId === 'Extension' &&
+      event?.extensionKind === 'flutter_pilot.monkey.error' &&
+      event.isolate?.id === this.anchor.isolateId &&
+      event.extensionData?.session === this.runtimeMonitorSession(this.generation)
+    );
+  }
+
+  private runtimeMonitorSession(generation: number): string {
+    return `${this.tag}:${generation}`;
+  }
+
+  /** Check the UI isolate itself, bypassing the input queue without dispatching UI work. */
+  async heartbeat(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const anchor = this.anchor;
+    if (!anchor || this.disposed) throw new Error('Flutter UI anchor unavailable');
+    // A VM evaluate response can arrive while the Flutter isolate's normal
+    // event loop is blocked. Wait for the injected Future to actually run.
+    const result = await this.dispatch('probe', {}, this.generation, signal);
+    if (!result.ok || this.anchor !== anchor) throw new Error('Flutter UI heartbeat unconfirmed');
+  }
+
   execute(tool: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<UiResult> {
     const generation = this.generation;
-    const cancelled = () => failure('CANCELLED', '截图已取消或超过时限。');
-    const captureSignal = tool === 'take_screenshot' ? signal : undefined;
+    const cancelled = () => failure('CANCELLED', 'UI 读取已取消或超过时限。');
+    const captureSignal =
+      tool === 'take_screenshot' || (tool === 'get_interactive_elements' && args.monkey === true)
+        ? signal
+        : undefined;
     const operation = this.queue.then(async () => {
       if (captureSignal?.aborted) return cancelled();
       if (this.disposed || generation !== this.generation)
@@ -122,7 +160,7 @@ export class VmUiController {
         await this.ensureAnchor(current);
         if (current !== this.generation || this.disposed) return invalidated();
         if (captureSignal?.aborted) return cancelled();
-        const result = await this.dispatch(tool, args, current, captureSignal);
+        const result = await this.dispatchWithMonitor(tool, args, current, captureSignal);
         if (result !== rejectedLaunch || current !== this.generation) return result;
         // Retire stale refs and queued input. Never replay writes or a scrolling capture.
         this.invalidate();
@@ -131,7 +169,7 @@ export class VmUiController {
         await this.ensureAnchor(current, cached.isolateId);
         if (current !== this.generation || this.disposed) return invalidated();
         if (captureSignal?.aborted) return cancelled();
-        const retry = await this.dispatch(tool, args, current, captureSignal);
+        const retry = await this.dispatchWithMonitor(tool, args, current, captureSignal);
         if (retry === rejectedLaunch && current === this.generation) this.invalidate();
         return retry;
       } catch {
@@ -183,6 +221,7 @@ export class VmUiController {
         'edit_text',
         'scroll',
         'wait_for_widget',
+        'monkey_target_input',
       ].includes(tool) &&
         !(validKey(args.key) || uiSelectorSchema.safeParse(args.selector).success)) ||
       (args.ancestor !== undefined && !validKey(args.ancestor))
@@ -333,7 +372,7 @@ export class VmUiController {
         }
         const template = this.template
           .replaceAll('__SESSION__', dartLiteral(this.tag))
-          .replaceAll('__REF_SESSION__', dartLiteral(`${this.tag}:${generation}`))
+          .replaceAll('__REF_SESSION__', dartLiteral(this.runtimeMonitorSession(generation)))
           .replaceAll('__LOCATION__', location ? 'creationLocation' : '((dynamic e) => null)');
         const result = await this.evaluate(
           isolate.id,
@@ -363,6 +402,27 @@ export class VmUiController {
     throw new Error('No supported Flutter UI isolate');
   }
 
+  private async dispatchWithMonitor(
+    tool: string,
+    args: Record<string, unknown>,
+    generation: number,
+    signal?: AbortSignal,
+  ): Promise<UiResult> {
+    if (signal?.aborted) return failure('CANCELLED', 'UI 读取已取消或超过时限。');
+    const anchor = this.anchor!;
+    if (tool === 'monkey_runtime_monitor') this.monitorRequested = true;
+    if (this.monitorRequested && !anchor.monitor) {
+      const installed = await this.dispatch('monkey_runtime_monitor', {}, generation, signal);
+      if (!installed.ok) return installed;
+      if (anchor !== this.anchor)
+        return failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');
+      anchor.monitor = true;
+    }
+    if (signal?.aborted) return failure('CANCELLED', 'UI 读取已取消或超过时限。');
+    if (tool === 'monkey_runtime_monitor') return { ok: true };
+    return this.dispatch(tool, args, generation, signal);
+  }
+
   private async dispatch(
     tool: string,
     args: Record<string, unknown>,
@@ -390,7 +450,7 @@ export class VmUiController {
       this.pending.delete(operationId);
       pending.resolve(value);
     };
-    const abort = () => complete(failure('CANCELLED', '截图已取消或超过时限。'));
+    const abort = () => complete(failure('CANCELLED', 'UI 读取已取消或超过时限。'));
     signal?.addEventListener('abort', abort, { once: true });
     const evaluation = this.evaluate(
       anchor.isolateId,
@@ -421,9 +481,14 @@ export class VmUiController {
     }
     this.pending.clear();
     if (anchor)
-      void this.evaluate(anchor.isolateId, anchor.libraryId, "state['active'] = false", {
-        state: anchor.stateId,
-      })
+      void this.evaluate(
+        anchor.isolateId,
+        anchor.libraryId,
+        "(() { state['stopMonkeyMonitor']?.call(); state['active'] = false; })()",
+        {
+          state: anchor.stateId,
+        },
+      )
         .catch(() => {})
         .finally(() =>
           this.rpc

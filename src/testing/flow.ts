@@ -130,10 +130,22 @@ function pathFor(test: TestCase) {
     );
   const assertions = new Map<string, { kind: string; detail: string; timeoutMs?: number }>();
   for (const [kind, items] of Object.entries(test.expect))
-    for (const entry of items ?? []) {
+    for (const entry of Array.isArray(items) ? items : []) {
       const detail = assertionDetail(entry);
       assertions.set(entry.id, { kind, detail, timeoutMs: entry.timeoutMs });
     }
+  if (test.expect.noRuntimeErrors)
+    assertions.set('no-runtime-errors', { kind: 'runtime', detail: '观察窗口内无运行时异常' });
+  if (test.expect.noVisualStall)
+    assertions.set('no-visual-stall', {
+      kind: 'runtime',
+      detail:
+        '观察窗口内无持续页面异常：' +
+        test.expect.noVisualStall.kind +
+        ' / ' +
+        test.expect.noVisualStall.durationMs +
+        ' ms',
+    });
   if (test.requiresLogin) add('人工登录', '等待登录确认', 'login');
   for (const [i, step] of (test.setup ?? []).entries())
     action('setup' + (i + 1), step.action, step.inputs, '前置');

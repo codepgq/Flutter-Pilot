@@ -1,3 +1,15 @@
+import { monkeyTools } from './testing/monkey/tools';
+import {
+  controlMonkey,
+  exportMonkeyCase,
+  getMonkeyRun,
+  listMonkeyProfiles,
+  listMonkeyRuns,
+  monkeyEvidence,
+  preflightMonkey,
+  startMonkey,
+} from './testing/monkey/service';
+import type { MonkeyRequest } from './testing/monkey/model';
 import { matchingOutboundPeers } from './testing/ws-selector';
 import { quickMode, type QuickMode, type QuickPlans } from './testing/quick-modes';
 import {
@@ -211,31 +223,33 @@ export async function activate(context: vscode.ExtensionContext) {
     await session.reveal();
     return session;
   };
-  const command = (name: string, fn: () => Promise<unknown>) =>
+  const command = (name: string, fn: (...args: any[]) => Promise<unknown>) =>
     context.subscriptions.push(
-      vscode.commands.registerCommand(name, () =>
-        fn().catch((error) => vscode.window.showErrorMessage(messageOf(error))),
+      vscode.commands.registerCommand(name, (...args: any[]) =>
+        fn(...args).catch((error) => vscode.window.showErrorMessage(messageOf(error))),
       ),
     );
   command('flutterPilot.open', open);
-  command('flutterPilot.openTestCenter', async () => {
+  command('flutterPilot.openTestCenter', async (directory?: string, section?: string) => {
     if (!vscode.workspace.isTrusted || vscode.env.remoteName)
       throw new Error('测试中心只支持受信任的本机工作区。');
     const folders = vscode.workspace.workspaceFolders?.filter(({ uri }) => uri.scheme === 'file') ?? [];
     const folder =
-      folders.length === 1
+      folders.find((item) => item.uri.fsPath === directory) ??
+      (folders.length === 1
         ? folders[0]
         : (
             await vscode.window.showQuickPick(
               folders.map((folder) => ({ label: folder.name, folder })),
               { title: '选择测试中心所在工作区' },
             )
-          )?.folder;
+          )?.folder);
     if (!folder) return;
     const workspace = folder.uri.fsPath;
     const existing = debugPanels.get(workspace);
     if (existing) {
       existing.reveal();
+      if (section === 'monkey') void existing.webview.postMessage({ type: 'pilot.center.monkey' });
       return;
     }
     let url = await findDebugCenter(workspace);
@@ -268,6 +282,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const js = (file: string) => panel.webview.asWebviewUri(vscode.Uri.joinPath(resource, file)).toString();
     const html = await readFile(join(resource.fsPath, 'debug-center.html'), 'utf8');
     panel.webview.html = html
+      .replace('<body>', section === 'monkey' ? '<body data-start-section="monkey">' : '<body>')
       .replace(
         '<head>',
         `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; worker-src blob:; style-src 'unsafe-inline';">`,
@@ -302,7 +317,7 @@ export async function activate(context: vscode.ExtensionContext) {
       }
       if (
         message.type === 'pilot.center.openReport' &&
-        /^[a-f0-9-]{36}\/(?:report\.html|batch\.json)$/.test(path)
+        /^(?:monkey-report\/)?[a-f0-9-]{36}\/(?:report\.html|batch\.json)$/.test(path)
       ) {
         await vscode.env.openExternal(vscode.Uri.parse(`${base}${path}`));
         return;
@@ -311,10 +326,12 @@ export async function activate(context: vscode.ExtensionContext) {
       const { method, body, id } = message;
       const read =
         method === 'GET' &&
-        /^(api(?:\?suiteOffset=\d+)?|definitions|[a-f0-9-]{36}\/(?:batch|[1-9]\d{0,2})\.json)$/.test(path);
+        /^(monkey\/(?:profiles|runs|[a-f0-9-]{36}(?:\/(?:issues|graph))?)|api(?:\?suiteOffset=\d+)?|definitions|[a-f0-9-]{36}\/(?:batch|[1-9]\d{0,2})\.json)$/.test(
+          path,
+        );
       const write =
         method === 'POST' &&
-        /^(flow|flow-run|definitions|(?:suite|test|cancel|next)\/[A-Za-z0-9_.-]{1,128}(?:\?suite=[A-Za-z0-9_.-]{1,128})?)$/.test(
+        /^(monkey\/(?:preflight|run|[a-f0-9-]{36}\/(?:pause|resume|cancel|replay|minimize|export))|flow|flow-run|definitions|(?:suite|test|cancel|next)\/[A-Za-z0-9_.-]{1,128}(?:\?suite=[A-Za-z0-9_.-]{1,128})?)$/.test(
           path,
         ) &&
         (body === undefined ||
@@ -2626,6 +2643,56 @@ class Workbench {
       throw new McpToolError('TEST_CLEANUP_FAILED', '测试临时环境未能完整恢复，请检查连接与场景状态。');
     this.testEnvironments.delete(runId);
   }
+  private async executeMonkeyTool(tool: string, args: Record<string, unknown>, signal: AbortSignal) {
+    if (!vscode.workspace.isTrusted || vscode.env.remoteName)
+      throw new McpToolError('DEBUG_LOCAL_ONLY', 'Monkey 只支持受信任的本机项目。');
+    const workspace = this.folder.uri.fsPath;
+    const { sessionId: _session, runId, issueId, limit, offset, ...input } = args;
+    const id = runId as string,
+      issue = issueId as string;
+    if (tool === 'list_monkey_profiles') return listMonkeyProfiles(workspace);
+    if (tool === 'preflight_monkey')
+      return preflightMonkey(
+        workspace,
+        input as MonkeyRequest,
+        signal,
+        join(this.context.extensionPath, 'resources'),
+      );
+    if (tool === 'list_monkey_runs') return listMonkeyRuns(workspace);
+    if (tool === 'get_monkey_run') return getMonkeyRun(workspace, id);
+    if (tool === 'get_monkey_issues' || tool === 'get_monkey_graph')
+      return monkeyEvidence(
+        workspace,
+        id,
+        tool === 'get_monkey_issues' ? 'issues' : 'graph',
+        offset as number,
+        limit as number,
+      );
+    if (tool === 'pause_monkey_run' || tool === 'resume_monkey_run' || tool === 'cancel_monkey_run')
+      return controlMonkey(
+        workspace,
+        id,
+        tool === 'pause_monkey_run' ? 'pause' : tool === 'resume_monkey_run' ? 'resume' : 'cancel',
+      );
+    if (tool === 'export_monkey_case') return exportMonkeyCase(workspace, id, issue);
+    this.ensureAppLaunchIdle();
+    if (this.tests.snapshot.activeRunId || this.workflowOwner)
+      throw new McpToolError('PROJECT_BUSY', '先结束此项目已有的运行会话。');
+    const node = await detectNodeRuntime(this.mcpState.nodePath);
+    if (!node) throw new McpToolError('NODE_UNAVAILABLE', '找不到独立 Monkey 所需的 Node.js。');
+    return startMonkey(
+      { workspace, node, entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs') },
+      input as MonkeyRequest,
+      signal,
+      tool === 'run_monkey'
+        ? undefined
+        : {
+            sourceRunId: id,
+            issueId: issue,
+            minimize: tool === 'minimize_monkey_issue',
+          },
+    );
+  }
   private async executeDebugTestTool(tool: string, args: Record<string, unknown>, signal: AbortSignal) {
     if (!vscode.workspace.isTrusted || vscode.env.remoteName)
       throw new McpToolError('DEBUG_LOCAL_ONLY', '独立测试只支持受信任的本机 Flutter 项目。');
@@ -3222,6 +3289,7 @@ class Workbench {
               !this.mcpState.enabled
             )
               return { ok: false, code: 'SESSION_INVALIDATED', message: 'MCP 会话已关闭，操作未执行。' };
+            if (Object.hasOwn(monkeyTools, tool)) return this.executeMonkeyTool(tool, args, context.signal);
             if (Object.hasOwn(debugTestMcpTools, tool))
               return this.executeDebugTestTool(tool, args, context.signal);
             if (tool === 'get_automation_status') return this.automation.execute(tool, args, context.signal);
@@ -3556,6 +3624,10 @@ class Workbench {
     if (action === 'tests.manual') {
       const guide = await ensureProjectDocs(this.project.directory);
       await vscode.window.showTextDocument(vscode.Uri.file(guide), { preview: false });
+      return;
+    }
+    if (action === 'tests.monkey') {
+      await vscode.commands.executeCommand('flutterPilot.openTestCenter', this.folder.uri.fsPath, 'monkey');
       return;
     }
     if (action === 'tests.open') {

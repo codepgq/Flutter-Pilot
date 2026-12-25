@@ -210,6 +210,14 @@ const test = z
         ws: z.array(ws).max(100).optional(),
         ui: z.array(ui).max(100).optional(),
         uiGroups: z.array(uiGroup).max(100).optional(),
+        noRuntimeErrors: z.literal(true).optional(),
+        noVisualStall: z
+          .object({
+            kind: z.enum(['blank', 'loading']),
+            durationMs: z.number().int().min(250).max(120000),
+          })
+          .strict()
+          .optional(),
       })
       .strict(),
     outcomes: z.array(outcome).min(2).max(10).optional(),
@@ -457,6 +465,8 @@ export function validateTestDocument(value: unknown): TestDocument {
       ...(item.expect.ws ?? []),
       ...(item.expect.ui ?? []),
       ...(item.expect.uiGroups ?? []),
+      ...(item.expect.noRuntimeErrors ? [{ id: 'no-runtime-errors' }] : []),
+      ...(item.expect.noVisualStall ? [{ id: 'no-visual-stall' }] : []),
     ];
     if (!assertions.length && !item.outcomes?.length) invalid('Test Case 至少需要一项业务断言。');
     const assertionIds = new Set<string>();

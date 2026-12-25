@@ -318,17 +318,17 @@ HTTP 匹配支持方法、主机、路径、查询、请求头及 [JSON 请求�
 
 ## 项目文件与升级
 
-| 文件                                                  | 用途                                                                                                               |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `.flutter-pilot/project.json`                         | 项目标识和工作台接入配置。                                                                                         |
-| `.flutter-pilot/launch.json`                          | IDE 中 Web/Flutter 的命名启动项。                                                                                  |
-| `.flutter-pilot/scenes/index.json`                    | Scene v2 根清单，引用规则、正文、targets 和 actions。                                                              |
-| `.flutter-pilot/docs/README.md`                       | [使用手册](resources/testing/docs/README.md)，工作台「测试 → 单条调试」可直接打开。                                |
-| `.flutter-pilot/tests/index.json`                     | [测试目录清单](docs/testing.md#流程图和用例迁移)，按 cases 和 suites 映射定位资源，launch 保存启动配置。           |
+| 文件                                                  | 用途                                                                                                                                                             |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.flutter-pilot/project.json`                         | 项目标识和工作台接入配置。                                                                                                                                       |
+| `.flutter-pilot/launch.json`                          | IDE 中 Web/Flutter 的命名启动项。                                                                                                                                |
+| `.flutter-pilot/scenes/index.json`                    | Scene v2 根清单，引用规则、正文、targets 和 actions。                                                                                                            |
+| `.flutter-pilot/docs/README.md`                       | [使用手册](resources/testing/docs/README.md)，工作台「测试 → 单条调试」可直接打开。                                                                              |
+| `.flutter-pilot/tests/index.json`                     | [测试目录清单](docs/testing.md#流程图和用例迁移)，按 cases 和 suites 映射定位资源，launch 保存启动配置。                                                         |
 | `.flutter-pilot/quick-test.json`                      | 一键测试范围。在「测试 → 选择业务套件」跨批次多选。多套件时必须指定 `suites`，部分选择由 `caseFilters` 记录。详见 [分类批量测试](docs/testing.md#分类批量测试)。 |
-| `.flutter-pilot/tests.json`                           | 旧版测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。                                       |
-| `.flutter-pilot/suites.json`                          | 旧版独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                                                          |
-| `.flutter-pilot/test-center.local.json` 与 `reports/` | 本机发现信息和运行产物，不进版本库。                                                                               |
+| `.flutter-pilot/tests.json`                           | 旧版测试用例；v2 保持既有语义，独立 runner 支持有序检查点和运行时步骤的 v3。                                                                                     |
+| `.flutter-pilot/suites.json`                          | 旧版独立 runner 的 Debug 入口、套件、公共夹具及权限配置。                                                                                                        |
+| `.flutter-pilot/test-center.local.json` 与 `reports/` | 本机发现信息和运行产物，不进版本库。                                                                                                                             |
 
 ### 升级现有项目
 
@@ -389,3 +389,7 @@ npm run test:proxy
 ## 许可证与第三方组件
 
 本仓库采用 [MIT License](LICENSE)。第三方组件声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## Monkey 智能探索
+
+在独立测试宿主运行 Flutter / Web [Monkey 智能探索](docs/monkey.md)：支持限时或限步、独立超时保护、多个 Mock 串行探索、页面状态图、异常证据、显式复现、路径缩减与回归草稿。当前真实设备验收范围见 [验收清单](docs/monkey-acceptance.md)。

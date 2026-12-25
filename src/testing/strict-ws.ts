@@ -23,6 +23,8 @@ type Session = {
   verified: boolean;
   phase: string;
   fail(error: TestError): void;
+  onReceipt?(record: WsMessage): void;
+  abnormalClose?(code: number): void;
 };
 
 export function debugWsUrl(raw: string) {
@@ -108,7 +110,7 @@ export class StrictWs {
         current.fail(new TestError('missing_mock', `${current.phase}：未声明的 WS 业务端点，已阻断。`));
         return;
       }
-      if (current.sockets.size >= 32 || current.opened >= 10000) {
+      if (current.sockets.size >= 32 || (!current.onReceipt && current.opened >= 10000)) {
         reject(503);
         current.fail(new TestError('CAPTURE_LOST', 'WS 连接观察容量已耗尽。'));
         return;
@@ -131,8 +133,10 @@ export class StrictWs {
         const active = () => this.current === current && generation === current.generation;
         peer.on('close', (code) => {
           current.sockets.delete(record.id);
-          if (active() && code !== 1000 && code !== 1001 && code !== 1005)
+          if (active() && code !== 1000 && code !== 1001 && code !== 1005) {
+            current.abnormalClose?.(code);
             current.fail(new TestError('CAPTURE_LOST', '本轮 WS 连接异常关闭，观察证据可能不完整。'));
+          }
         });
         peer.on('error', () => {
           if (active()) current.fail(new TestError('CAPTURE_LOST', 'WS 帧损坏、超限或传输断开。'));
@@ -191,6 +195,17 @@ export class StrictWs {
     }
     const effective = rule?.action.type === 'drop' ? undefined : (rule?.action.text ?? text);
     const bytes = Buffer.byteLength(text);
+    if (current.onReceipt) {
+      const incoming = bytes + (effective === undefined ? 0 : Buffer.byteLength(effective));
+      while (
+        current.evidence.length &&
+        (current.evidence.length >= 256 || current.bytes + incoming > maxEvidence)
+      ) {
+        const oldest = current.evidence.shift()!;
+        current.bytes -=
+          oldest.bytes + (oldest.effective === undefined ? 0 : Buffer.byteLength(oldest.effective));
+      }
+    }
     current.bytes += bytes + (effective === undefined ? 0 : Buffer.byteLength(effective));
     if (bytes > maxFrame || current.evidence.length >= 10000 || current.bytes > maxEvidence) {
       current.fail(new TestError('CAPTURE_LOST', 'WS 消息观察容量已耗尽。'));
@@ -214,6 +229,7 @@ export class StrictWs {
       ruleId: rule?.id,
     } as const;
     current.evidence.push(value);
+    current.onReceipt?.(value);
     return value;
   }
 
@@ -224,6 +240,7 @@ export class StrictWs {
     fail: Session['fail'],
     sequence = { next: 0 },
     replyRuleIds: readonly string[] = [],
+    abnormalClose?: Session['abnormalClose'],
   ) {
     const activeRules = rules.filter(({ enabled }) => enabled);
     const normalized = new Set(endpoints.map(debugWsUrl));
@@ -243,6 +260,7 @@ export class StrictWs {
       verified: false,
       phase: '启动',
       fail,
+      abnormalClose,
     };
   }
 
@@ -263,6 +281,9 @@ export class StrictWs {
   }
   records() {
     return this.current?.evidence.slice() ?? [];
+  }
+  rollingEvidence(emit: (record: WsMessage) => void) {
+    if (this.current) this.current.onReceipt = emit;
   }
   get opened() {
     return this.current?.opened ?? 0;

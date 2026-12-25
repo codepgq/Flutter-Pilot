@@ -82,20 +82,20 @@ VM 认证地址不写入 Agent 配置。桥接进程通过私有 Unix socket 访
 
 MCP 在连接初始化的 `instructions` 中发送功能介绍和“用户任务 → 工具 → 使用前提”指引。初始化说明、`overview.capabilityRoutes` 和 `capabilities` Prompt 共用[功能映射](../src/mcp/capabilities.ts)，`tools/list` 提供工具描述及实际参数 schema。
 
-| 用户任务示例                               | 功能与主要入口                                                                                                 |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| “截图”“截屏”“screenshot”“长截图”“对比布局” | 当前 Flutter App 优先 `take_screenshot`；长图先 `list_screenshot_targets`                                      |
-| “启动 App”“热重载”“热重启”                 | `list_sessions` 确认已有会话，按需 `start_app`／`hot_reload`／`hot_restart`                                    |
-| “查接口报错”“模拟空数据、失败或资产数据”   | `get_network_status`、`get_requests`／`get_request`，需要 Mock 时重载并激活 Scene                              |
+| 用户任务示例                               | 功能与主要入口                                                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| “截图”“截屏”“screenshot”“长截图”“对比布局” | 当前 Flutter App 优先 `take_screenshot`；长图先 `list_screenshot_targets`                                  |
+| “启动 App”“热重载”“热重启”                 | `list_sessions` 确认已有会话，按需 `start_app`／`hot_reload`／`hot_restart`                                |
+| “查接口报错”“模拟空数据、失败或资产数据”   | `get_network_status`、`get_requests`／`get_request`，需要 Mock 时重载并激活 Scene                          |
 | “查 WS 正文和历史”“模拟推送”“发送消息”     | `get_ws_messages`／`get_ws_message`，断开后传 `history`。在线操作用 `inject_ws_message`／`send_ws_message` |
-| “清理当前 HTTP/WS 历史”                    | `clear_network_history`（显式确认，限定当前 target）                                                           |
-| “找控件”“点击”“滚动”“拖拽”“检查 Key”       | `get_interactive_elements`／`get_ui_snapshot`／`find_widget`、交互工具及 `inspect_key_issues`                                              |
-| “输入”“清空”“复制粘贴”“收起键盘”           | `enter_text`／`edit_text`、`get_keyboard_state`／`hide_keyboard` 等键盘工具                                    |
-| “权限弹窗”“通知栏”“返回”“旋转设备”         | 按需检查设备通道，使用原生快照、交互或 `device_action`                                                         |
-| “登录到主页”“执行已有操作”“保存复用流程”   | `list_scenes` → `list_scene_actions` → `run_scene_action`，查询或取消运行                                      |
-| “验证真实 API”“我已登录，继续” | [检查用例模式和等待状态](#已连接-app-的真实请求与登录确认)，按原运行 ID 继续 |
-| “回归测试”“验证 HTTP/WS/UI 关联结果”       | `list_tests` → `run_test` → `get_test_run`，需要时 `cancel_test_run`                                           |
-| “支持什么功能”“查看参数”                   | 离线 `get_usage_guide`、`capabilities` 及工具同名 Prompt                                                       |
+| “清理当前 HTTP/WS 历史”                    | `clear_network_history`（显式确认，限定当前 target）                                                       |
+| “找控件”“点击”“滚动”“拖拽”“检查 Key”       | `get_interactive_elements`／`get_ui_snapshot`／`find_widget`、交互工具及 `inspect_key_issues`              |
+| “输入”“清空”“复制粘贴”“收起键盘”           | `enter_text`／`edit_text`、`get_keyboard_state`／`hide_keyboard` 等键盘工具                                |
+| “权限弹窗”“通知栏”“返回”“旋转设备”         | 按需检查设备通道，使用原生快照、交互或 `device_action`                                                     |
+| “登录到主页”“执行已有操作”“保存复用流程”   | `list_scenes` → `list_scene_actions` → `run_scene_action`，查询或取消运行                                  |
+| “验证真实 API”“我已登录，继续”             | [检查用例模式和等待状态](#已连接-app-的真实请求与登录确认)，按原运行 ID 继续                               |
+| “回归测试”“验证 HTTP/WS/UI 关联结果”       | `list_tests` → `run_test` → `get_test_run`，需要时 `cancel_test_run`                                       |
+| “支持什么功能”“查看参数”                   | 离线 `get_usage_guide`、`capabilities` 及工具同名 Prompt                                                   |
 
 查看当前目标下所有 WS 服务端推送正文时，可先用 `get_ws_connections` 查看连接，再省略 `connectionId`、按 `direction:"inbound"` 和 `includeBodies:true` 调用 `get_ws_messages`，按 `total` 和 `limit`/`offset` 遍历所有页；若只查某条连接，再传其准确 `connectionId`。检查每条消息的 `original`、`effective`、`encoding`、`bytes` 和 `truncated`。大响应可减小页大小；二进制正文按 base64 表示，超出采集/存储上限的消息会标记截断。HTTP 则先从 `get_requests` 选 ID，再调用 `get_request` 读取详情。采集启用前的请求和消息无法追溯补录。
 
@@ -198,7 +198,7 @@ Agent 的可调用能力由 `tools/list` 提供，Prompts 是可选的使用指�
 | `list_scene_actions` / `list_tests`           | 查询已加载 Scene 操作 / 测试定义和路径，不要求 VM 在线                                                        |
 | `save_test`                                   | 在受信任本机项目写入单个用例，新增省略 revision，更新时按 list_tests 返回的 revision 检查冲突                 |
 | `run_scene_action` / `run_test`               | 接受 `sessionId`、`sceneId` + `actionId` / `testId`、可选字符串 `inputs` 和 `backend`，显式启动并返回 `runId` |
-| `resume_test_run` | 用户确认登录后用原 `sessionId` 和 `runId` 继续等待中的用例 |
+| `resume_test_run`                             | 用户确认登录后用原 `sessionId` 和 `runId` 继续等待中的用例                                                    |
 | `get_scene_action_run` / `get_test_run`       | 接受 `sessionId`、`runId`，只读查询进度、步骤与证据                                                           |
 | `cancel_scene_action_run` / `cancel_test_run` | 接受 `sessionId`、`runId`，停止后续动作，等待当前动作结束和资源释放                                           |
 
@@ -354,9 +354,9 @@ auto 在设备连接后使用设备输入；失败不会换通道重放。device
 | `list_scene_actions` / `run_scene_action`          | 读取或显式运行保存的参数化操作流程                                                                                        |
 | `get_scene_action_run` / `cancel_scene_action_run` | 查询或取消流程；completed 仅代表操作完成                                                                                  |
 | `list_tests` / `run_test`                          | 读取或显式运行含本轮 HTTP/WS/UI 断言的 Test Case                                                                          |
-| `resume_test_run` | [人工登录后继续原运行](#已连接-app-的真实请求与登录确认) |
+| `resume_test_run`                                  | [人工登录后继续原运行](#已连接-app-的真实请求与登录确认)                                                                  |
 | `get_test_run` / `cancel_test_run`                 | 查询或取消测试；只有 passed 表示测试通过                                                                                  |
-| `get_interactive_elements` | 发现可交互控件，返回可直接操作的临时 selector |
+| `get_interactive_elements`                         | 发现可交互控件，返回可直接操作的临时 selector                                                                             |
 | `get_ui_snapshot`                                  | 获取有界的已挂载 UI 结构                                                                                                  |
 | `find_widget`                                      | 按 Key 查询目标                                                                                                           |
 | `scroll` 无动画定位                                | Flutter 稳定 Key 配 `offset:240`、`offset:"max"` 或 `pageIndex:2`，三选一。参见 [Scene 示例](scene.md#flutter-无动画定位) |
@@ -464,3 +464,7 @@ Flutter 依据挂载控件和中心命中测试，Web 扫描主文档可见 DOM�
 ## Viktor 集成
 
 在命令面板复制 [Viktor 集成提示词](../resources/memory/viktor-integration.md)，由宿主 Agent 合并启动约定及完整执行流程。将集成文档和启动入口纳入 Git，避免新工作树缺少本地手册。无需新增 MCP 参数。离线时按项目文件初始化，连接后核对工作树。
+
+## Monkey 智能探索
+
+Monkey 的独立任务使用 `list_monkey_profiles → preflight_monkey → run_monkey → get_monkey_run`，另提供异常、状态图与回放工具。多个 Mock 用 `mockSceneIds`，预检检查全部所选 Scene；Replay 按异常所在运行段恢复 Mock。Flutter 预检必须明确登记额外出网通道；只有显式启用 `flutterDeviceLifecycle` 才检查准备好的私有 Appium，并在启动后确认 App 所属进程。Web 可选 `webCycleVisibility: true` 需同时传入 `headless: false`；`runnerTimeoutSeconds` 可单独限制整个运行器时间。离线发现 `monkey_testing`、`monkey_replay`、`monkey_issue_analysis`，详见 [Monkey 指南](monkey.md)。 仅分析既有任务使用只读查询；复现和缩减是独立任务，用返回的新 runId 查询。草稿导出仍使用原 runId 与 issueId，且要求已确认的实际复现轨迹。

@@ -92,6 +92,23 @@ describe('strict Debug websocket peer', () => {
     expect(failure).not.toHaveBeenCalled();
   });
 
+  it('rolls full Monkey frames while keeping each local mock receipt and rejecting unmatched frames', async () => {
+    const { bridge, connect, failure } = await fixture([url], [rule]);
+    const receipt = vi.fn();
+    bridge.ws.rollingEvidence(receipt);
+    const socket = connect();
+    await once(socket, 'open');
+    for (let i = 0; i < 280; ++i) socket.send('subscribe ' + i);
+    await vi.waitFor(() => expect(receipt).toHaveBeenCalledTimes(280));
+    expect(bridge.ws.records()).toHaveLength(256);
+    expect(bridge.ws.records().at(-1)).toMatchObject({ outcome: 'dropped', ruleId: rule.id });
+    expect(failure).not.toHaveBeenCalled();
+    socket.send('unmatched');
+    await vi.waitFor(() =>
+      expect(failure).toHaveBeenCalledWith(expect.objectContaining({ code: 'missing_mock' })),
+    );
+  });
+
   it('replies on the sending socket when public and private clients use the same URL', async () => {
     const connected = 'CONNECTED\nversion:1.2\n\n\0';
     const connectRule: WsRule = {

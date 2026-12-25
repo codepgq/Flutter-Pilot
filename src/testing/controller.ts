@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Backend } from '../automation/model';
@@ -77,6 +78,9 @@ export interface TestHost extends WorkflowHost {
   /** Resolve connections created by setup before the main observation window. */
   ready?(runId: string, signal: AbortSignal): Promise<void>;
   cleanup(runId: string, status?: TestRun['status']): Promise<void>;
+  runtimeErrors?(signal: AbortSignal): Promise<number>;
+  visualState?(signal: AbortSignal): Promise<{ blank: boolean; loading: boolean }>;
+  afterVerified?(runId: string, signal: AbortSignal): Promise<void>;
   aroundAction?(stepId: string, execute: () => Promise<void>, signal: AbortSignal): Promise<void>;
   baseline(): Promise<NetworkBaseline>;
   http(baseline: NetworkBaseline): Promise<HistoryEntry[]>;
@@ -101,7 +105,7 @@ export interface TestHost extends WorkflowHost {
 export interface TestAssertionResult {
   finishedAt?: number;
   id: string;
-  kind: 'http' | 'ws' | 'ui' | 'uiGroup';
+  kind: 'http' | 'ws' | 'ui' | 'uiGroup' | 'runtime';
   status: 'pending' | 'passed' | 'failed';
   message?: string;
   observation?: { comparison: string; expected: string; actual: string };
@@ -546,6 +550,10 @@ export class TestController {
       this.host.preflight?.(compiled);
     }
     const awaitByAssertion = new Map<string, Extract<TestStep, { await: string }>>();
+    if (test.expect.noRuntimeErrors && !this.host.runtimeErrors)
+      throw new TestError('INVALID_TEST', '此环境没有运行时异常观察通道，请使用独立 Debug 测试。');
+    if (test.expect.noVisualStall && !this.host.visualState)
+      throw new TestError('INVALID_TEST', '此环境没有页面状态观察通道，请使用独立 Debug 测试。');
     for (const step of test.steps ?? [])
       if ('await' in step) {
         awaitByAssertion.set(step.await, step);
@@ -767,6 +775,12 @@ export class TestController {
       status: 'running',
       steps: [],
       assertions: [
+        ...(test.expect.noVisualStall
+          ? [{ id: 'no-visual-stall', kind: 'runtime' as const, status: 'pending' as const }]
+          : []),
+        ...(test.expect.noRuntimeErrors
+          ? [{ id: 'no-runtime-errors', kind: 'runtime' as const, status: 'pending' as const }]
+          : []),
         ...(test.expect.http ?? []).map((v) => ({
           id: v.id,
           kind: 'http' as const,
@@ -1633,6 +1647,9 @@ export class TestController {
       check(active);
       await this.host.ready?.(run.runId, active.controller.signal);
       check(active);
+      const runtimeErrorsAtStart = prepared.test.expect.noRuntimeErrors
+        ? await this.host.runtimeErrors!(active.controller.signal)
+        : 0;
       const baseline = structuredClone(await this.host.baseline());
       active.baseline = baseline;
       check(active);
@@ -1799,10 +1816,59 @@ export class TestController {
       for (const expectation of prepared.test.expect.uiGroups ?? [])
         if (this.assertion(active, expectation.id).status !== 'passed')
           await this.uiGroup(active, prepared, expectation);
+      if (prepared.test.expect.noRuntimeErrors) {
+        const assertion = this.assertion(active, 'no-runtime-errors');
+        const count = (await this.host.runtimeErrors!(active.controller.signal)) - runtimeErrorsAtStart;
+        assertion.finishedAt = Date.now();
+        assertion.status = count > 0 ? 'failed' : 'passed';
+        assertion.message = count > 0 ? `观察到 ${count} 次运行时异常。` : '观察窗口内未捕获运行时异常。';
+        if (count > 0) throw new TestError('ASSERTION_RUNTIME_ERROR', assertion.message);
+      }
+      if (prepared.test.expect.noVisualStall) {
+        const { kind, durationMs } = prepared.test.expect.noVisualStall;
+        const assertion = this.assertion(active, 'no-visual-stall');
+        const start = performance.now();
+        let first: number | undefined;
+        let stalled = false;
+        const interval = Math.min(200, Math.floor(durationMs / 3));
+        do {
+          check(active);
+          const signal = AbortSignal.any([active.controller.signal, AbortSignal.timeout(2000)]);
+          const observed = await this.host.visualState!(signal);
+          signal.throwIfAborted();
+          const now = performance.now();
+          first = observed[kind] ? (first ?? now) : undefined;
+          if (first !== undefined && now - first >= durationMs) {
+            stalled = true;
+            break;
+          }
+          if (now - start >= durationMs + 1000) break;
+          await delay(interval, undefined, { signal: active.controller.signal });
+        } while (true);
+        assertion.finishedAt = Date.now();
+        assertion.status = stalled ? 'failed' : 'passed';
+        assertion.evidence = { durationMs: Math.round(performance.now() - start) };
+        const stateName = kind === 'blank' ? '空白' : 'Loading';
+        assertion.message = stalled
+          ? `观察到持续至少 ${durationMs} 毫秒的${stateName}。`
+          : `观察窗口内未检测到持续 ${durationMs} 毫秒的${stateName}。`;
+        if (stalled) throw new TestError('ASSERTION_VISUAL_STALL', assertion.message);
+      }
       active.assertionsFinished = true;
       const error = await observation;
       if (error) throw error;
       check(active);
+      if (this.host.afterVerified) {
+        clearTimeout(timeout);
+        active.mutationDispatched = false;
+        try {
+          await this.host.afterVerified(run.runId, active.controller.signal);
+        } catch (error) {
+          if ((error as { uncertain?: boolean })?.uncertain) active.actionUncertain = true;
+          throw error;
+        }
+        check(active);
+      }
       run.status = 'passed';
     } catch (error) {
       this.abort(active, error);

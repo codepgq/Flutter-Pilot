@@ -216,7 +216,14 @@
     "test:web:coexistence": "PILOT_WEB_COEXISTENCE=1 node scripts/mcp-flutter-smoke.mjs",
     "test:dashboard": "node scripts/test-dashboard.mjs",
     "e2e-session": "node scripts/e2e-session.mjs",
-    "pilot-debug": "node scripts/pilot-debug.mjs"
+    "pilot-debug": "node scripts/pilot-debug.mjs",
+    "test:monkey": "vitest run monkey tests/mcp-guide.test.ts tests/vm-ui.test.ts",
+    "test:monkey:flutter": "node scripts/monkey-flutter-smoke.mjs",
+    "test:monkey:web": "node scripts/monkey-web-smoke.mjs",
+    "test:monkey:replay": "node scripts/monkey-web-smoke.mjs --replay",
+    "test:monkey:e2e": "npm run test:monkey:web && npm run test:monkey:flutter",
+    "test:monkey:soak": "node scripts/monkey-web-smoke.mjs --soak && node scripts/monkey-flutter-smoke.mjs --soak",
+    "test:monkey:ide": "node scripts/monkey-ide-smoke.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

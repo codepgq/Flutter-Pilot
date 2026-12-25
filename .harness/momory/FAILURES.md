@@ -1,5 +1,12 @@
 # 问题与验证记录
 
+## Monkey 异常验收发现的问题（2026-12-25）
+
+- Flutter VM `evaluate` 能返回不等于应用事件循环有响应。心跳用独立、只读的 Dart 回执，不排队到正在执行的输入后，也不使在途 tap 失效。专用宿主阻塞事件循环和调试 Socket 断开是不同故障，按证据分类。
+- Playwright 默认的焦点仿真会让已切后台的页面保持 `visible`，不能用窗口焦点或 DOM 事件注入代替。显式有界面可见性测试使用自有 Chromium 私有 CDP 管道禁用该仿真，其余独立 Context、Service Worker 禁用、代理与拦截不变。
+- Web 启动漏 Mock 能在起点检查后触发异步 Promise 拒绝。Worker 将首个隔离故障单独保留，读取运行时错误时优先返回环境故障，并阻止后续输入。真实 Chromium 已验证零探索步且报告 `MISSING_MOCK`。
+- 测试中心会按既有逻辑迁移旧 Test Case 资源；一次性配置实跑应在迁移后比对有效 launch 索引，而非读取已弃用旧清单。并行合成宿主各自使用独立 esbuild 输出，不共享临时 CJS 文件。
+
 ## EXIO 严格 Mock 查询报入口不存在（2026-12-22）
 
 - `list_debug_tests` 和一键测试共用的定义读取原先对开发树的 `entry` 直接调用 `realpath`。EXIO 用 `ios-host.patch` 仅在临时副本创建 `lib/main_flutter_pilot.dart`。手工脚本能跑并不表示从原树启动也有入口。

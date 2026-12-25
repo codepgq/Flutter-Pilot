@@ -4,10 +4,10 @@
 
 宿主按业务目标保存用例。两个示例复用 `example_navigation/open_help`，可分别登记到宿主的测试库。已有用例无需迁移。
 
-| 目标 | 用例顶层 `mode` | 证据 | 示例 |
-| --- | --- | --- | --- |
+| 目标                                   | 用例顶层 `mode`      | 证据                                              | 示例                                                                          |
+| -------------------------------------- | -------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
 | 高频回归流程和逻辑，构造成功或失败分支 | `mock_scene`（默认） | 对指定接口断言 `mocked: true`，核对预设响应和页面 | [help_mocked](../resources/testing/docs/example/tests/cases/help_mocked.json) |
-| 上线前检查真实端到端流程 | `real_api` | 核对实际请求和响应、原始推送及页面结果 | [help_real](../resources/testing/docs/example/help-real.json) |
+| 上线前检查真实端到端流程               | `real_api`           | 核对实际请求和响应、原始推送及页面结果            | [help_real](../resources/testing/docs/example/help-real.json)                 |
 
 `mode` 随用例保存。执行时选择对应的用例 ID。独立启动配置的 `vm_mock`、`strict_mock`、`offline_ui` 与用例的请求方式各自独立。仅省略顶层 `sceneId` 无法保证真实请求。
 
@@ -306,6 +306,8 @@ iOS 独立批次只使用名为 `Flutter Pilot Test` 的专用模拟器。跨 iO
 
 ### v3 如何等待与判断成功
 
+Monkey 草稿可使用独立运行器的 v3 健康断言：`expect.noRuntimeErrors: true` 记录实际捕获的运行时错误；`expect.noVisualStall: { "kind": "blank", "durationMs": 600 }` 在动作结束后采样白屏，另支持 `kind: "loading"`，阈值为 250–120000 毫秒。只有连续观测达到阈值才报告 `ASSERTION_VISUAL_STALL`。它不是截图像素对比，也不替代页面 Key、业务结果和网络断言。详见 [Monkey 指南](monkey.md)。
+
 完整可运行定义见[示例 tests.json](../examples/flutter/.flutter-pilot/tests.json)；Mock 仍来自[同一个 Scene v2 目录](../examples/flutter/.flutter-pilot/scenes/index.json)。v2 用例继续保持原执行语义。v3 普通用例可用 `action`；编排用例用 `steps`，动作引用可来自不同 Scene。动作保存真实 `source:"flutter"` / `ValueKey<String/int>`，数字与金额使用字符串。独立 runner 不用坐标、文字兜底或重放点击。
 
 - `{"await":"accepted","since":"confirm.dispatch","timeoutMs":10000}` 的预算从 `confirm` 中唯一的实际派发动作开始。若操作既填表又点击，拆成两个动作；填表不占用回执预算。等待依据网络证据与同源时钟，而非固定 sleep。`accepted.passed` 从已验证回执并提取变量后开始。后续 WS 断言仍可用较早的 `confirm.dispatch` 关联提前抵达的推送（仅限已接入 WS 的运行时）。
@@ -452,3 +454,7 @@ Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用
 - `"fixture":"guest"`：宿主在 UI isolate 注册 `ext.flutterPilot.fixture.` 前缀的 list、prepare、inspect、reset；每次返回 version 1、ok true 和本次 runId。list 返回 fixtures 和 active:null，inspect 确认 active 为目标且 ready:true，reset 确认 active:null。清理未确认即停止。
 
 两种配置均不支持用例中途重启。用例之间热重启后重新核验。仅在隔离测试环境使用，Dio 接管前、其他客户端和 WS 不受 HTTP 兜底规则保护。
+
+## Monkey 智能探索
+
+[Monkey 智能探索](monkey.md) 在现有测试启动配置下读取可选 `monkeyProfiles`；运行状态、问题发现与清理分别记录。探索时长不含暂停；`runnerTimeoutSeconds` 则覆盖启动、暂停和多 Mock 段。也可按多个 Scene 串行探索，每段单独验收清理，不改变普通 Test Case 默认行为。

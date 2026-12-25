@@ -1,3 +1,16 @@
+import { monkeyProfiles } from './monkey/model';
+import {
+  adapt,
+  httpReceipt,
+  networkBuffer,
+  networkMonitor,
+  sceneRecovery,
+  wsReceipt,
+  type MonkeyRuntime,
+} from './monkey/runtime';
+import type { Diagnostic } from './monkey/model';
+import type { HistoryEntry } from '../model';
+import { diagnosticHash } from '../browser/monkey-isolation';
 import { filteredSuites, type BatchSubset } from './business-selection';
 import {
   isolatedHostSchema,
@@ -34,6 +47,7 @@ import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import { appLaunchConfiguration, appLaunchConfigurations, validLaunchDeviceId } from '../mcp/app-launch';
 import { AutomationController } from '../automation/controller';
 import { AutomationError } from '../automation/model';
+import { deviceLifecycle } from './monkey/native';
 import { DeviceLease } from '../automation/lease';
 import { AutomationRuntime } from '../automation/runtime';
 import { NativeSession, WebDriverClient } from '../automation/native';
@@ -169,6 +183,7 @@ const spec = z
       })
       .strict()
       .optional(),
+    monkeyProfiles,
     loginProfiles: z.record(id, loginProfile).optional(),
     reportAssertionValues: z.boolean().default(false),
     reportScreenshots: z.union([z.boolean(), z.enum(['case_end', 'failure'])]).optional(),
@@ -204,7 +219,7 @@ const spec = z
           })
           .strict(),
       )
-      .min(1),
+      .default([]),
   })
   .strict();
 const safeMessage = (error: unknown) =>
@@ -1006,6 +1021,7 @@ export interface DebugBatchReport {
   projectKey: string;
   cases: DebugCaseReport[];
   failure?: string;
+  failureCode?: string;
   cleanupFailures?: string[];
   cleanup?: 'browser_confirmed' | 'machine_confirmed' | 'simulator_confirmed' | 'unconfirmed';
 }
@@ -1103,6 +1119,7 @@ export function debugSceneDependencies(
 export async function freezeDebugDefinition(
   definition: Awaited<ReturnType<typeof readDebugProject>>,
   cases: ReturnType<typeof debugSelection>['cases'],
+  extraSceneIds: string[] = [],
 ) {
   const { project, config, tests } = definition;
   const { selected, commonScenes, ids } = debugSceneDependencies(definition, cases);
@@ -1110,12 +1127,13 @@ export async function freezeDebugDefinition(
   try {
     const store = new SceneStore(project, cache);
     await store.load();
-    for (const id of ids) {
+    const allIds = [...new Set([...ids, ...extraSceneIds])];
+    for (const id of allIds) {
       if (id.includes('${'))
         throw new TestError('INVALID_SCENE', '独立批次的 Scene ID 必须在冻结前确定，不能使用运行时模板。');
       store.getScene(id);
     }
-    const frozen = await store.exportPackage(ids);
+    const frozen = await store.exportPackage(allIds);
     const snapshot: SceneDocument = { version: 1, activeSceneId: null, scenes: frozen.scenes };
     return {
       selected,
@@ -1170,8 +1188,61 @@ export async function resolveDebugDevice(device?: string, signal?: AbortSignal) 
   return device;
 }
 
+export async function inspectMonkeyDevice(
+  definition: Awaited<ReturnType<typeof readDebugProject>>,
+  device: string,
+  nativeLifecycle: boolean,
+  signal = AbortSignal.timeout(35000),
+) {
+  const { config, root, flutterRoot } = definition;
+  const info = await probeDevice(
+    config.flutterBin ?? (await projectFlutter(root)),
+    flutterRoot,
+    device,
+    signal,
+  );
+  const platform =
+    info.platform === 'ios' ? 'ios' : info.platform.startsWith('android') ? 'android' : undefined;
+  if (
+    !platform ||
+    !info.emulator ||
+    (platform === 'android' && config.bridgeHost && config.bridgeHost !== '10.0.2.2')
+  )
+    throw new TestError(
+      'BRIDGE_UNREACHABLE',
+      'Flutter Monkey 需要兼容严格 Mock 回环的专用 iOS 或 Android 模拟器。',
+    );
+  if (platform === 'ios') {
+    try {
+      await requireTestSimulator(info.deviceId, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new TestError('TEST_SIMULATOR_REQUIRED', (error as Error).message);
+    }
+  }
+  if (nativeLifecycle) {
+    if (!(platform === 'android' ? (config.androidAppId ?? config.appId) : config.appId))
+      throw new TestError('NATIVE_MONKEY_UNAVAILABLE', '原生 Monkey 操作需要已配置 App ID。');
+    const runtime = debugAutomation(join(__dirname, '..', 'resources'));
+    try {
+      if (!(await runtime.inspect(false)).installed)
+        throw new TestError(
+          'PERMISSION_UNAVAILABLE',
+          '请先运行 pilot-debug prepare-permissions 准备私有 Appium 驱动。',
+        );
+      await runtime.checkPlatform(platform);
+      signal.throwIfAborted();
+    } finally {
+      await runtime.dispose();
+    }
+  }
+  return { platform, deviceId: info.deviceId, sdk: info.sdk, nativeLifecycle };
+}
+
 export async function runDebugSuite(options: {
   expectedHash?: string;
+  monkey?: MonkeyRuntime;
+  definition?: Awaited<ReturnType<typeof readDebugProject>>;
   subset?: BatchSubset;
   continueOnError?: boolean;
   workspace: string;
@@ -1189,7 +1260,7 @@ export async function runDebugSuite(options: {
   ) => void;
   batchId?: string;
 }) {
-  const definition = await readDebugProject(options.workspace);
+  const definition = options.definition ?? (await readDebugProject(options.workspace));
   const { root, config, tests, entry } = definition;
   let { flutterRoot } = definition;
   const { suite, cases } = debugSelection(config, tests, options);
@@ -1238,8 +1309,15 @@ export async function runDebugSuite(options: {
   await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
   await mkdir(dir, { mode: 0o700 });
   if (web) {
-    const frozen = await freezeDebugDefinition(definition, cases);
+    const frozen = await freezeDebugDefinition(
+      definition,
+      cases,
+      options.monkey?.config.reset ? [options.monkey.config.reset.sceneId] : [],
+    );
     batch.configHash = frozen.configHash;
+    const projectLease = options.monkey
+      ? undefined
+      : new DeviceLease(join(homedir(), '.flutter-pilot', 'test-app-leases'));
     let pending = Promise.resolve();
     const persistWeb = () => {
       const snapshot = structuredClone(batch);
@@ -1262,10 +1340,20 @@ export async function runDebugSuite(options: {
           testId: options.testId,
         }),
       );
-      if (options.expectedHash && options.expectedHash !== frozen.configHash) {
+      if (
+        (options.expectedHash && options.expectedHash !== frozen.configHash) ||
+        (options.monkey && options.monkey.expectedHash !== frozen.configHash)
+      ) {
         batch.failure = '排队期间测试或 Scene 已变化，请重新入队。';
         throw new TestError('EDIT_CONFLICT', batch.failure);
       }
+      try {
+        await projectLease?.acquire(root);
+      } catch (error) {
+        batch.failure = (error as Error).message;
+        throw error;
+      }
+      options.signal.throwIfAborted();
       await executeWebBatch(
         batch,
         config.webUrl!,
@@ -1285,6 +1373,7 @@ export async function runDebugSuite(options: {
         new Set(config.suites.filter((s) => s.webState === 'continuous').map((s) => s.id)),
         config.webFailureTrace,
         config.webMaskedDemoScreenshots,
+        options.monkey,
       );
     } catch {
       batch.status =
@@ -1295,6 +1384,7 @@ export async function runDebugSuite(options: {
             : 'error';
       batch.failure ??= 'Web 批次执行中断。';
     } finally {
+      if (batch.cleanup !== 'unconfirmed') await projectLease?.release();
       delete batch.activeIndex;
       batch.finishedAt = Date.now();
       for (const [i, item] of batch.cases.entries()) {
@@ -1337,6 +1427,42 @@ export async function runDebugSuite(options: {
   const deviceLock = new DeviceLease(join(homedir(), '.flutter-pilot', 'automation', 'leases'));
   const appLock = new DeviceLease(join(homedir(), '.flutter-pilot', 'test-app-leases'));
   const vm = new VmServiceClient({ timeoutMs: 10000 });
+  let runtimeErrorCount = 0;
+  const watchRuntime =
+    !!options.monkey || [...casesById.values()].some((test) => test.expect.noRuntimeErrors);
+  const monkeyDiagnostics: Diagnostic[] = [];
+  let unexpectedAppStop = false;
+  let runtimeLoss: Diagnostic | undefined;
+  let lastError: { text: string; at: number; channel: string } | undefined;
+  const runtimeDiagnostic = (text: string, channel: string) => {
+    if (ui.runtimeMonitorActive) return;
+    for (const line of text.split(/\r?\n/)) {
+      if (
+        !/RenderFlex overflowed|EXCEPTION CAUGHT BY|Unhandled Exception|setState\(\) called after dispose/i.test(
+          line,
+        )
+      )
+        continue;
+      const text = diagnosticHash(
+        line
+          .trim()
+          .replace(/^flutter:\s*/i, '')
+          .replace(/[═╡╞]+/g, '')
+          .trim(),
+      );
+      const at = performance.now();
+      if (lastError?.text === text && lastError.channel !== channel && at - lastError.at < 200) continue;
+      lastError = { text, channel, at };
+      runtimeErrorCount++;
+      monkeyDiagnostic({ kind: 'FLUTTER_ERROR', severity: 'error', fingerprint: text });
+    }
+  };
+  const monkeyObserveRequest = options.monkey && networkMonitor(options.monkey.config);
+  const monkeyDiagnostic = (diagnostic: Diagnostic) => {
+    if (!options.monkey) return;
+    if (monkeyDiagnostics.length >= 256) monkeyDiagnostics.shift();
+    monkeyDiagnostics.push(diagnostic);
+  };
   let machine!: FlutterMachine;
   let isolated: Awaited<ReturnType<typeof createIsolatedHost>> | undefined;
   const http = new StrictHttp();
@@ -1346,6 +1472,7 @@ export async function runDebugSuite(options: {
   });
   const automationRuntime = debugAutomation(options.resources);
   let permissionSession: NativeSession | undefined;
+  let monkeyLifecycle: ReturnType<typeof deviceLifecycle> | undefined;
   const automation = new AutomationController(automationRuntime, {
     vmExecute: (tool, args) => ui.execute(tool, args),
     vmFrameWait: true,
@@ -1438,7 +1565,7 @@ export async function runDebugSuite(options: {
     }
     throw until.reason;
   };
-  const bootstrapCall = (op: string, extra?: Record<string, string>) =>
+  const bootstrapCall = (op: string, extra?: Record<string, string>, timeoutMs?: number) =>
     vm.call<{
       state: string;
       generation?: string;
@@ -1449,7 +1576,7 @@ export async function runDebugSuite(options: {
       residentReuse?: boolean;
       permissionState?: PermissionState;
       locale?: string;
-    }>(bootstrap, { isolateId: isolate, op, ...extra });
+    }>(bootstrap, { isolateId: isolate, op, ...extra }, timeoutMs);
   const supervisePermission = async (
     plan: PermissionPlan,
     trigger: () => Promise<void>,
@@ -1600,7 +1727,7 @@ export async function runDebugSuite(options: {
             ...custom.map(({ id, source, required }) => ({
               id,
               source,
-              required,
+              required: required || !!options.monkey,
               status:
                 known.has(id) && http.channelVerified(id)
                   ? ('verified' as const)
@@ -1611,6 +1738,8 @@ export async function runDebugSuite(options: {
           ],
         };
         currentReport().network = network;
+        if (options.monkey && (typeof state.blockedEgress !== 'number' || state.blockedEgress > 0))
+          throw new TestError('EGRESS_BLOCKED', '未能确认 Flutter 业务启动前的夹具出网状态。');
         const missing = network.channels
           .filter(({ required, status }) => required && status !== 'verified')
           .map(({ id }) => id);
@@ -2155,6 +2284,15 @@ export async function runDebugSuite(options: {
           fail,
           http.sequence,
           config.network?.wsReplyRules,
+          options.monkey
+            ? (code) =>
+                monkeyDiagnostic({
+                  kind: 'FLUTTER_WS_ABNORMAL_CLOSE',
+                  severity: 'warning',
+                  fingerprint: 'ws-close:' + code,
+                  summary: 'WebSocket close ' + code,
+                })
+            : undefined,
         );
       const until = AbortSignal.any([currentSignal(), ...(caseSignal ? [caseSignal] : [])]);
       const metrics = currentReport().performance!;
@@ -2296,6 +2434,131 @@ export async function runDebugSuite(options: {
     },
     ready: attached ? async (_, signal) => attached.ready(signal) : undefined,
     cleanup: finish,
+    runtimeErrors: watchRuntime
+      ? async (signal) => {
+          const monitor = await ui.execute('monkey_runtime_monitor', {}, signal);
+          if (!monitor.ok)
+            throw new TestError('RUNTIME_MONITOR_UNAVAILABLE', '无法安装 Flutter 运行时异常监听。');
+          return runtimeErrorCount;
+        }
+      : undefined,
+    visualState: async (signal) => {
+      await assertOwnership();
+      const observed = await ui.execute('get_interactive_elements', { monkey: true, maxNodes: 300 }, signal);
+      if (!observed.ok || typeof observed.blank !== 'boolean' || typeof observed.loading !== 'boolean')
+        throw new TestError('VISUAL_PROBE_UNAVAILABLE', 'Flutter 页面状态观察不可用。');
+      return { blank: observed.blank, loading: observed.loading };
+    },
+    afterVerified: options.monkey
+      ? async (runId, actionSignal) => {
+          const monkey = options.monkey!;
+          const execute = async (tool: string, args: Record<string, unknown>, until: AbortSignal) => {
+            await assertOwnership();
+            if (monkeyLifecycle && ['back', 'cycle_background', 'rotate_device'].includes(tool))
+              return monkeyLifecycle.perform(tool, args.orientation, until);
+            if (['drag', 'pinch', 'rotate_gesture', 'press_key'].includes(tool) && args.selector)
+              return ui.execute('monkey_target_input', { ...args, action: tool }, until);
+            return automation.execute(tool, { ...args, backend: 'flutter' }, until);
+          };
+          let nextIsolationProbe = 0;
+          const checkIsolation = async (until: AbortSignal) => {
+            until.throwIfAborted();
+            if (performance.now() < nextIsolationProbe) return;
+            const state = await bootstrapCall('status', undefined, monkey.config.detectors.healthMs);
+            until.throwIfAborted();
+            if (state.state !== 'ready' || state.generation !== String(generation) || state.runId !== runId) {
+              monkeyDiagnostic({ kind: 'ISOLATION_UNCONFIRMED', severity: 'environment' });
+              throw new TestError('ISOLATION_UNCONFIRMED', '探索期间 Flutter 夹具代次失效。');
+            }
+            if (typeof state.blockedEgress !== 'number' || state.blockedEgress > 0) {
+              monkeyDiagnostic({ kind: 'EGRESS_BLOCKED', severity: 'environment' });
+              throw new TestError('EGRESS_BLOCKED', '未能确认 Flutter 夹具出网状态。');
+            }
+            const declared = config.network?.channels ?? [];
+            if (declared.some(({ id }) => !state.channels?.includes(id) || !http.channelVerified(id))) {
+              monkeyDiagnostic({ kind: 'CHANNEL_MISSING', severity: 'environment' });
+              throw new TestError('CHANNEL_MISSING', 'Flutter 夹具通道在探索期间失效。');
+            }
+            nextIsolationProbe = performance.now() + 500;
+          };
+          await checkIsolation(AbortSignal.any([signal, actionSignal]));
+          const receipts = networkBuffer(monkey.config.evidence.network);
+          const consumeHttp = (entry: HistoryEntry) => {
+            receipts.offer(httpReceipt(entry));
+            for (const item of monkeyObserveRequest!(entry)) monkeyDiagnostic(item);
+          };
+          for (const entry of http.records()) if (entry.response || entry.error) consumeHttp(entry);
+          for (const row of http.ws.records()) receipts.offer(wsReceipt(row));
+          http.rollingEvidence(consumeHttp);
+          http.ws.rollingEvidence((row) => receipts.offer(wsReceipt(row)));
+          const adapter = adapt(monkey.config, {
+            healthCheck: (signal) => ui.heartbeat(signal),
+            execute: async (tool, args, until) => {
+              if (tool === 'get_interactive_elements') {
+                await assertOwnership();
+                await checkIsolation(until);
+                const observed = await ui.execute(tool, args, until);
+                return monkeyLifecycle ? { ...observed, orientation: monkeyLifecycle.orientation } : observed;
+              }
+              return execute(tool, args, until);
+            },
+            deviceId: androidOwner?.device ?? simulatorOwner?.device,
+            heap: async (signal) => {
+              signal.throwIfAborted();
+              if (!isolate) return;
+              const usage = await vm.call<{ heapUsage?: number }>(
+                'getMemoryUsage',
+                { isolateId: isolate },
+                1000,
+              );
+              signal.throwIfAborted();
+              return usage.heapUsage;
+            },
+            recover: sceneRecovery(monkey.config, snapshot, execute),
+            network: receipts.rows,
+            networkOmitted: receipts.omitted,
+            flushDiagnostics: async (until) => {
+              if ((vm.connected && !unexpectedAppStop) || runtimeLoss) return;
+              const owner = simulatorOwner ?? androidOwner;
+              let exited = false;
+              try {
+                until.throwIfAborted();
+                if (simulatorOwner)
+                  exited = !(await simulatorPid(simulatorOwner.device, simulatorOwner.appId));
+                else if (androidOwner)
+                  exited = !(
+                    await automationRuntime.androidAppProcess(androidOwner.device, androidOwner.appId, until)
+                  ).length;
+              } catch {
+                // A disconnected device is not proof that the App just crashed.
+              }
+              runtimeLoss =
+                owner && exited
+                  ? { kind: 'FLUTTER_APP_EXITED', severity: 'critical' }
+                  : { kind: 'VM_DISCONNECTED', severity: 'environment' };
+              monkeyDiagnostic(runtimeLoss);
+            },
+            diagnostics: () => monkeyDiagnostics.splice(0),
+            capture: !snapshot.scenes.some((scene) =>
+              scene.actions?.some((action) =>
+                Object.values(action.inputs ?? {}).some((input) => input.secret),
+              ),
+            )
+              ? async (id, until) => {
+                  const png = composeScreenshot(
+                    await execute('take_screenshot', { mode: 'screen', rawParts: true }, until),
+                  );
+                  if (png.length > 2 * 1024 * 1024) throw new Error('REPORT_LIMIT');
+                  const file = id + '.png';
+                  await writeFile(join(dir, file), png, { mode: 0o600, flag: 'wx' });
+                  return file;
+                }
+              : undefined,
+          });
+          const until = AbortSignal.any([signal, actionSignal]);
+          await monkey.run(adapter, snapshot, batch, until);
+        }
+      : undefined,
     aroundAction: async (stepId, execute, signal) => {
       const plan = currentCase().systemPermission;
       if (plan?.trigger === stepId) await supervisePermission(plan, execute, signal);
@@ -2334,7 +2597,13 @@ export async function runDebugSuite(options: {
       commonScenes,
       snapshot: frozen,
       configHash,
-    } = await freezeDebugDefinition(definition, cases);
+    } = await freezeDebugDefinition(
+      definition,
+      cases,
+      options.monkey?.config.reset ? [options.monkey.config.reset.sceneId] : [],
+    );
+    if (options.monkey && options.monkey.expectedHash !== configHash)
+      throw new TestError('EDIT_CONFLICT', 'Monkey 预检后测试配置或 Scene 已变化。');
     snapshot = freezeSceneActions(frozen);
     reportScreenshots = flutterScreenshotPolicy(config.reportScreenshots, frozen.scenes);
     batch.configHash = configHash;
@@ -2478,7 +2747,19 @@ export async function runDebugSuite(options: {
       );
       await assertOwnership();
     }
-    machine = new FlutterMachine(flutterRoot, flutter);
+    machine = new FlutterMachine(
+      flutterRoot,
+      flutter,
+      watchRuntime
+        ? (event, text) => {
+            if (event === 'app.stop') {
+              unexpectedAppStop = true;
+              return;
+            }
+            runtimeDiagnostic(text, 'machine');
+          }
+        : undefined,
+    );
     const environment = await probeDevice(flutter, flutterRoot, device, signal);
     const platform =
       environment.platform === 'ios'
@@ -2509,7 +2790,10 @@ export async function runDebugSuite(options: {
     )
       throw new TestError('APP_ALREADY_RUNNING', '指定 Android 设备上已有该 App 会话；独立 runner 不接管。');
     const systemPlans = cases.flatMap(({ systemPermission }) => (systemPermission ? [systemPermission] : []));
-    if (systemPlans.length) {
+    const nativeMonkey = !!options.monkey?.config.flutterDeviceLifecycle;
+    if (nativeMonkey && (!appId || !platform || !environment.emulator))
+      throw new TestError('NATIVE_MONKEY_UNAVAILABLE', '原生 Monkey 操作需要已确认 App ID 和专用模拟器。');
+    if (systemPlans.length || nativeMonkey) {
       if (!environment.emulator || !appId || !platform || systemPlans.some((plan) => !plan[platform]))
         throw new TestError(
           'PERMISSION_PLATFORM',
@@ -2575,7 +2859,10 @@ export async function runDebugSuite(options: {
             'inputs' in step ? { ...step, inputs: Object.keys(step.inputs ?? {}) } : step,
           ),
           expectations: Object.fromEntries(
-            Object.entries(test.expect).map(([kind, assertions]) => [kind, assertions.map(({ id }) => id)]),
+            Object.entries(test.expect).map(([kind, assertions]) => [
+              kind,
+              Array.isArray(assertions) ? assertions.map(({ id }) => id) : ['no-runtime-errors'],
+            ]),
           ),
           outcomes: test.outcomes?.map(({ id }) => id),
         })),
@@ -2622,6 +2909,47 @@ export async function runDebugSuite(options: {
     const connectStart = performance.now();
     await vm.connect(endpoint);
     attachEndpoint = endpoint;
+    if (watchRuntime) {
+      vm.on('notification', (notification) => {
+        const stream = notification.params?.streamId;
+        const event = notification.params?.event;
+        if (ui.isRuntimeDiagnostic(notification)) {
+          const kind = event.extensionData?.type,
+            source = event.extensionData?.source;
+          const frames: string[] = Array.isArray(event.extensionData?.frames)
+            ? event.extensionData.frames
+                .filter(
+                  (frame: unknown) =>
+                    typeof frame === 'string' && /^[A-Za-z_][A-Za-z0-9_.$<>-]{0,119}$/.test(frame),
+                )
+                .slice(0, 4)
+            : [];
+          if (typeof kind === 'string' && kind.length < 128 && ['framework', 'unhandled'].includes(source)) {
+            runtimeErrorCount++;
+            monkeyDiagnostic({
+              kind: 'FLUTTER_ERROR',
+              severity: 'error',
+              source,
+              fingerprint: diagnosticHash([source, kind, ...frames].join(':')),
+              summary: /^[A-Za-z0-9 _]+$/.test(kind) ? kind : undefined,
+              frames: frames.length ? frames : undefined,
+            });
+          }
+        }
+        if (
+          notification.method === 'streamNotify' &&
+          ['Stdout', 'Stderr'].includes(stream) &&
+          typeof event?.bytes === 'string' &&
+          event.bytes.length < 65536
+        )
+          runtimeDiagnostic(Buffer.from(event.bytes, 'base64').toString('utf8'), stream);
+      });
+      const streams = await Promise.allSettled(
+        ['Stdout', 'Stderr'].map((streamId) => vm.call('streamListen', { streamId })),
+      );
+      if (streams.every((result) => result.status === 'rejected'))
+        throw new TestError('RUNTIME_MONITOR_UNAVAILABLE', '无法订阅 Flutter 异常输出通道。');
+    }
     await Promise.all([
       vm.call('streamListen', { streamId: 'Extension' }),
       vm.call('streamListen', { streamId: 'Isolate' }),
@@ -2652,7 +2980,7 @@ export async function runDebugSuite(options: {
       ).catch(() => ({ status: 'unavailable' as const }));
       await persist();
     }
-    if (systemPlans.length && platform) {
+    if ((systemPlans.length || nativeMonkey) && platform) {
       const pid = (await vm.call<{ pid?: number }>('getVM')).pid;
       try {
         permissionSession = new NativeSession(
@@ -2662,13 +2990,44 @@ export async function runDebugSuite(options: {
         await permissionSession.connect(signal);
         if (!(await permissionSession.foreground(signal, pid)))
           throw new TestError('APP_NOT_FOREGROUND', '无法确认本批次 App 位于指定设备前台。');
-        if (platform === 'ios')
+        if (systemPlans.length && platform === 'ios')
           await permissionSession.call(
             'POST',
             '/appium/settings',
             { settings: { respectSystemAlerts: true } },
             signal,
           );
+        if (nativeMonkey) {
+          if (!pid || (simulatorOwner?.pid !== pid && androidOwner?.pid !== pid))
+            throw new TestError('APP_ID_MISMATCH', '未确认本轮 Flutter App 进程，不启用原生生命周期操作。');
+          monkeyLifecycle = deviceLifecycle(
+            permissionSession,
+            pid,
+            async (until) =>
+              !!(
+                simulatorOwner && (await simulatorPid(simulatorOwner.device, simulatorOwner.appId)) === pid
+              ) ||
+              !!(
+                androidOwner &&
+                (
+                  await automationRuntime.androidAppProcess(androidOwner.device, androidOwner.appId, until)
+                ).includes(pid!)
+              ),
+            async (until) => {
+              const state = await ui.execute('get_interactive_elements', { monkey: true }, until);
+              return {
+                canPop: state.ok && state.canGoBack === true,
+                route: state.ok && typeof state.route === 'string' ? state.route : undefined,
+              };
+            },
+            async (until) => {
+              const state = await ui.execute('get_ui_geometry', {}, until);
+              if (!state.ok || typeof state.width !== 'number' || typeof state.height !== 'number')
+                return undefined;
+              if (state.width !== state.height) return state.width > state.height ? 'LANDSCAPE' : 'PORTRAIT';
+            },
+          );
+        }
       } catch (error) {
         if (error instanceof TestError) throw error;
         throw new TestError('PERMISSION_UNAVAILABLE', '无法附着本批次 App；检查 Appium 及设备自动化诊断。');
@@ -2769,6 +3128,8 @@ export async function runDebugSuite(options: {
           throw new Error('清理代次不匹配');
         if (state.state !== 'closed' || state.blockedEgress) throw new Error();
       });
+    if (monkeyLifecycle)
+      await close('模拟器方向', () => monkeyLifecycle!.restoreOrientation(AbortSignal.timeout(8000)));
     await close('原生权限会话', () => permissionSession?.disconnect());
     await close('设备自动化', () => automation.dispose());
     await close('Flutter UI', () => ui.dispose());

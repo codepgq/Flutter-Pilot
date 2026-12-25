@@ -19,6 +19,7 @@ export class FlutterMachine {
   constructor(
     private readonly cwd: string,
     private readonly flutter: string,
+    private readonly observe?: (event: string, text: string) => void,
   ) {}
 
   async start(
@@ -79,7 +80,10 @@ export class FlutterMachine {
           if (message.event === 'app.start' && typeof params?.appId === 'string') this.appId ??= params.appId;
           if (params && params.appId === this.appId && this.appId) {
             if (message.event === 'app.started' && this.appState === 'starting') this.appState = 'started';
+            if (message.event === 'app.log' && typeof params.log === 'string')
+              this.observe?.(message.event, params.log);
             if (message.event === 'app.stop') {
+              this.observe?.(message.event, typeof params.error === 'string' ? params.error : '');
               this.appState = 'stopped';
               this.stopped = params.error === undefined;
               // The app can stop before the CLI answers a pending restart or stop.

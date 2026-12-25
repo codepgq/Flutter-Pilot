@@ -13,3 +13,7 @@
 | [VM 自动发现](vm-auto-discovery.md) | IDE 内 Flutter Debug 会话发现与自动连接            |
 
 宿主项目首次编写用例时，阅读随包同步的 `.flutter-pilot/docs/README.md`，源文件为 [resources/testing/docs/README.md](../resources/testing/docs/README.md)。
+
+## Monkey 智能探索
+
+[Monkey 智能探索](monkey.md)：隔离要求、Flutter 与 Web 配置、任务控制及复现流程。

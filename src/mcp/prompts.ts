@@ -1,3 +1,5 @@
+import type { monkeyTools } from '../testing/monkey/tools';
+import { monkeyAnalysisSteps, monkeyReplaySteps, monkeyRunSteps } from './guide';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { capabilityPromptTemplates, type PromptTemplate } from './capability-prompts';
 import { mcpTools, type McpToolName } from './tools';
@@ -9,6 +11,21 @@ import { browserMcpTools } from '../browser/protocol';
 
 const templates = {
   ...capabilityPromptTemplates,
+  monkey_testing: {
+    description: 'Flutter / Web 智能探索测试',
+    topics: ['overview', 'workflow'],
+    steps: monkeyRunSteps,
+  },
+  monkey_replay: {
+    description: '独立环境中复现和缩减 Monkey 异常',
+    topics: ['workflow'],
+    steps: monkeyReplaySteps,
+  },
+  monkey_issue_analysis: {
+    description: '根据报告和轨迹分析 Monkey 异常',
+    topics: ['workflow'],
+    steps: monkeyAnalysisSteps,
+  },
   http_mock: {
     description: '构造下单成功/失败、资产数据等 API 业务状态，按场景验证规则命中与页面表现。',
     topics: ['http'],
@@ -83,8 +100,39 @@ const templates = {
   },
 } as const satisfies Record<string, PromptTemplate>;
 
+const monkeyPlan = (steps: string[]) => ({ topics: ['workflow'] as const, steps });
+const monkeyControlPlan = (command: string) =>
+  monkeyPlan([
+    `仅对用户指定的 runId 请求${command}。用 get_monkey_run 核对原任务和状态；不调用 preflight_monkey 或 run_monkey 创建新任务。`,
+    '请求受理后再查询实际状态。取消不是回滚，需确认终态和清理；超时或断线不自动重发。',
+  ]);
+const monkeyPromptPlans = {
+  list_monkey_profiles: monkeyPlan([
+    '只读查询当前项目的配置、平台和起点，不自动调用 preflight_monkey 或 run_monkey。',
+  ]),
+  preflight_monkey: monkeyPlan([
+    '只读检查：list_monkey_profiles 选择适配平台的配置，或按现有 Scene 填写一次性参数。verify 只允许 wait_for_widget 并且要有正向起点验证。',
+    '仅调用 preflight_monkey 检查配置与环境，不启动探索。核对设备、actions、隔离声明和 environment；preparationRequired 表示未准备浏览器。预检不执行起始动作，不等于隔离已验证。',
+  ]),
+  run_monkey: monkeyPlan(monkeyRunSteps),
+  get_monkey_run: monkeyPlan(monkeyAnalysisSteps),
+  list_monkey_runs: monkeyPlan(monkeyAnalysisSteps),
+  pause_monkey_run: monkeyControlPlan('在步骤边界暂停'),
+  resume_monkey_run: monkeyControlPlan('继续已暂停任务'),
+  cancel_monkey_run: monkeyControlPlan('停止并清理'),
+  get_monkey_issues: monkeyPlan(monkeyAnalysisSteps),
+  get_monkey_graph: monkeyPlan(monkeyAnalysisSteps),
+  replay_monkey_issue: monkeyPlan(monkeyReplaySteps),
+  minimize_monkey_issue: monkeyPlan(monkeyReplaySteps),
+  export_monkey_case: monkeyPlan([
+    '只导出已有验证路径的草稿，缺少复现依据时报告前提而非自行复现。',
+    ...monkeyReplaySteps,
+  ]),
+} satisfies Record<keyof typeof monkeyTools, Pick<PromptTemplate, 'topics' | 'steps'>>;
+
 /** Every runtime capability must have an explicit prompt; new tools fail type checking until mapped. */
 export const toolPromptPlans = {
+  ...monkeyPromptPlans,
   ...(Object.fromEntries(
     Object.keys(browserMcpTools).map((name) => [
       name,

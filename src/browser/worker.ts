@@ -1,17 +1,31 @@
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import type { Browser, BrowserServer, BrowserContext, Page } from 'playwright';
+import type { Browser, BrowserServer, BrowserContext, CDPSession, Page } from 'playwright';
 import { validateRuleDocument, type Rule, type HistoryEntry, type HistoryQuery } from '../model';
 import { BrowserError, browserUrl, type BrowserContextState } from './protocol';
+import {
+  assertMonkeyOrigin,
+  denyBrowserNetwork,
+  diagnosticHash,
+  installMonkeyHttp,
+  type MonkeyBrowserPolicy,
+} from './monkey-isolation';
+import type { Diagnostic } from '../testing/monkey/model';
 import { DynamicHttp } from './dynamic-http';
 import { installHttp } from './interception';
 import { executeWebUi } from './ui';
+import { monkeyWebElements, visualWebState } from './elements';
 import { BrowserSockets } from './websocket';
 import { validateWsRuleDocument } from '../ws/model';
 import { trustedProfile } from './trust';
+import { launchVisibilityChromium } from './visibility-chromium';
 const token = process.env.FLUTTER_PILOT_BROWSER_TOKEN ?? '';
 const generation = Number(process.env.FLUTTER_PILOT_BROWSER_GENERATION);
+// Authenticate only the Node IPC link, not Chromium or any of its helpers.
+delete process.env.FLUTTER_PILOT_BROWSER_TOKEN;
 if (!token || !Number.isSafeInteger(generation) || !process.send)
   throw new Error('Worker requires authenticated parent IPC.');
 interface Context {
@@ -27,7 +41,27 @@ interface Context {
   rules: Rule[];
   states: Map<string, string>;
   dynamic: DynamicHttp;
+  monkey?: MonkeyBrowserPolicy;
+  diagnostics: Diagnostic[];
+  isolationFailure?: Diagnostic;
 }
+const monkeySessions = new WeakMap<Page, Promise<CDPSession>>();
+function monkeySession(page: Page) {
+  let session = monkeySessions.get(page);
+  if (!session) {
+    session = page.context().newCDPSession(page);
+    monkeySessions.set(page, session);
+  }
+  return session;
+}
+async function monkeyHistory(page: Page, policy: MonkeyBrowserPolicy) {
+  const session = await monkeySession(page);
+  const history = await session.send('Page.getNavigationHistory');
+  const entry = history.entries[history.currentIndex - 1];
+  const previous = entry && new URL(entry.url).origin === new URL(policy.entry).origin ? entry : undefined;
+  return { history, previous };
+}
+const runtimeErrors = new WeakMap<Page, number>();
 const consoleCounts = new WeakMap<Page, Record<string, number>>();
 // Keep browser storage inside the batch worker. Never serialize credentials to the host or disk.
 const scopes = new WeakMap<BrowserContext, string>();
@@ -37,13 +71,48 @@ const contexts = new Map<string, Context>();
 const pending = new Map<string, AbortController>();
 let browser: Browser | undefined;
 let browserServer: BrowserServer | undefined;
+let visibilityBrowser: Awaited<ReturnType<typeof launchVisibilityChromium>> | undefined;
+let denyProxy: Awaited<ReturnType<typeof denyBrowserNetwork>> | undefined;
 let launching: Promise<void> | undefined;
+let launchMode: { isolated: boolean; visibility: boolean; headless: boolean } | undefined;
+let ownedPid: number | undefined;
 let trustedFingerprints: string[] = [];
 let closing = false;
 const clock = () => performance.timeOrigin + performance.now();
 const send = (value: Record<string, unknown>) => {
-  if (process.connected) process.send?.({ token, generation, ...value });
+  if (process.connected)
+    process.send?.({ token, generation, ...value }, (error: Error | null) => {
+      if (error) void shutdown(1);
+    });
 };
+function registerChild(pid: number) {
+  ownedPid = pid;
+  send({ event: 'ownedProcess', pid });
+}
+function reapChild() {
+  if (!ownedPid) return;
+  const pid = ownedPid;
+  try {
+    // Both Playwright and our pipe launcher create a dedicated POSIX process group.
+    // On Windows the launchers own process shutdown; only force a live root on timeout.
+    if (process.platform !== 'win32') process.kill(-pid, 'SIGKILL');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+  ownedPid = undefined;
+  send({ event: 'releasedProcess', pid });
+}
+async function releaseBrowser() {
+  const connected = browser;
+  browser = undefined;
+  await connected?.close().catch(() => {});
+  if (browserServer) await browserServer.close().catch(() => browserServer!.kill());
+  await visibilityBrowser?.stop();
+  reapChild();
+  denyProxy?.close();
+  denyProxy = browserServer = visibilityBrowser = launchMode = undefined;
+  trustedFingerprints = [];
+}
 function state(c: Context): BrowserContextState {
   return {
     runtimeId: c.id,
@@ -74,64 +143,118 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
     return {
       contexts: [...contexts.values()].map(state),
       pid: process.pid,
-      browserPid: browserServer?.process().pid,
+      browserPid: browserServer?.process().pid ?? visibilityBrowser?.pid,
     };
   if (method === 'clock') return clock();
   if (method === 'create') {
+    if (args.monkey) assertMonkeyOrigin(args.monkey);
+    const mode = {
+      isolated: !!args.monkey,
+      visibility: !!args.monkey?.cycleVisibility,
+      headless: args.headless ?? true,
+    };
+    if (mode.isolated && (args.trustedCertificates?.length || args.storageScope))
+      throw new BrowserError('ISOLATION_REQUIRED', 'Monkey requires fresh, untrusted browser storage.');
+    if (mode.visibility && mode.headless)
+      throw new BrowserError('VISIBILITY_UNAVAILABLE', 'Page visibility switching requires headed Chromium.');
+    // Proxy creation itself is asynchronous. Reserve the policy before awaiting it,
+    // so concurrent create requests cannot join a different kind of launch.
+    if (
+      launchMode &&
+      (launchMode.isolated !== mode.isolated ||
+        launchMode.visibility !== mode.visibility ||
+        (mode.isolated && launchMode.headless !== mode.headless))
+    )
+      throw new BrowserError('ISOLATION_REQUIRED', 'Incompatible Chromium launch modes.');
     if ((browser || launching) && args.trustedCertificates?.length)
       throw new BrowserError(
         'TRUST_ALREADY_FIXED',
         'Certificate trust is fixed when the Worker browser starts. Close/recreate the Worker before changing trust.',
       );
-    if (!browser) {
-      launching ??= (async () => {
+    if (!browser && !launching) {
+      launchMode = mode;
+      launching = (async () => {
         const dependencyRoot = process.env.FLUTTER_PILOT_BROWSER_DEPENDENCIES!;
-        const { chromium } = createRequire(join(dependencyRoot, 'package.json'))('playwright');
+        const { chromium } = createRequire(join(dependencyRoot, 'package.json'))(
+          'playwright',
+        ) as typeof import('playwright');
         const trust = args.trustedCertificates?.length
           ? await trustedProfile(args.trustedCertificates)
           : undefined;
         trustedFingerprints = trust?.fingerprints ?? [];
-        browserServer = await chromium.launchServer({
-          headless: args.headless ?? true,
-          executablePath: process.env.FLUTTER_PILOT_BROWSER_EXECUTABLE,
-          args: ['--disable-crash-reporter'],
-          ...(trust
-            ? {
-                ignoreDefaultArgs: true,
-                args: [
-                  `--user-data-dir=${trust.profile}`,
-                  '--remote-debugging-pipe',
-                  '--no-first-run',
-                  '--no-default-browser-check',
-                  '--disable-crash-reporter',
-                  '--password-store=basic',
-                  '--use-mock-keychain',
-                  '--disable-background-networking',
-                  '--no-startup-window',
-                  ...(args.headless === false ? [] : ['--headless=new']),
-                ],
-              }
-            : {}),
+        if (args.monkey) denyProxy = await denyBrowserNetwork();
+        if (args.monkey?.cycleVisibility) {
+          const executable = process.env.FLUTTER_PILOT_BROWSER_EXECUTABLE;
+          if (!denyProxy || args.headless !== false || trust || !executable)
+            throw new BrowserError('VISIBILITY_UNAVAILABLE', 'Expected owned, isolated headed Chromium.');
+          visibilityBrowser = await launchVisibilityChromium(
+            chromium,
+            executable,
+            denyProxy.url,
+            registerChild,
+          );
+          browser = visibilityBrowser.browser;
+        } else {
+          browserServer = await chromium.launchServer({
+            headless: args.headless ?? true,
+            executablePath: process.env.FLUTTER_PILOT_BROWSER_EXECUTABLE,
+            args: [
+              '--disable-crash-reporter',
+              ...(denyProxy
+                ? [
+                    '--proxy-bypass-list=<-loopback>',
+                    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+                    '--disable-quic',
+                  ]
+                : []),
+            ],
+            ...(denyProxy ? { proxy: { server: denyProxy.url } } : {}),
+            ...(trust
+              ? {
+                  ignoreDefaultArgs: true,
+                  args: [
+                    `--user-data-dir=${trust.profile}`,
+                    '--remote-debugging-pipe',
+                    '--no-first-run',
+                    '--no-default-browser-check',
+                    '--disable-crash-reporter',
+                    '--password-store=basic',
+                    '--use-mock-keychain',
+                    '--disable-background-networking',
+                    '--no-startup-window',
+                    ...(args.headless === false ? [] : ['--headless=new']),
+                  ],
+                }
+              : {}),
+          });
+          registerChild(browserServer.process().pid!);
+          browser = await chromium.connect(browserServer!.wsEndpoint());
+        }
+        if (!browser.isConnected()) throw new BrowserError('WORKER_DISCONNECTED', 'Browser startup failed.');
+        browser.on('disconnected', () => {
+          if (!closing && browser) void shutdown(1);
         });
-        send({ event: 'ownedProcess', pid: browserServer!.process().pid });
-        browser = await chromium.connect(browserServer!.wsEndpoint());
-        browser!.on('disconnected', () => {
-          if (!closing) process.exit(1);
+      })()
+        .catch(async (error) => {
+          await releaseBrowser();
+          throw error;
+        })
+        .finally(() => {
+          launching = undefined;
         });
-      })();
-      try {
-        await launching;
-      } finally {
-        launching = undefined;
-      }
     }
+    await launching;
+    signal.throwIfAborted();
+    if (closing || !browser) throw new BrowserError('WORKER_DISCONNECTED', 'Browser is stopping.');
     const storageState =
       previousStorage && previousStorage.scope === args.storageScope ? previousStorage.state : undefined;
     previousStorage = undefined;
     const context = await browser!.newContext({
       storageState,
+      acceptDownloads: !args.monkey,
       serviceWorkers: 'block',
       viewport: args.viewport,
+      locale: args.monkey?.locale,
     });
     if (args.storageScope) scopes.set(context, args.storageScope);
     const c: Context = {
@@ -147,8 +270,46 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
       rules: [],
       states: new Map(),
       dynamic: new DynamicHttp(),
+      diagnostics: [],
+      monkey: args.monkey,
     };
     contexts.set(c.id, c);
+    const record = (item: Diagnostic) => {
+      if (!c.monkey) return;
+      if (item.severity === 'environment') c.isolationFailure ??= item;
+      if (item.severity === 'environment' || item.severity === 'critical') c.diagnostics.unshift(item);
+      else c.diagnostics.push(item);
+      c.diagnostics.length = Math.min(256, c.diagnostics.length);
+    };
+    if (c.monkey) {
+      try {
+        await installMonkeyHttp(
+          context,
+          c.monkey,
+          () => c,
+          (entry, page) => save(c, entry, [...c.pages].find(([, value]) => value === page)?.[0]),
+          record,
+        );
+        await c.sockets.installIsolated(
+          context,
+          () => c.pages.keys().next().value,
+          c.id,
+          generation,
+          () => record({ kind: 'MISSING_WS_MOCK', severity: 'environment' }),
+          (code) =>
+            record({
+              kind: 'WEB_WS_ABNORMAL_CLOSE',
+              severity: 'warning',
+              fingerprint: 'ws-close:' + code,
+              summary: 'WebSocket close ' + code,
+            }),
+        );
+      } catch (error) {
+        contexts.delete(c.id);
+        await context.close();
+        throw error;
+      }
+    }
     // Register before any page can navigate, including popups.
     context.on('page', (page) => {
       const id = randomUUID();
@@ -160,16 +321,68 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
           ? message.type()
           : 'other';
         counts[level] = (counts[level] ?? 0) + 1;
+        if (
+          c.monkey &&
+          level === 'error' &&
+          !/^Failed to load resource: the server responded with a status of/.test(message.text())
+        )
+          record({
+            kind: 'WEB_CONSOLE_ERROR',
+            severity: 'warning',
+            fingerprint: diagnosticHash(message.text()),
+          });
       });
-      const ready = Promise.all([
-        c.sockets.install(page, id, c.id, generation),
-        installHttp(
-          context,
-          page,
-          () => ({ capture: c.capture, mock: c.mock, rules: c.rules, states: c.states, dynamic: c.dynamic }),
-          (value) => save(c, value, id),
-        ),
-      ]).then(() => {});
+      runtimeErrors.set(page, 0);
+      page.on('pageerror', (error) => {
+        runtimeErrors.set(page, (runtimeErrors.get(page) ?? 0) + 1);
+        const frames = error.stack
+          ?.split('\n')
+          .slice(1, 16)
+          .flatMap((line) => {
+            const frame = /^\s*at\s+([\w.$<>-]{1,100})\s+\(/.exec(line);
+            return frame ? [frame[1]] : [];
+          })
+          .slice(0, 4);
+        record({
+          kind: 'WEB_PAGE_ERROR',
+          severity: 'error',
+          fingerprint: diagnosticHash(error.stack ?? error.message),
+          summary:
+            /^(?:Error|TypeError|RangeError|ReferenceError|SyntaxError|URIError|AggregateError|DOMException)$/.test(
+              error.name,
+            )
+              ? error.name
+              : undefined,
+          frames: frames?.length ? frames : undefined,
+        });
+      });
+      if (c.monkey) {
+        page.on('crash', () => record({ kind: 'WEB_PAGE_CRASH', severity: 'critical' }));
+        page.on('requestfailed', (request) =>
+          record({
+            kind: 'WEB_REQUEST_FAILED',
+            severity: 'warning',
+            fingerprint: diagnosticHash(request.failure()?.errorText ?? ''),
+          }),
+        );
+      }
+      const ready = c.monkey
+        ? Promise.resolve()
+        : Promise.all([
+            c.sockets.install(page, id, c.id, generation),
+            installHttp(
+              context,
+              page,
+              () => ({
+                capture: c.capture,
+                mock: c.mock,
+                rules: c.rules,
+                states: c.states,
+                dynamic: c.dynamic,
+              }),
+              (value) => save(c, value, id),
+            ),
+          ]).then(() => {});
       c.ready.set(page, ready);
       ready.catch(() => {
         void page.close().catch(() => {});
@@ -225,6 +438,8 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
     for (const id of c.states.keys()) if (!live.has(id)) c.states.delete(id);
     return { capture: c.capture, mock: c.mock };
   }
+  if (method === 'monkey.diagnostics') return c.diagnostics.splice(0);
+  if (method === 'monkey.isolation') return c.isolationFailure;
   if (method === 'ws.connections') {
     const rows = c.sockets.list();
     const offset = args.query?.offset ?? 0;
@@ -285,10 +500,110 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
     return { pageId, ...state(c) };
   }
   const page = c.pages.get(target.pageId);
+  if (method === 'monkey.inspect') {
+    if (!c.monkey) throw new BrowserError('ISOLATION_REQUIRED', 'Monkey diagnostics require isolation.');
+    const candidates = [...c.pages.values()].filter(
+      (value) => !value.isClosed() && value.url().startsWith(new URL(c.monkey!.entry).origin + '/'),
+    );
+    const active = candidates.at(-1) ?? (page && !page.isClosed() ? page : undefined);
+    if (!active) throw new BrowserError('PAGE_STALE', 'No remaining page in the isolated Context.');
+    const activeId = [...c.pages].find(([, value]) => value === active)![0];
+    const structure = await visualWebState(active);
+    const discovery = await monkeyWebElements(active, new URL(c.monkey.entry).origin, signal, args.roles);
+    const { hasHistory, ...observed } = structure;
+    const canGoBack = hasHistory && !!(await monkeyHistory(active, c.monkey)).previous;
+    return {
+      ...observed,
+      ...discovery,
+      canGoBack,
+      pageId: activeId,
+      ...(c.monkey.rotateViewport ? { viewport: active.viewportSize() ?? undefined } : {}),
+    };
+  }
   if (!page || page.isClosed())
     throw new BrowserError('PAGE_STALE', 'Page is closed or does not belong to the selected Context.');
+  if (method === 'monkey.heap') {
+    if (!c.monkey) throw new BrowserError('ISOLATION_REQUIRED', 'Monkey heap sampling requires isolation.');
+    signal.throwIfAborted();
+    return (await (await monkeySession(page)).send('Runtime.getHeapUsage')).usedSize;
+  }
+  if (method === 'runtime.errors') {
+    // An aborted startup request can reject a Promise after the last UI check.
+    // Choose its actual isolation failure atomically, not the secondary JS exception.
+    if (c.isolationFailure)
+      throw new BrowserError(c.isolationFailure.kind, 'Web Monkey 发现未隔离的请求或导航。');
+    return runtimeErrors.get(page) ?? 0;
+  }
+  if (method === 'runtime.visual') {
+    const { blank, loading } = await visualWebState(page);
+    return { blank, loading };
+  }
   if (method === 'console.summary') return consoleCounts.get(page) ?? {};
-  if (method === 'ui') return executeWebUi(page, args.tool, args.args, signal);
+  if (method === 'ui') {
+    if (c.isolationFailure && args.tool !== 'take_screenshot')
+      return { ok: false, code: c.isolationFailure.kind, dispatched: false };
+    if (args.tool === 'cycle_page_visibility') {
+      if (!c.monkey?.cycleVisibility)
+        throw new BrowserError('ISOLATION_REQUIRED', 'Page visibility switching is not enabled.');
+      if ((await page.evaluate(() => document.visibilityState)) !== 'visible')
+        return { ok: false, code: 'NOT_ACTIONABLE', dispatched: false };
+      signal.throwIfAborted();
+      let blank: Page | undefined;
+      try {
+        // A tab in the same isolated browser, with no document fetched from a server.
+        blank = await c.context.newPage();
+        await blank.bringToFront();
+        await page.waitForFunction(() => document.visibilityState === 'hidden', undefined, {
+          timeout: 2500,
+          polling: 100,
+        });
+        signal.throwIfAborted();
+        if (c.isolationFailure || page.isClosed()) throw new Error('Page ownership lost');
+        await page.bringToFront();
+        await page.waitForFunction(() => document.visibilityState === 'visible', undefined, {
+          timeout: 2500,
+          polling: 100,
+        });
+        await blank.close();
+        signal.throwIfAborted();
+        if (c.isolationFailure) throw new Error('Isolation lost');
+        return { ok: true, backend: 'web', inputMethod: 'browser-tab-switch', dispatched: true };
+      } catch {
+        await blank?.close().catch(() => {});
+        return { ok: false, code: 'VISIBILITY_UNCONFIRMED', dispatched: true, uncertain: true };
+      }
+    }
+    if (args.tool === 'rotate_viewport') {
+      if (!c.monkey?.rotateViewport)
+        throw new BrowserError('ISOLATION_REQUIRED', 'Viewport switching is not enabled.');
+      const current = page.viewportSize();
+      if (
+        !current ||
+        current.width === current.height ||
+        current.width !== args.args.viewport?.width ||
+        current.height !== args.args.viewport?.height
+      )
+        return { ok: false, code: 'STALE_REFERENCE' };
+      signal.throwIfAborted();
+      await page.setViewportSize({ width: current.height, height: current.width });
+      const actual = page.viewportSize();
+      if (actual?.width !== current.height || actual.height !== current.width)
+        return { ok: false, code: 'VIEWPORT_UNCONFIRMED', uncertain: true };
+      signal.throwIfAborted();
+      return { ok: true, backend: 'web', inputMethod: 'browser-viewport' };
+    }
+    if (args.tool !== 'back') return executeWebUi(page, args.tool, args.args, signal);
+    if (!c.monkey) throw new BrowserError('ISOLATION_REQUIRED', 'Monkey back requires isolation.');
+    const { previous } = await monkeyHistory(page, c.monkey);
+    if (!previous) throw new BrowserError('HISTORY_BOUNDARY', 'No eligible previous page.');
+    signal.throwIfAborted();
+    await page.goBack({ waitUntil: 'domcontentloaded', timeout: args.args.timeoutMs });
+    const { history } = await monkeyHistory(page, c.monkey);
+    if (history.entries[history.currentIndex]?.id !== previous.id)
+      return { ok: false, code: 'BACK_UNCONFIRMED', uncertain: true };
+    signal.throwIfAborted();
+    return { ok: true, backend: 'web', inputMethod: 'browser-history' };
+  }
   if (method === 'navigate')
     await page.goto(browserUrl(args.url), { waitUntil: 'domcontentloaded', timeout: 30000 });
   else if (method === 'reload') await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -298,6 +613,7 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
   return state(c);
 }
 process.on('message', async (value: any) => {
+  if (closing) return;
   const supplied = Buffer.from(typeof value?.token === 'string' ? value.token : '');
   const expected = Buffer.from(token);
   if (
@@ -333,12 +649,36 @@ process.on('message', async (value: any) => {
     pending.delete(value.id);
   }
 });
-async function shutdown() {
+async function shutdown(code = 0) {
   if (closing) return;
   closing = true;
-  await browser?.close().catch(() => {});
-  await browserServer?.close().catch(() => {});
-  process.exit(0);
+  for (const controller of pending.values()) controller.abort();
+  // A dead parent can no longer enforce its five-second Worker deadline.
+  const force = setTimeout(() => {
+    try {
+      if (process.platform === 'win32' && ownedPid) process.kill(ownedPid, 'SIGKILL');
+      reapChild();
+    } finally {
+      process.exit(1);
+    }
+  }, 4500);
+  try {
+    await launching?.catch(() => {});
+    await releaseBrowser();
+    // Normal disposal is owned by the parent. If its IPC vanished, remove only
+    // the per-Worker scratch directory allocated by BrowserWorkerClient.
+    const scratch = tmpdir();
+    if (
+      !process.connected &&
+      /^pilot-browser-owned-[a-zA-Z0-9]{6}$/.test(basename(scratch)) &&
+      process.env.XDG_CONFIG_HOME === join(scratch, 'config')
+    )
+      await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    code = 1;
+  }
+  clearTimeout(force);
+  process.exit(code);
 }
 process.on('disconnect', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());

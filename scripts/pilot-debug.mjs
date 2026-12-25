@@ -9,14 +9,33 @@ import { createRequire } from 'node:module';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const api = () => createRequire(import.meta.url)('../dist/debug-runner.cjs');
+const reportCsp = (res) =>
+  res.setHeader(
+    'content-security-policy',
+    `default-src 'none'; script-src ${api().debugReportScriptHash}; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'`,
+  );
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const casesafe = /^(?:[1-9]\d{0,3}|10000)(?:\.html|\.jsonl?|\.evidence\.json|\.screen-[1-9]\d{0,2}\.png)$/;
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
+    'run-id': { type: 'string' },
+    help: { type: 'boolean' },
+    'issue-id': { type: 'string' },
+    profile: { type: 'string' },
+    'mock-scene': { type: 'string', multiple: true },
+    runtime: { type: 'string' },
+    duration: { type: 'string' },
+    'runner-timeout': { type: 'string' },
+    steps: { type: 'string' },
+    seed: { type: 'string' },
     offset: { type: 'string' },
     limit: { type: 'string' },
     mode: { type: 'string' },
+    headless: { type: 'boolean' },
+    headed: { type: 'boolean' },
+    'device-lifecycle': { type: 'boolean' },
+    'page-visibility': { type: 'boolean' },
     file: { type: 'string' },
     revision: { type: 'string' },
     'test-version': { type: 'string' },
@@ -122,8 +141,138 @@ const launch = (
     onControl,
   });
 
+const monkeyHost = () => ({
+  workspace,
+  node: process.execPath,
+  entry: join(here, 'dist', 'pilot-debug.mjs'),
+});
+const usage =
+  '用法：npm run pilot-debug -- [monkey --help|list|save-test|quick|run|center|migrate-tests|status ID|cancel ID|report ID|next ID|verify-definition ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]';
+const monkeyUsage = `用法：pilot-debug monkey <命令> [--project DIR]
+  profiles | list
+  preflight | run  [--profile ID] [--file JSON] [--runtime flutter|web] [--mode MODE]
+                   [--mock-scene ID ...] [--duration SEC] [--steps N] [--seed N]
+                   [--runner-timeout SEC] [--device ID] [--device-lifecycle]
+                   [--headed | --headless] [--page-visibility]
+  status | report | pause | resume | cancel  --run-id ID
+  issues | graph  --run-id ID [--offset N] [--limit 1..200]
+  replay | minimize | export  --run-id 原任务ID --issue-id 异常ID`;
+class MonkeyUsageError extends Error {}
+function monkeyNumber(flag, min, max) {
+  const raw = values[flag];
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || value < min || value > max)
+    throw new MonkeyUsageError(`--${flag} 应为 ${min}–${max} 的整数。`);
+  return value;
+}
+async function monkeyCommand(subcommand) {
+  const launch = ['preflight', 'run'].includes(subcommand);
+  const evidence = ['issues', 'graph'].includes(subcommand);
+  const issue = ['replay', 'minimize', 'export'].includes(subcommand);
+  const byRun =
+    evidence || issue || ['status', 'report', 'pause', 'resume', 'cancel', 'worker'].includes(subcommand);
+  if (positionals.length !== 2 || (!launch && !byRun && !['profiles', 'list'].includes(subcommand)))
+    throw new MonkeyUsageError(monkeyUsage);
+  const allowed = new Set([
+    'project',
+    ...(launch
+      ? [
+          'file',
+          'profile',
+          'mock-scene',
+          'runtime',
+          'mode',
+          'headed',
+          'headless',
+          'device-lifecycle',
+          'page-visibility',
+          'device',
+          'duration',
+          'runner-timeout',
+          'steps',
+          'seed',
+        ]
+      : []),
+    ...(byRun ? ['run-id'] : []),
+    ...(evidence ? ['offset', 'limit'] : []),
+    ...(issue ? ['issue-id'] : []),
+  ]);
+  for (const key of Object.keys(values)) {
+    if (!allowed.has(key)) throw new MonkeyUsageError(`monkey ${subcommand} 不支持 --${key}。`);
+    if (values[key] === '') throw new MonkeyUsageError(`--${key} 不能为空。`);
+  }
+  const runId = values['run-id'],
+    issueId = values['issue-id'];
+  if (byRun && !uuid.test(runId)) throw new MonkeyUsageError('请提供有效的 --run-id。');
+  if (issue && !/^[a-f0-9]{24}$/.test(issueId)) throw new MonkeyUsageError('请提供有效的 --issue-id。');
+  if (launch) {
+    if (values.headless && values.headed) throw new MonkeyUsageError('--headless 和 --headed 不能同时指定。');
+    const request = values.file ? await readJson(resolve(values.file)) : {};
+    if (!request || typeof request !== 'object' || Array.isArray(request))
+      throw new MonkeyUsageError('--file 必须是 Monkey 请求 JSON 对象。');
+    // A CLI Mock override changes the selection, including its single/multiple form.
+    if (values['mock-scene']) {
+      delete request.mockSceneId;
+      delete request.mockSceneIds;
+      if (values['mock-scene'].length === 1) request.mockSceneId = values['mock-scene'][0];
+      else request.mockSceneIds = values['mock-scene'];
+    }
+    for (const [key, value] of Object.entries({
+      profileId: values.profile,
+      runtime: values.runtime,
+      mode: values.mode,
+      headless: values.headed ? false : values.headless,
+      flutterDeviceLifecycle: values['device-lifecycle'],
+      webCycleVisibility: values['page-visibility'],
+      deviceId: values.device,
+      durationSeconds: monkeyNumber('duration', 1, 14400),
+      runnerTimeoutSeconds: monkeyNumber('runner-timeout', 1, 14400),
+      maxSteps: monkeyNumber('steps', 1, 100000),
+      seed: monkeyNumber('seed', 0, 0xffffffff),
+    }))
+      if (value !== undefined) request[key] = value;
+    return subcommand === 'preflight'
+      ? api().preflightMonkey(workspace, request)
+      : api().startMonkey(monkeyHost(), request);
+  }
+  if (subcommand === 'worker') {
+    const abort = new AbortController();
+    const stop = () => abort.abort();
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    try {
+      return await api().runMonkeyWorker(workspace, runId, join(here, 'resources'), abort.signal);
+    } finally {
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+    }
+  }
+  if (subcommand === 'profiles') return api().listMonkeyProfiles(workspace);
+  if (subcommand === 'status' || subcommand === 'report') return api().getMonkeyRun(workspace, runId);
+  if (subcommand === 'list') return api().listMonkeyRuns(workspace);
+  if (['pause', 'resume', 'cancel'].includes(subcommand))
+    return api().controlMonkey(workspace, runId, subcommand);
+  if (evidence) {
+    const offset = monkeyNumber('offset', 0, 100000) ?? 0;
+    const limit = monkeyNumber('limit', 1, 200) ?? 100;
+    return api().monkeyEvidence(workspace, runId, subcommand, offset, limit);
+  }
+  if (['replay', 'minimize'].includes(subcommand))
+    return api().startMonkey(monkeyHost(), {}, undefined, {
+      sourceRunId: runId,
+      issueId,
+      minimize: subcommand === 'minimize',
+    });
+  if (subcommand === 'export') return api().exportMonkeyCase(workspace, runId, issueId);
+  throw new MonkeyUsageError(monkeyUsage);
+}
+
 async function main() {
-  if (command === 'save-test') {
+  if (values.help) return console.log(command === 'monkey' ? monkeyUsage : usage);
+  if (command === 'monkey') {
+    console.log(JSON.stringify(await monkeyCommand(batchId), null, 2));
+  } else if (command === 'save-test') {
     const version = values['test-version'] === undefined ? undefined : Number(values['test-version']);
     if (
       !values.file ||
@@ -482,6 +631,28 @@ async function main() {
             })
             .end(await readFile(join(here, 'resources', 'testing', file)));
         }
+        if (route === 'monkey/profiles') return json(res, 200, await api().listMonkeyProfiles(workspace));
+        if (route === 'monkey/runs') {
+          const { runs } = await api().listMonkeyRuns(workspace);
+          return json(res, 200, {
+            runs: runs.map(({ runId, runtime, status }) => ({ runId, runtime, status })),
+          });
+        }
+        const monkey = /^monkey\/([a-f0-9-]{36})(?:\/(issues|graph))?$/.exec(route);
+        if (monkey)
+          return json(
+            res,
+            200,
+            monkey[2]
+              ? await api().monkeyEvidence(workspace, monkey[1], monkey[2], 0, 100, true)
+              : await api().getMonkeyRun(workspace, monkey[1]),
+          );
+        const monkeyReport = /^monkey-report\/([a-f0-9-]{36})\/(.+)$/.exec(route);
+        if (monkeyReport) {
+          const resource = await api().monkeyReportResource(workspace, monkeyReport[1], monkeyReport[2]);
+          if (resource.type.startsWith('text/html')) reportCsp(res);
+          return res.writeHead(200, { 'content-type': resource.type }).end(resource.data);
+        }
         if (route === 'definitions') return json(res, 200, await api().readDebugDefinitions(workspace));
         if (/^api(?:\?suiteOffset=\d+)?$/.test(route)) {
           const offset = Number(route.split('=')[1] ?? 0);
@@ -612,12 +783,7 @@ async function main() {
           if (!info?.isFile() || info.size > (file.endsWith('.png') ? 2 : 32) * 1024 * 1024)
             return json(res, 404, { error: '报告文件不存在或超过查看上限。' });
           const contents = await readFile(asset);
-          if (file.endsWith('.html')) {
-            res.setHeader(
-              'content-security-policy',
-              `default-src 'none'; script-src ${api().debugReportScriptHash}; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'`,
-            );
-          }
+          if (file.endsWith('.html')) reportCsp(res);
           return res
             .writeHead(200, {
               'content-type': file.endsWith('.png')
@@ -627,6 +793,42 @@ async function main() {
             .end(contents);
         }
       } else if (req.method === 'POST' && req.headers['x-pilot-center'] === '1') {
+        if (route.startsWith('monkey/')) {
+          req.setEncoding('utf8');
+          let body = '';
+          for await (const chunk of req) {
+            body += chunk;
+            if (body.length > 65536) return json(res, 413, { error: 'Monkey 参数过大。' });
+          }
+          try {
+            const input = JSON.parse(body || '{}');
+            if (route === 'monkey/preflight')
+              return json(res, 200, await api().preflightMonkey(workspace, input));
+            if (route === 'monkey/run') return json(res, 202, await api().startMonkey(monkeyHost(), input));
+            const operation = /^monkey\/([a-f0-9-]{36})\/(pause|resume|cancel|replay|minimize|export)$/.exec(
+              route,
+            );
+            if (!operation) return json(res, 404, {});
+            const [, runId, command] = operation;
+            if (command === 'export')
+              return json(res, 200, await api().exportMonkeyCase(workspace, runId, input.issueId));
+            if (command === 'replay' || command === 'minimize')
+              return json(
+                res,
+                202,
+                await api().startMonkey(monkeyHost(), {}, undefined, {
+                  sourceRunId: runId,
+                  issueId: input.issueId,
+                  minimize: command === 'minimize',
+                }),
+              );
+            return json(res, 200, await api().controlMonkey(workspace, runId, command));
+          } catch (error) {
+            return json(res, 400, {
+              error: error.code ? error.message : '检查 Monkey 参数、场景和隔离配置。',
+            });
+          }
+        }
         if (route === 'flow-run') {
           let body = '';
           for await (const chunk of req) {
@@ -806,15 +1008,18 @@ async function main() {
     process.once('SIGTERM', stop);
     console.log(url);
   } else {
-    console.log(
-      '用法：npm run pilot-debug -- [list|save-test|quick|run|center|migrate-tests|status ID|cancel ID|report ID|next ID|verify-definition ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]',
-    );
+    console.log(usage);
   }
 }
 
 main().catch((error) => {
-  console.error(
-    error.code ? `操作失败（${error.code}）。` : '操作失败。请检查命令、构建产物、项目配置和设备。',
-  );
+  if (error instanceof MonkeyUsageError) console.error(error.message);
+  else if (command === 'monkey' && error.name === 'ZodError') {
+    const fields = error.issues.map(({ path }) => path.join('.')).filter(Boolean);
+    console.error('Monkey 参数无效，请检查配置' + (fields.length ? '：' + fields.join('、') : '。'));
+  } else
+    console.error(
+      error.code ? `操作失败（${error.code}）。` : '操作失败。请检查命令、构建产物、项目配置和设备。',
+    );
   process.exitCode = 2;
 });

@@ -28,7 +28,8 @@ class UiRpc extends EventEmitter {
     if (method === 'evaluate') {
       if (this.failEvaluate) throw new Error('secret ws://localhost/token text private');
       if (params.idZoneId) {
-        this.session = /'session':\s*"([^"]+)"/.exec(params.expression)?.[1] ?? '';
+        this.session =
+          /emitEvent\('flutter_pilot\.vm\.ui', \{'session':\s*"([^"]+)"/.exec(params.expression)?.[1] ?? '';
       }
       if (params.expression.startsWith("state['launch'](")) {
         if (this.rejectedLaunches > 0) {
@@ -64,6 +65,55 @@ describe('Flutter VM UI controller', () => {
     expect(rpc.calls.filter((call) => call.params.idZoneId)).toHaveLength(1);
     await ui.dispose();
     expect(rpc.listenerCount('notification')).toBe(0);
+  });
+  it('waits for the Dart event loop heartbeat without retiring or replaying a queued write', async () => {
+    const rpc = new UiRpc();
+    const ui = new VmUiController(rpc, { observeIsolateExit: true });
+    await ui.probe();
+    rpc.autoComplete = false;
+    const tap = ui.execute('tap', { key });
+    await flush();
+    const click = rpc.events.at(-1);
+    const until = new AbortController();
+    const heartbeat = ui.heartbeat(until.signal);
+    await flush();
+    expect(rpc.events).toHaveLength(3);
+    until.abort();
+    await expect(heartbeat).rejects.toThrow('heartbeat unconfirmed');
+    rpc.complete(click);
+    await expect(tap).resolves.toMatchObject({ ok: true });
+    await ui.dispose();
+  });
+  it('reinstalls runtime diagnostics when a stale UI anchor is rebuilt and rejects old generations', async () => {
+    const rpc = new UiRpc();
+    const ui = new VmUiController(rpc, { observeIsolateExit: true });
+    const diagnostic = (generation: number, isolateId = 'isolates/ui') => ({
+      method: 'streamNotify',
+      params: {
+        streamId: 'Extension',
+        event: {
+          extensionKind: 'flutter_pilot.monkey.error',
+          isolate: { id: isolateId },
+          extensionData: { session: `${rpc.session}:${generation}` },
+        },
+      },
+    });
+    await ui.probe();
+    expect(ui.isRuntimeDiagnostic(diagnostic(0))).toBe(false);
+    expect(await ui.execute('monkey_runtime_monitor')).toEqual({ ok: true });
+    expect(ui.runtimeMonitorActive).toBe(true);
+    expect(ui.isRuntimeDiagnostic(diagnostic(0))).toBe(true);
+    expect(ui.isRuntimeDiagnostic(diagnostic(0, 'isolates/unrelated'))).toBe(false);
+    rpc.rejectedLaunches = 1;
+    expect(await ui.execute('get_interactive_elements')).toMatchObject({ ok: true });
+    expect(ui.runtimeMonitorActive).toBe(true);
+    expect(ui.isRuntimeDiagnostic(diagnostic(0))).toBe(false);
+    expect(ui.isRuntimeDiagnostic(diagnostic(1))).toBe(true);
+    expect(
+      rpc.calls.filter(({ params }) => String(params.expression).includes(', "monkey_runtime_monitor",')),
+    ).toHaveLength(2);
+    await ui.dispose();
+    expect(ui.isRuntimeDiagnostic(diagnostic(1))).toBe(false);
   });
   it.each([
     ['get_ui_snapshot', {}],

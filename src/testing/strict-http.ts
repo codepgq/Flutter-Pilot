@@ -17,6 +17,8 @@ export class StrictHttp {
     rules: Rule[];
     states: Map<string, string>;
     records: Map<string, HistoryEntry & { generation: number; sequence: number }>;
+    sizes: Map<string, number>;
+    onReceipt?: (record: HistoryEntry) => void;
     generation: number;
     sequence: { next: number };
     bytes: number;
@@ -99,14 +101,16 @@ export class StrictHttp {
         method: value.method,
       };
       const record = { ...entry(request, at), generation: ctx.generation, sequence: ++ctx.sequence.next };
-      if (ctx.records.size >= 10000 || (ctx.bytes += bytes) > 16 * 1024 * 1024)
+      if (!this.reserve(ctx, bytes, ctx.onReceipt ? 256 : 10000))
         throw new TestError('CAPTURE_LOST', 'HTTP 独立观察窗口超过容量，无法证明断言。');
+      ctx.sizes.set(record.id, bytes);
       ctx.records.set(record.id, record);
       const matching = ctx.rules.filter((rule) => matchesHttp(rule, request, ctx.states));
       const rule = matching[0];
       if (!rule?.mock || matching[1]?.priority === rule.priority) {
         const code = rule?.mock ? 'MOCK_CONFLICT' : 'missing_mock';
         record.error = code;
+        ctx.onReceipt?.(record);
         reject(502);
         const path = url.pathname
           .split('/')
@@ -130,8 +134,8 @@ export class StrictHttp {
       if (rule.scenario?.next) ctx.states.set(rule.scenario.id, rule.scenario.next);
       const mock = rule.mock;
       const body = Buffer.from(mock.body);
-      if ((ctx.bytes += body.length) > 16 * 1024 * 1024)
-        throw new TestError('CAPTURE_LOST', 'HTTP 响应观察窗口超过容量。');
+      if (!this.reserve(ctx, body.length)) throw new TestError('CAPTURE_LOST', 'HTTP 响应观察窗口超过容量。');
+      ctx.sizes.set(record.id, bytes + body.length);
       const responseHeaders = Object.entries(mock.headers);
       if (ctx.delayMs) await delay(ctx.delayMs, undefined, { signal: lifetime });
       if (this.current !== ctx || ctx.token !== generation || ctx.controller.signal.aborted) {
@@ -140,6 +144,7 @@ export class StrictHttp {
       }
       record.duration = runnerClock() - at;
       record.response = { ...bodySnapshot(responseHeaders, body), status: mock.status };
+      ctx.onReceipt?.(record);
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ status: mock.status, headers: responseHeaders, body: mock.body }));
     } catch (error) {
@@ -192,6 +197,7 @@ export class StrictHttp {
       rules: bindTemplates(fixtureRules, {}, runId).sort((a, b) => b.priority - a.priority),
       states: new Map(),
       records: new Map(),
+      sizes: new Map(),
       generation: 1,
       sequence: { next: 0 },
       bytes: 0,
@@ -234,6 +240,25 @@ export class StrictHttp {
   }
   records() {
     return [...(this.current?.records.values() ?? [])];
+  }
+  /** Only after a Monkey start has been verified; normal test assertions retain their full evidence window. */
+  rollingEvidence(emit: (record: HistoryEntry) => void) {
+    if (this.current) this.current.onReceipt = emit;
+  }
+  private reserve(ctx: NonNullable<StrictHttp['current']>, bytes: number, count = Infinity) {
+    const over = () => ctx.bytes + bytes > 16 * 1024 * 1024 || ctx.records.size >= count;
+    if (over() && ctx.onReceipt) {
+      for (const [id, record] of ctx.records) {
+        if (!record.response && !record.error) continue; // Don't evict an in-flight request.
+        ctx.bytes -= ctx.sizes.get(id) ?? 0;
+        ctx.sizes.delete(id);
+        ctx.records.delete(id);
+        if (!over()) break;
+      }
+    }
+    if (over()) return false;
+    ctx.bytes += bytes;
+    return true;
   }
   finish() {
     this.ws.finish();

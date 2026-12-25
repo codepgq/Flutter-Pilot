@@ -1,3 +1,4 @@
+import { monkeyInstructions } from '../testing/monkey/tools';
 import {
   automationGuide,
   instantPositionGuide,
@@ -11,6 +12,24 @@ import { capabilityPromptTemplates } from './capability-prompts';
 /** Agent-facing reference, bundled into MCP so it is available even without an IDE session. */
 export const guideTopics = ['overview', 'screenshot', 'http', 'ws', 'ui', 'workflow'] as const;
 export type GuideTopic = (typeof guideTopics)[number];
+
+export const monkeyAnalysisSteps = [
+  '仅分析已有证据，不启动或控制任务。preflight_monkey 和 run_monkey 是新建探索的入口，分析时无需调用。',
+  '用 list_monkey_runs 和 get_monkey_run 定位原任务，分别报告 status、result、cleanup。completed 仅表示运行结束，不代表没有异常。断线后查原任务，不重发。',
+  '用 get_monkey_issues 和 get_monkey_graph 分页读取（offset 从 0 开始，limit 1–200）。按运行段、步骤、级别和签名核对 HTML 与轨迹；用异常记录的 id 作为 issueId，不把列表序号或步数当作 ID。',
+  '漏 Mock、隔离失效、受阻和结果未确认不等于应用缺陷。标明截断、遗漏及未采集的证据；UI 探索覆盖只针对已发现范围。',
+];
+export const monkeyReplaySteps = [
+  '仅在用户明确要求复现或缩减时执行相应任务。使用原探索的 runId 与 get_monkey_issues 返回的 id（issueId）；原任务应已结束，非 uncertain 且 cleanup 为 confirmed。无需用 preflight_monkey 或 run_monkey 重建原任务。',
+  'replay_monkey_issue 返回新的 runId；用 get_monkey_run 查询新任务。只有 replay 为 reproduced、完成且清理已确认才报告复现。path_invalid、not_reproduced、断线或结果待确认不自动重试。',
+  '显式缩减用 minimize_monkey_issue，显式导出用 export_monkey_case，均传原探索 runId 和原 issueId。缩减后的 shortestVerifiedSteps 仅为已验证路径。导出 ready:false 时即使返回 file 也要说明缺失的选择器或断言；未经用户审阅不写入正式库。',
+];
+export const monkeyRunSteps = [
+  '仅按用户明确请求执行当前步骤。读取配置或预检不等于授权启动。独立任务不复用日常 App 或浏览器，不调用 start_app。',
+  ...monkeyInstructions,
+  '预检返回 preparationRequired 时浏览器依赖尚未就绪，显式派发后才准备。预检不执行起始操作或证明出网隔离。单个 Mock 用 mockSceneId，不能同时传 mockSceneIds；一次性参数仍需 verify。',
+  '顶层 maxSteps 或 durationSeconds 替代配置预算，两者都传则先到为止；多个 Mock 分段各自计量，runnerTimeoutSeconds 包含全部段和暂停。按 runId 查询 status、result 和 cleanup，completed 不表示无异常。',
+];
 
 export const agentInstructions = `Flutter Pilot 是当前 Flutter Debug App 的运行时联调 MCP。用户提出截图、UI 操作、API/WS Mock、网络排查、应用启动/热更新或业务测试任务时，优先主动调用本 MCP 对应能力完成任务，不只提供手工建议。
 截图优先：用户说“截图”“截屏”“screenshot”“长截图”或要求查看布局，且上下文指向当前 Flutter App 时，先选择正确项目，再用 take_screenshot；普通截图 source=flutter、mode=screen。只有长图才先 list_screenshot_targets。截图无需先查 Key、运行 Scene、激活 Mock 或准备 Appium。桌面、浏览器网页和其他目标使用对应工具；没有目标上下文时先确认截图对象，不截取无关 App。
@@ -167,6 +186,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     sceneStorage: sceneStorageGuide,
     title: '什么时候使用 Flutter Pilot MCP',
     capabilityRoutes,
+    monkeyTesting: monkeyRunSteps,
     agentAdapters: {
       clients: ['Claude Code CLI', 'Codex CLI', 'Codex App', 'Cursor'],
       entry: '工作台 MCP → Agent 适配，选择当前项目或全局，再点击目标客户端的一键适配。',
@@ -190,7 +210,15 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       })),
       toolPrompts:
         '每个 tools/list 工具均有同名 Prompt，包含操作步骤与实际生产 JSON Schema。capabilities 自动列出全部注册工具，新增能力会进入目录。',
-      scenarios: ['http_mock', 'websocket_mock', 'flutter_ui', 'mock_workflow'],
+      scenarios: [
+        'http_mock',
+        'websocket_mock',
+        'flutter_ui',
+        'mock_workflow',
+        'monkey_testing',
+        'monkey_replay',
+        'monkey_issue_analysis',
+      ],
     },
     scenarios: [
       '当前 Flutter App 的截图、截屏、screenshot、长截图或布局对比：优先 take_screenshot，读取 screenshot；无需先探索 Key、激活 Mock 或准备 Appium。',
@@ -201,6 +229,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       '登录、填表、下单确认等固定操作需要加速时，读取 workflow：探索一次保存 Scene 操作，后续参数化执行，无需逐步模型判断。',
       '需要沉淀业务测试时，读取 workflow.testing。Flutter 流程回归用 mock_scene，真实链路用 real_api，登录接续见 workflow.testing.connectedFlutter。Test Case 复用 Scene 操作并关联 HTTP、WS 和 UI 证据。',
       '严格 Mock 的入口由补丁生成时，查看 workflow 的 isolatedHost。只读列举无需准备副本。',
+      'Flutter / Web Monkey 先查 overview.monkeyTesting 和 monkey_testing；通过 preflight_monkey 后才启动隔离任务，复现另需用户明确发起。',
       '工作台或侧栏一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites。工作台「选择业务套件」可跨批次勾选用例，部分选择保存在 quick-test.json 的 caseFilters，未分组仅支持单条调试。独立批次仍用 run_debug_suite 显式指定套件。',
       '需要通过MCP热重载源码、热重启应用以展示不同状态和UI时，读取 workflow 的 lifecycle；无需额外终端操作入口。',
     ],
@@ -454,6 +483,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       '先 list_scenes / list_scene_actions 复用已有操作。仅缺少操作、定位失效或结果异常时探索当前界面，再用真实稳定 Key 编写 Scene 操作；后续 run_scene_action 由插件完成每步定位、动作和等待，无需 Agent 每步 find_widget 或整页快照。保存临时 ref、坐标或跨界面缓存控件对象均不支持。格式与执行见 workflow 指南。',
   },
   workflow: {
+    monkeyTesting: { run: monkeyRunSteps, analysis: monkeyAnalysisSteps, replay: monkeyReplaySteps },
     runtimeTargets: runtimeTargetGuide,
     title: '按需主动调用：规则文件 → UI 操作 → 网络与页面验证',
     quickRun: {

@@ -1,4 +1,15 @@
-import { testActionReferences } from '../testing/model';
+import {
+  adapt,
+  httpReceipt,
+  networkBuffer,
+  networkMonitor,
+  sceneRecovery,
+  wsReceipt,
+  type MonkeyRuntime,
+} from '../testing/monkey/runtime';
+import type { Diagnostic, Observation } from '../testing/monkey/model';
+import type { SceneDocument } from '../scene-model';
+import { TestError, testActionReferences } from '../testing/model';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
@@ -44,6 +55,12 @@ interface ManagedContext {
 }
 export interface BrowserControllerOptions {
   batchUrl?: string;
+  monkey?: {
+    config: MonkeyRuntime['config'];
+    snapshot: SceneDocument;
+    run: (adapter: import('../testing/monkey/engine').Adapter, signal: AbortSignal) => Promise<void>;
+    screenshot?: (id: string, data: Buffer) => Promise<string>;
+  };
   batchScreenshot?: (
     target: BrowserTarget,
     run: import('../testing/controller').TestRun,
@@ -54,6 +71,7 @@ export interface BrowserControllerOptions {
   project: RuntimeProjectRef;
   rulesDirectory: string;
   storage: string;
+  batchTargetStorage?: string;
   resources: string;
   workerPath: string;
   wsHistorySettings?: WsHistorySettings;
@@ -63,6 +81,7 @@ export class BrowserController extends EventEmitter {
   readonly worker: BrowserWorkerClient;
   private readonly wsHistory?: BrowserWsHistory;
   private contexts = new Map<string, ManagedContext>();
+  private disposed = false;
   private archivedRuns = new Map<string, { tool: string; target: Record<string, any>; result: any }>();
   constructor(readonly options: BrowserControllerOptions) {
     super();
@@ -89,13 +108,15 @@ export class BrowserController extends EventEmitter {
       this.emit('ws', event);
     });
     this.worker.on('disconnected', () => {
+      this.emit('loss');
       for (const c of this.contexts.values()) {
+        if (this.options.monkey)
+          c.tests.failActive(new TestError('WEB_WORKER_DISCONNECTED', '独立浏览器 Worker 已断开。'));
         c.scenes.dispose();
         void Promise.all([c.workflows.dispose(), c.tests.dispose()]).then(() => this.archiveRuns(c));
         c.observer?.close();
       }
       this.contexts.clear();
-      this.emit('loss');
       this.emit('changed');
     });
   }
@@ -188,7 +209,11 @@ export class BrowserController extends EventEmitter {
       wsMock: c.wsMock,
     });
   }
+  private assertOpen() {
+    if (this.disposed) throw new BrowserError('WORKER_DISCONNECTED', 'Browser controller is closed.');
+  }
   async execute(tool: string, args: Record<string, any>, signal?: AbortSignal): Promise<any> {
+    this.assertOpen();
     if (tool === 'get_browser_status') return this.status();
     if (tool === 'prepare_browser') return this.dependencies.prepare(signal);
     if (tool === 'list_browser_pages') return this.snapshot();
@@ -215,24 +240,44 @@ export class BrowserController extends EventEmitter {
     }
     if (tool === 'create_browser_context') {
       const status = await this.dependencies.status();
+      this.assertOpen();
+      signal?.throwIfAborted();
       if (!status.prepared || !status.executable)
         throw new BrowserError('BROWSER_NOT_PREPARED', 'Explicitly call prepare_browser first.');
       await this.worker.start(this.dependencies.root, status.executable);
+      this.assertOpen();
       const state = await this.worker.request<BrowserContextState>(
         'create',
         {
           headless: args.headless,
           trustedCertificates: args.trustedCertificates,
           viewport: this.options.batchViewport,
+          monkey: this.options.monkey
+            ? {
+                entry: this.options.batchUrl,
+                assets: this.options.monkey.config.webAssets,
+                locale: this.options.monkey.config.webLocale,
+                rotateViewport: this.options.monkey.config.webRotateViewport,
+                cycleVisibility: this.options.monkey.config.webCycleVisibility,
+                mockDelayMs: this.options.monkey.config.mockSceneId
+                  ? this.options.monkey.config.mockDelayMsByScene[this.options.monkey.config.mockSceneId]
+                  : undefined,
+              }
+            : undefined,
           storageScope: this.options.batchUrl ? args.storageScope : undefined,
         },
         signal,
       );
-      await mkdir(join(this.options.storage, 'browser-targets'), { recursive: true, mode: 0o700 });
-      const store = new SceneStore(
-        this.options.rulesDirectory,
-        join(this.options.storage, 'browser-targets', state.runtimeId),
-      );
+      const targets = join(this.options.batchTargetStorage ?? this.options.storage, 'browser-targets');
+      try {
+        await mkdir(targets, { recursive: true, mode: 0o700 });
+        this.assertOpen();
+        signal?.throwIfAborted();
+      } catch (error) {
+        await this.worker.request('close', { target: state });
+        throw error;
+      }
+      const store = new SceneStore(this.options.rulesDirectory, join(targets, state.runtimeId));
       const c = {
         state,
         store,
@@ -382,8 +427,13 @@ export class BrowserController extends EventEmitter {
       this.initializeTests(c);
       try {
         await c.scenes.initialize();
+        this.assertOpen();
+        signal?.throwIfAborted();
       } catch (error) {
         this.contexts.delete(state.runtimeId);
+        c.scenes.dispose();
+        c.observer.close();
+        await Promise.allSettled([c.tests.dispose(), c.workflows.dispose()]);
         await this.worker.request('close', { target: state });
         throw error;
       }
@@ -537,13 +587,24 @@ export class BrowserController extends EventEmitter {
     );
   }
   async dispose() {
-    await this.dependencies.dispose();
-    for (const c of this.contexts.values()) c.scenes.dispose();
-    await Promise.all([...this.contexts.values()].map((c) => c.workflows.dispose()));
-    await Promise.all([...this.contexts.values()].map((c) => c.tests.dispose()));
-    this.contexts.clear();
-    await this.worker.stop();
-    await this.wsHistory?.dispose();
+    this.disposed = true;
+    try {
+      await this.dependencies.dispose();
+      for (const c of this.contexts.values()) c.scenes.dispose();
+      const disposed = await Promise.allSettled(
+        [...this.contexts.values()].flatMap((c) => [c.workflows.dispose(), c.tests.dispose()]),
+      );
+      for (const c of this.contexts.values()) c.observer?.close();
+      if (disposed.some((result) => result.status === 'rejected'))
+        throw new BrowserError('BROWSER_CLEANUP_FAILED', 'Browser Context cleanup failed.');
+    } finally {
+      this.contexts.clear();
+      try {
+        await this.worker.stop();
+      } finally {
+        await this.wsHistory?.dispose();
+      }
+    }
   }
   private runKey(target: Record<string, any>, runId: string) {
     return JSON.stringify([target.runtimeId, target.generation, runId]);
@@ -569,6 +630,15 @@ export class BrowserController extends EventEmitter {
   private initializeTests(c: ManagedContext) {
     c.environments = new Map();
     const target = () => c.testTarget!;
+    const verifyIsolation = async (signal?: AbortSignal) => {
+      if (!this.options.monkey) return;
+      const failure = await this.worker.request<Diagnostic | undefined>(
+        'monkey.isolation',
+        { target: c.state },
+        signal,
+      );
+      if (failure) throw new BrowserError(failure.kind, 'Web Monkey 发现未隔离的请求或导航。');
+    };
     c.observer = new TestNetworkObserver({
       clock: () => this.worker.request('clock'),
       connections: () => this.worker.request('ws.connections', { target: c.state }),
@@ -626,6 +696,7 @@ export class BrowserController extends EventEmitter {
       },
       execute: async (owner, tool, args, signal) => {
         if (c.busy !== owner) throw new BrowserError('WORKFLOW_BUSY', 'Test ownership invalidated.');
+        await verifyIsolation(signal);
         try {
           return await this.worker.request('ui', { target: target(), tool, args }, signal);
         } catch (error) {
@@ -667,11 +738,19 @@ export class BrowserController extends EventEmitter {
           throw new BrowserError('TEST_MOCK_NOT_READY', 'HTTP test rules failed.');
         if (this.options.batchUrl) {
           signal?.throwIfAborted();
-          await this.worker.request('navigate', { target: target(), url: this.options.batchUrl }, signal);
+          try {
+            await this.worker.request('navigate', { target: target(), url: this.options.batchUrl }, signal);
+          } catch (error) {
+            await verifyIsolation(signal);
+            throw error;
+          }
+          await verifyIsolation(signal);
         }
       },
       ready: async (runId, signal) => {
-        if (!c.environments.get(runId)?.needsWs) return;
+        await verifyIsolation(signal);
+        // Isolated WS routes are active before navigation. Some sockets are intentionally created by the first exploration action.
+        if (this.options.monkey || !c.environments.get(runId)?.needsWs) return;
         c.wsCapture = true;
         await this.sync(c);
         const end = performance.now() + 10000;
@@ -693,6 +772,112 @@ export class BrowserController extends EventEmitter {
           await pause(50, signal);
         }
       },
+      afterVerified: this.options.monkey
+        ? async (runId, signal) => {
+            const monkey = this.options.monkey!;
+            let current = browserPageSchema.parse(target());
+            const diagnostics: Diagnostic[] = [];
+            const receipts = networkBuffer(monkey.config.evidence.network);
+            const listenWs = ({
+              runtimeId,
+              message,
+            }: {
+              runtimeId: string;
+              message: import('../ws/model').WsMessage;
+            }) => {
+              if (runtimeId === current.runtimeId) receipts.offer(wsReceipt(message));
+            };
+            const requests = networkMonitor(monkey.config);
+            const listen = ({ runtimeId, entry }: { runtimeId: string; entry: HistoryEntry }) => {
+              if (runtimeId !== current.runtimeId) return;
+              receipts.offer(httpReceipt(entry));
+              for (const finding of requests(entry)) if (diagnostics.length < 200) diagnostics.push(finding);
+            };
+            const disconnected = () =>
+              diagnostics.unshift({ kind: 'WEB_WORKER_DISCONNECTED', severity: 'environment' });
+            this.on('http', listen);
+            this.on('ws', listenWs);
+            this.on('loss', disconnected);
+            const execute = (tool: string, args: Record<string, unknown>, signal: AbortSignal) =>
+              this.worker.request<import('../vm/ui').UiResult>('ui', { target: current, tool, args }, signal);
+            const drain = async (signal: AbortSignal) => {
+              diagnostics.unshift(
+                ...(await this.worker.request<Diagnostic[]>(
+                  'monkey.diagnostics',
+                  { target: current },
+                  signal,
+                )),
+              );
+              diagnostics.length = Math.min(diagnostics.length, 256);
+            };
+            const secret = monkey.snapshot.scenes.some((scene) =>
+              scene.actions?.some((action) =>
+                Object.values(action.inputs ?? {}).some((input) => input.secret),
+              ),
+            );
+            const roles = monkey.snapshot.scenes
+              .flatMap((scene) => Object.values(scene.targets ?? {}))
+              .filter((target) => target.source === 'web' && 'role' in target && target.name?.trim())
+              .slice(0, 32);
+            try {
+              await drain(signal);
+              await monkey.run(
+                adapt(monkey.config, {
+                  execute,
+                  inspect: async (until) => {
+                    await drain(until);
+                    try {
+                      const observation = await this.worker.request<Observation & { pageId: string }>(
+                        'monkey.inspect',
+                        { target: current, ...(roles.length ? { roles } : {}) },
+                        until,
+                      );
+                      current = { ...current, pageId: observation.pageId };
+                      return observation;
+                    } finally {
+                      if (!until.aborted) await drain(until);
+                    }
+                  },
+                  diagnostics: () => diagnostics.splice(0),
+                  flushDiagnostics: drain,
+                  network: receipts.rows,
+                  networkOmitted: receipts.omitted,
+                  heap: (signal) => this.worker.request<number>('monkey.heap', { target: current }, signal),
+                  recover: sceneRecovery(monkey.config, monkey.snapshot, execute),
+                  capture:
+                    secret || !monkey.screenshot
+                      ? undefined
+                      : async (id, until) => {
+                          const reply = await execute(
+                            'take_screenshot',
+                            { mode: 'screen', batchMask: true },
+                            until,
+                          );
+                          const data = (reply.image as { data?: string } | undefined)?.data;
+                          if (!data) throw new Error('CAPTURE_UNAVAILABLE');
+                          return monkey.screenshot!(id, Buffer.from(data, 'base64'));
+                        },
+                }),
+                signal,
+              );
+            } finally {
+              this.off('http', listen);
+              this.off('ws', listenWs);
+              this.off('loss', disconnected);
+            }
+          }
+        : undefined,
+      visualState: this.options.batchUrl
+        ? (signal) =>
+            this.worker.request<{ blank: boolean; loading: boolean }>(
+              'runtime.visual',
+              { target: target() },
+              signal,
+            )
+        : undefined,
+      runtimeErrors: this.options.batchUrl
+        ? (signal) => this.worker.request<number>('runtime.errors', { target: target() }, signal)
+        : undefined,
       cleanup: (runId) => this.cleanupTest(c, runId),
       baseline: () => c.observer.baseline(),
       clock: () => this.worker.request('clock'),

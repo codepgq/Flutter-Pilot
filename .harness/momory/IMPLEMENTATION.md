@@ -1,5 +1,21 @@
 # 实现与验证结论
 
+## Monkey 6.3 Astra 审查（2026-12-25，未发布）
+
+- 三位 `gpt-6.3-astra` 子代理直接修复三处：Chromium 模式选择与退出竞态、临时 Profile/Worker 进程清理和私有 CDP 管道；跨段暂停、超时分类、轨迹回执与复现草稿绑定；CLI 参数冲突、MCP 离线引导和测试中心的旧任务控制。缩减出现不确定候选时立即停止，不能用此前成功掩盖。已有工作树未重置。
+- 追加修复两个跨层问题：Runner 自启动服务的就绪探测与静态资源改为直连回环，拒绝重定向且不受代理环境变量影响。实际 Chromium 任务收到启动 302 后零步停止、记录环境错误，另一监听端零请求、服务进程已回收。Flutter 监听随 VM UI 代次重新安装，过滤旧 isolate/代次事件，只保留有限应用符号。iOS、Android 专用模拟器实际捕获销毁后 `setState` 与 RenderFlex overflow，Chrome 核对四份报告的筛选、详情和 PNG。
+- 本轮 Vitest 1,173 项、Monkey 专项 114 项、Playwright 128 项、私有 mitmdump 代理回归 54 项通过；类型、格式、构建、diff 检查通过。托管 Chromium 最新实跑 10,000 步（491.185 秒）、清理确认；普通 Web UI 74 项、WS 22 项和批次实测重新通过。用隔离 Cursor 临时用户目录再次通过 MCP/CLI/中心的任务重开检查。证据见 [6.3 Astra 复验索引](../../artifacts/monkey-validation/astra-review/README.md)。未发布或安装到日常 IDE；没有真机、Windows/Linux、生产数据或实际资金流验收。
+- 审查后的 iOS 及 Android 专用模拟器均连续长跑 30 分钟，分别为 20,712 步及 17,363 步，每一步回执均已逐条配对，清理确认。Flutter 两端均重现异常并从 2 步缩减到 1 步；两版实际执行同一目标点击，缺陷版报 `ASSERTION_RUNTIME_ERROR`，修复版通过。修复版保留目标控件与启动条件，只关闭注入异常；移除整套夹具会造成稳定 Key 失效，不证明修复。
+
+## Monkey 智能探索（2026-12-25，未发布）
+
+- 新增独立任务、种子控制、Flutter/Chromium 适配、图探索与有界轨迹、截图及脱敏网络凭证。CLI、MCP、工作台和独立中心共用任务服务；各状态 HTML 均复用 `renderReportPage`。受控复现按实录步骤与签名，缩减只接受复现成功的候选。回归草稿使用生产 Scene/Test Case 校验，不写正式库。
+- 宿主侧同步 Monkey 指南、配置示例和初始化说明；使用临时工作区验证手册随包同步及差异备份。stdio 回归离线列出所有同名及场景 Prompt；未向用户活动 IDE 安装或重载。
+- 三端均实际验证五种模式、合成业务交互及无 Key 控件更新、遮挡、四种 Mock、异常复现与路径缩减。运行时错误及白屏草稿在实际缺陷版本失败、修复版本通过，Web 额外核对稳定角色选择器歧义。Cursor 隔离用户目录明确关闭后再打开，查询到同一独立任务；终态三入口一致。
+- Chromium 运行 10,000 步（468.4 秒），清理确认。真实浏览器测试中心验证不保存 profile 的一次性配置和成功/失败/取消/空结果的统一 HTML、真实 PNG 以及 Worker 断开保留证据。Flutter iOS/Android 最新验收分别 20,700 / 19,499 步、均连续 30 分钟且清理确认；三个长跑逐步校验执行回执。Flutter 两端已验收 VM 断开、WS 4001 及帧证据。可选 Appium 前后台/方向操作在两端专用模拟器通过实际 Flutter UI 回执，Android 另确认 5 次原生返回；两端均清理确认。HTTP 高流量专项各验证 40 个 520 KB Mock 响应及脱敏凭证，无累计原始证据上限误停。
+- Flutter 的 Dart 事件循环阻塞、异步异常、真实 RenderFlex overflow 与 setState after dispose、内存增长、合成 SDK/WebView/后台 isolate 回环及出网负例均有实际设备证据。唯一合成宿主的回环结果不是任意 SDK、原始 Socket 或设备全局隔离保证。
+- 目前源码验证：类型、构建、Prettier、Vitest 78 文件 1,142 通过（使用真实 Chromium），Playwright 128 通过，Monkey 专项 70 通过。有界面 Chromium 验证真实页面可见性回执、Service Worker 被阻止以及未匹配 HTTP 不达监听端；预检不安装浏览器。绝对运行器上限在暂停时仍生效，测试中心确实打开该报告。两端 Flutter 成功与故障报告在 Chromium 打开筛选、明细和实际截图。以 [逐项验收清单](../../docs/monkey-acceptance.md) 及 [本地证据索引](../../artifacts/monkey-validation/README.md) 为准。不宣称真机、跨域及嵌套 iframe、不可识别的自绘区域、真实资金流程或业务覆盖已验收。
+
 ## 主分支整合与回归（2026-12-23）
 
 - 在 0.0.59 发布提交之上整合工作台按用例多选、严格 Mock 隔离宿主和 Cursor／VS Code 安装命令。已连接的真实 API 批次沿用保存后的范围校验，回归只选择重复用例的第二次执行，验证一条结果及报告。安装脚本兼容 VSIX 的 README、CHANGELOG 和许可证文件名。

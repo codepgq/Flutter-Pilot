@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { parse as parseJsonc } from 'jsonc-parser';
 import semver from 'semver';
 import { appLaunchConfigurations, validLaunchDeviceId } from './mcp/app-launch';
+import { getMonkeyLoopback } from './browser/monkey-loopback';
 import type { WebProject } from './discovery';
 import {
   findPortOwner,
@@ -50,6 +51,7 @@ export interface ProjectLaunchDocument {
 }
 
 export class LaunchPortOccupiedError extends Error {}
+export class WebReadinessRedirectError extends Error {}
 
 export interface LaunchPortConflict extends LaunchEndpoint {
   id: string;
@@ -84,6 +86,7 @@ export interface ProjectLaunchOptions {
   assertMutable: () => void;
   webNodePath?: () => string | undefined;
   assertMockReady?: () => void;
+  requireDirectWebReadiness?: boolean;
   startWebMock?: (profile: WebLaunchProfile) => Promise<{ url: string; stop: () => Promise<void> }>;
   assertFlutterLaunchable?: (configurationName: string, deviceId?: string) => void;
   flutterConfigurations: () => { name: string }[];
@@ -732,6 +735,15 @@ export class ProjectLaunchController extends EventEmitter {
   }
 
   private async urlReady(url: string) {
+    if (this.options.requireDirectWebReadiness) {
+      const response = await getMonkeyLoopback(url, AbortSignal.timeout(1500)).catch(() => undefined);
+      if (!response) return false;
+      const status = response.statusCode ?? 0;
+      response.destroy();
+      if (status >= 300 && status < 400)
+        throw new WebReadinessRedirectError('隔离 Web 测试的本地服务就绪检查拒绝重定向。');
+      return status >= 200 && status < 300;
+    }
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
       await response.body?.cancel();

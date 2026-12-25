@@ -346,3 +346,83 @@ test('standalone report filters repeated cases and retains failure diagnostics a
   await page.locator('.case-nav button').last().click();
   await expect(detail).toContainText('执行中断');
 });
+
+test('Monkey panel opens the unified report of an interrupted run without redispatching it', async ({
+  page,
+  context,
+}) => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'pilot-center-monkey-')));
+  const project = join(workspace, '.flutter-pilot');
+  const runId = randomUUID();
+  const reportDir = join(project, 'reports', runId);
+  await mkdir(reportDir, { recursive: true });
+  await writeFile(
+    join(project, 'suites.json'),
+    JSON.stringify({
+      version: 1,
+      runtime: 'web',
+      webUrl: 'http://127.0.0.1:1/',
+      suites: [],
+      monkeyProfiles: [
+        {
+          id: 'fixture',
+          name: '本地 Monkey 夹具',
+          runtime: 'web',
+          webAssets: ['/'],
+          verify: { sceneId: 'example', actionId: 'verify' },
+        },
+      ],
+    }),
+  );
+  await writeFile(join(project, 'tests.json'), JSON.stringify({ version: 2, tests: [] }));
+  await writeFile(
+    join(reportDir, 'monkey.json'),
+    JSON.stringify({
+      version: 1,
+      runId,
+      runtime: 'web',
+      mode: 'smart',
+      status: 'running',
+      startedAt: Date.now() - 90000,
+      heartbeat: Date.now() - 60000,
+      seed: 7,
+      steps: 0,
+      states: 0,
+      edges: 0,
+      discovered: 0,
+      exercised: 0,
+      issues: 0,
+      omittedIssues: 0,
+      recoveries: 0,
+      truncated: false,
+      cleanup: 'pending',
+    }),
+  );
+  const center = spawn(
+    process.execPath,
+    [resolve('dist/pilot-debug.mjs'), 'center', '--project', workspace],
+    {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  const closed = once(center, 'exit');
+  try {
+    const url = String((await once(center.stdout, 'data'))[0]).trim();
+    await page.goto(url);
+    await page.getByRole('link', { name: 'Monkey 测试' }).click();
+    await expect(page.locator('#monkey-profile')).toHaveValue('fixture');
+    await expect(page.locator('#monkey-progress')).toContainText('uncertain');
+    await expect(page.locator('#monkey-controls')).not.toContainText('继续');
+    const opened = context.waitForEvent('page');
+    await page.getByRole('link', { name: '打开 HTML 报告' }).click();
+    const report = await opened;
+    await expect(report.getByRole('heading', { name: 'Monkey 探索' })).toBeVisible();
+    await expect(report.getByText('运行已中断', { exact: false })).toBeVisible();
+    await expect(report.getByRole('navigation', { name: '用例导航' })).toHaveCount(0);
+    await expect(report).toHaveURL(url + 'monkey-report/' + runId + '/report.html');
+  } finally {
+    center.kill('SIGTERM');
+    await closed;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

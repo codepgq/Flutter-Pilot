@@ -327,6 +327,13 @@ export function TestPanel({
               </svg>
               刷新
             </button>
+            <button
+              onClick={() => send('tests.monkey')}
+              disabled={state.busy}
+              title="打开独立测试中心，查看或配置 Monkey 探索；不操作当前 Debug App"
+            >
+              Monkey 测试
+            </button>
             <button onClick={() => send('tests.open')} disabled={state.busy}>
               打开测试配置
             </button>

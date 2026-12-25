@@ -173,6 +173,7 @@ describe('project-local identity and configuration', () => {
     expect((await readdir(join(bindings[0].directory, 'docs'))).sort()).toEqual([
       'README.md',
       'example',
+      'monkey.md',
       'viktor-guide.md',
     ]);
   });
@@ -336,6 +337,7 @@ describe('project-local identity and configuration', () => {
     const real = join(directory, 'docs/example/help-real.json');
     await writeFile(real, 'custom example');
     await writeFile(guide, 'custom guide');
+    await writeFile(join(directory, 'docs/monkey.md'), 'custom monkey guide');
     await rm(template);
     await openProjectBinding(workspace, legacy);
     expect(await readFile(guide, 'utf8')).toBe(await readFile('resources/testing/docs/README.md', 'utf8'));
@@ -344,6 +346,11 @@ describe('project-local identity and configuration', () => {
     expect(await readFile(join(backups, saved, 'README.md'), 'utf8')).toBe('custom guide');
     expect(await readFile(join(backups, saved, 'example/help-real.json'), 'utf8')).toBe('custom example');
     expect((await json(real)).mode).toBe('real_api');
+    expect(await readFile(join(backups, saved, 'monkey.md'), 'utf8')).toBe('custom monkey guide');
+    expect(await readFile(join(directory, 'docs/monkey.md'), 'utf8')).toBe(
+      await readFile('resources/testing/docs/monkey.md', 'utf8'),
+    );
+    expect((await json(join(directory, 'docs/example/monkey-profiles.json'))).monkeyProfiles).toHaveLength(2);
     await ensureProjectDocs(directory);
     expect(await readdir(backups)).toEqual([saved]);
     expect((await json(template)).id).toBe('help_visible');

@@ -1,3 +1,5 @@
+import { TestError } from '../testing/model';
+import { monkeyTools } from '../testing/monkey/tools';
 import { z } from 'zod';
 import { guideTopics } from './guide';
 import { automationMcpTools } from '../automation/tools';
@@ -87,6 +89,7 @@ export const mcpTools = {
   ...sceneActionMcpTools,
   ...testMcpTools,
   ...debugTestMcpTools,
+  ...monkeyTools,
   ...Object.fromEntries(
     Object.entries(webUiTools).map(([name, definition]) => [
       name,
@@ -236,7 +239,10 @@ export function parseTool(name: string, args: unknown): Record<string, unknown> 
 }
 
 export function toolError(error: unknown): { code: string; message: string } {
-  return error instanceof McpToolError || error instanceof RuntimeTargetError || error instanceof BrowserError
+  return error instanceof McpToolError ||
+    error instanceof TestError ||
+    error instanceof RuntimeTargetError ||
+    error instanceof BrowserError
     ? { code: error.code, message: error.message }
     : { code: 'OPERATION_FAILED', message: error instanceof Error ? error.message : '操作失败。' };
 }

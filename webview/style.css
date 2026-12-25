@@ -3548,8 +3548,11 @@ footer {
   .test-form > button {
     width: 100%;
   }
+  .test-tools {
+    flex-wrap: wrap;
+  }
   .test-tools button {
-    flex: 1;
+    flex: 1 1 auto;
   }
   .test-form {
     display: grid;

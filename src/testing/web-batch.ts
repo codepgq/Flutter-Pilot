@@ -1,9 +1,11 @@
-import { ProjectLaunchController, type WebLaunchProfile } from '../project-launch';
+import type { MonkeyRuntime } from './monkey/runtime';
+import { ProjectLaunchController, WebReadinessRedirectError, type WebLaunchProfile } from '../project-launch';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { setTimeout as pause } from 'node:timers/promises';
 import { BrowserController } from '../browser/controller';
+import { batchBrowserStorage } from '../browser/dependencies';
 import { SceneStore } from '../scenes';
 import type { DebugBatchReport, freezeDebugDefinition } from './debug-runner';
 import { TestController, type TestRun } from './controller';
@@ -38,6 +40,7 @@ export async function executeWebBatch(
   continuous = new Set<string>(),
   failureTrace = false,
   maskedDemo = false,
+  monkey?: MonkeyRuntime,
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'pilot-web-'));
   const launcher = profile
@@ -45,6 +48,7 @@ export async function executeWebBatch(
         workspace: root,
         file: join(directory, 'launch.json'),
         assertMutable: () => signal.throwIfAborted(),
+        requireDirectWebReadiness: !!monkey,
         flutterConfigurations: () => [],
         flutterSessions: () => [],
         startFlutter: async () => {
@@ -89,13 +93,32 @@ export async function executeWebBatch(
         : undefined,
     project: { projectId: batch.projectKey, workspacePath: root },
     rulesDirectory: directory,
-    storage: process.env.PILOT_BROWSER_STORAGE || join(homedir(), '.flutter-pilot', 'browser-cache'),
+    storage: batchBrowserStorage(),
+    // Scene activation and target caches belong to this run, not the reusable browser installation.
+    batchTargetStorage: directory,
     resources: join(resources, 'browser'),
     workerPath: join(resources, '..', 'dist', 'browser-worker.cjs'),
     batchUrl: url,
+    monkey: monkey
+      ? {
+          config: monkey.config,
+          snapshot,
+          run: (adapter, until) => monkey.run(adapter, snapshot, batch, until),
+          screenshot: reportDirectory
+            ? async (id, data) => {
+                if (data.length > 2 * 1024 * 1024) throw new Error('REPORT_LIMIT');
+                const file = id + '.png';
+                await writeFile(join(reportDirectory, file), data, { mode: 0o600, flag: 'wx' });
+                return file;
+              }
+            : undefined,
+        }
+      : undefined,
     batchViewport: viewport,
   });
   let failed = false;
+  let stoppingServer: Promise<void> | undefined;
+  const stopServer = () => (stoppingServer ??= launcher?.dispose());
   try {
     const store = new SceneStore(directory);
     await store.load();
@@ -120,6 +143,8 @@ export async function executeWebBatch(
           if (!validateWebAction(step.tool, step.args)) throw new Error('Web 操作不受支持');
       },
       clock: offline,
+      runtimeErrors: offline,
+      visualState: offline,
       prepare: offline,
       cleanup: offline,
       baseline: offline,
@@ -154,11 +179,18 @@ export async function executeWebBatch(
       await launcher.reload();
       signal.throwIfAborted();
       const cancelStart = () => {
-        void launcher.dispose().catch(() => {});
+        void stopServer()?.catch(() => {});
       };
       signal.addEventListener('abort', cancelStart, { once: true });
       try {
         await launcher.start(profile.id);
+        signal.throwIfAborted();
+      } catch (error) {
+        if (error instanceof WebReadinessRedirectError) {
+          batch.failureCode = 'WEB_REDIRECT_UNSUPPORTED';
+          batch.failure = error.message;
+        }
+        throw error;
       } finally {
         signal.removeEventListener('abort', cancelStart);
       }
@@ -180,7 +212,7 @@ export async function executeWebBatch(
             return controller.execute(
               'create_browser_context',
               {
-                headless: true,
+                headless: monkey?.config.headless ?? true,
                 storageScope: item.suiteId && continuous.has(item.suiteId) ? item.suiteId : undefined,
               },
               signal,
@@ -297,7 +329,7 @@ export async function executeWebBatch(
     else throw error;
   } finally {
     try {
-      const disposed = await Promise.allSettled([controller.dispose(), launcher?.dispose()]);
+      const disposed = await Promise.allSettled([controller.dispose(), stopServer()]);
       if (disposed.some((result) => result.status === 'rejected')) throw new Error('资源释放失败');
       if (batch.cleanup !== 'unconfirmed' && batch.coldStarts) batch.cleanup = 'browser_confirmed';
     } catch (error) {

@@ -1,0 +1,50 @@
+{
+  "monkeyProfiles": [
+    {
+      "id": "flutter-monkey",
+      "name": "Flutter 合成业务探索",
+      "runtime": "flutter",
+      "flutterDeviceLifecycle": false,
+      "mode": "hybrid",
+      "mockSceneId": "debug_boot",
+      "flutterIsolation": "verified_test_host",
+      "flutterChannels": {
+        "nativeSdk": "disabled",
+        "backgroundIsolate": "disabled",
+        "webView": "disabled"
+      },
+      "setup": {
+        "sceneId": "monkey-ui",
+        "actionId": "sign-in"
+      },
+      "verify": {
+        "sceneId": "monkey-ui",
+        "actionId": "verify"
+      },
+      "limits": {
+        "durationSeconds": 1800
+      },
+      "evidence": { "screenshots": "failure", "network": true, "trace": true }
+    },
+    {
+      "id": "web-monkey",
+      "name": "Web 智能探索",
+      "runtime": "web",
+      "mode": "smart",
+      "mockSceneId": "ui",
+      "verify": {
+        "sceneId": "ui",
+        "actionId": "verify"
+      },
+      "limits": {
+        "maxSteps": 10000
+      },
+      "webAssets": ["/"],
+      "headless": true,
+      "webLocale": "en-US",
+      "webRotateViewport": false,
+      "webCycleVisibility": false,
+      "runnerTimeoutSeconds": 14400
+    }
+  ]
+}

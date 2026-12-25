@@ -490,6 +490,7 @@
     String? show(String? path) => path?.split('?').first.split('#').first;
     final before = current();
     final info = <String,dynamic>{'ok':true,'router':framework,'currentPath':show(before),'canNavigate':true,'canListRoutes':go || names.isNotEmpty};
+    try { info['canGoBack'] = router.canPop() == true; } catch (_) {}
     if (tool == 'get_router_info') return info;
     if (tool == 'list_routes') {
       final routes = <Map<String,dynamic>>[];
@@ -564,11 +565,100 @@
     if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
     final waitForTap = tool == 'tap' && args['waitForActionable'] == true;
     if (binding.rootElement == null && !waitForTap) return fail('APP_NOT_READY', 'Flutter 尚未挂载根 Widget。');
+    if (tool == 'monkey_runtime_monitor') {
+      if (state['stopMonkeyMonitor'] != null) return {'ok': true};
+      final priorFlutter = FlutterError.onError;
+      final dispatcher = binding.platformDispatcher;
+      final priorUnhandled = dispatcher.onError;
+      void reportMonkeyError(Object error, String source, StackTrace? stack) {
+        if (state['active'] != true) return;
+        final description = error.toString();
+        final category = description.contains('RenderFlex overflowed') ? 'RenderFlex overflow'
+          : description.contains('setState() called after dispose') ? 'setState after dispose'
+          : error.runtimeType.toString();
+        final frames = <String>[];
+        if (stack != null) {
+          final pattern = RegExp(r'^#\d+\s+([A-Za-z_][A-Za-z0-9_.$<>-]{0,119})\s+\(((?:package:|file:)[^)]+)\)');
+          for (final line in stack.toString().split('\n').take(25)) {
+            final match = pattern.firstMatch(line.replaceAll('<anonymous closure>', '<closure>'));
+            final location = match?.group(2);
+            if (match == null || location == null || location.startsWith('package:flutter/') ||
+                location.contains('/packages/flutter/lib/')) continue;
+            frames.add(match.group(1)!);
+            if (frames.length == 4) break;
+          }
+        }
+        emitEvent('flutter_pilot.monkey.error', {'session': __REF_SESSION__, 'type': category, 'source': source, 'frames': frames});
+      }
+      void flutterError(FlutterErrorDetails details) {
+        try { reportMonkeyError(details.exception, 'framework', details.stack); } catch (_) {}
+        priorFlutter?.call(details);
+      }
+      bool unhandledError(Object error, StackTrace stack) {
+        try { reportMonkeyError(error, 'unhandled', stack); } catch (_) {}
+        return priorUnhandled?.call(error, stack) ?? false;
+      }
+      FlutterError.onError = flutterError;
+      dispatcher.onError = unhandledError;
+      state['stopMonkeyMonitor'] = () {
+        if (identical(FlutterError.onError, flutterError)) FlutterError.onError = priorFlutter;
+        if (identical(dispatcher.onError, unhandledError)) dispatcher.onError = priorUnhandled;
+        state.remove('stopMonkeyMonitor');
+      };
+      return {'ok': true};
+    }
     if (tool == 'probe') return {'ok': true, 'experimental': true, 'keyTypes': ['string', 'int']};
     if (tool == 'navigate' || tool == 'get_router_info' || tool == 'list_routes') return routing(tool,args);
     if (tool == 'get_ui_geometry') return geometry();
     if (tool == 'perform_gesture') return gesture(args['tracks']);
     if (tool == 'press_key') return keyInput(args['keys']);
+    if (tool == 'monkey_target_input') {
+      final targets = select(args);
+      if (targets.length != 1) return fail(targets.isEmpty ? 'NOT_FOUND' : 'AMBIGUOUS_SELECTOR', '目标已变化。');
+      final target = targets.single;
+      final box = boxFor(target);
+      if (box == null || !enabled(target)) return fail('NOT_ACTIONABLE', '目标不可见或禁用。');
+      final kind = args['action'];
+      if (kind == 'press_key') {
+        if (target.widget is! EditableText || !(target.widget as EditableText).focusNode.hasFocus) {
+          return fail('FOCUS_CHANGED', '输入目标已失去焦点。');
+        }
+        if (!hit(target, box, box.localToGlobal(box.size.center(Offset.zero)))) {
+          return fail('NOT_HIT_TESTABLE', '输入目标被遮挡。');
+        }
+        return keyInput([args['keyName']]);
+      }
+      if (!const ['drag', 'pinch', 'rotate_gesture'].contains(kind)) {
+        return fail('INVALID_ARGUMENT', '不支持此手势。');
+      }
+      final geometry = binding.renderViews.toList();
+      if (geometry.length != 1) return fail('NOT_ACTIONABLE', '无法确认唯一视图。');
+      final view = geometry.single.flutterView;
+      final screen = Offset.zero & (view.physicalSize / view.devicePixelRatio);
+      final center = box.size.center(Offset.zero);
+      final delta = (box.size.shortestSide * .18).clamp(0.0, 80.0).toDouble();
+      if (delta < 8) return fail('NOT_ACTIONABLE', '控件尺寸不足以执行手势。');
+      final tracks = <Map<String, dynamic>>[];
+      for (final finger in kind == 'drag' ? [0] : [-1, 1]) {
+        final actions = <Map<String, dynamic>>[];
+        for (var tick = 0; tick <= 12; tick++) {
+          final t = tick / 12;
+          final local = kind == 'drag'
+              ? center + Offset((args['direction'] == 'left' ? -1 : 1) * delta * (2 * t - 1), 0)
+              : center + Offset(finger * delta * (kind == 'pinch' ? 1 + t * .6 : 1 - t * .30),
+                  kind == 'rotate_gesture' ? finger * delta * t * .72 : 0);
+          final point = box.localToGlobal(local);
+          if (!screen.contains(point) || (tick == 0 && !hit(target, box, point))) {
+            return fail('NOT_HIT_TESTABLE', '手势起始点未命中目标或触点在可见视图外。');
+          }
+          actions.add({'type': 'pointerMove', 'x': point.dx, 'y': point.dy, 'duration': tick == 0 ? 0 : 24});
+          if (tick == 0) actions.add({'type': 'pointerDown'});
+        }
+        actions.add({'type': 'pointerUp'});
+        tracks.add({'actions': actions});
+      }
+      return gesture(tracks);
+    }
     if (tool == 'get_keyboard_state') {
       final inputs = tree().where((e) => e.widget is EditableText && (e.widget as EditableText).focusNode.hasFocus).toList();
       final views = binding.renderViews.toList();
@@ -595,9 +685,25 @@
       final elements = <Map<String, dynamic>>[];
       final owners = <Element>{};
       var total = 0;
+      var loading = false, content = false;
+      final monkey = args['monkey'] == true;
       for (final e in all) {
         final dynamic w = e.widget;
         final type = w.runtimeType.toString();
+        if (monkey && (type.contains('ProgressIndicator') || const ['Text', 'RawImage', 'CustomPaint', 'ErrorWidget'].contains(type))) {
+          final visual = boxFor(e);
+          if (visual != null && hit(e, visual, visual.localToGlobal(visual.size.center(Offset.zero)))) {
+            if (type.contains('ProgressIndicator')) loading = true;
+            else if (
+              (w is Text && (textFor(e)?.trim().isNotEmpty ?? false)) ||
+              (w is RawImage && w.image != null) ||
+              (w is CustomPaint && (w.painter != null || w.foregroundPainter != null) &&
+                  (w.painter?.runtimeType.toString() ?? '') != 'BannerPainter' &&
+                  (w.foregroundPainter?.runtimeType.toString() ?? '') != 'BannerPainter') ||
+              type == 'ErrorWidget'
+            ) content = true;
+          }
+        }
         // Text selection gestures belong to the editable field below them.
         if (type == 'TextSelectionGestureDetector' && tree(e).any((child) => child.widget is EditableText)) continue;
         final input = w is EditableText;
@@ -625,7 +731,12 @@
         final info = describe(e, settleOnly: true);
         final actions = <String>[];
         if (input) {
-          actions.addAll(['tap', 'enter_text', 'edit_text']);
+          actions.add('tap');
+          if (!monkey || !w.readOnly) {
+            actions.addAll(['enter_text', 'edit_text']);
+            if (monkey && w.controller.text.isNotEmpty) actions.add('clear_text');
+          }
+          if (monkey && w.focusNode.hasFocus) actions.add('press_key');
         } else if (scroll) {
           actions.add('scroll');
         } else if (control) {
@@ -662,6 +773,12 @@
             if (label != null) break;
           }
         }
+        String? region;
+        if (monkey) e.visitAncestorElements((parent) {
+          final type = parent.widget.runtimeType.toString();
+          if (type.endsWith('Dialog') || type == 'BottomSheet') region = type;
+          return region == null;
+        });
         final ref = '$snapshotId:${elements.length}';
         state['refs'][ref] = {'element': e, 'widget': w, 'bounds': info['bounds'], 'text': textFor(e)};
         elements.add({
@@ -671,13 +788,24 @@
           'actions': actions, 'enabled': info['enabled'],
           'actionable': actions.isNotEmpty && info['enabled'] == true && info['actionable'] == true,
           if (input) 'focused': w.focusNode.hasFocus,
+          if (monkey && input) 'inputKind': w.keyboardType.toString(),
           if (input && w.obscureText == true) 'obscured': true,
+          if (region != null) 'context': region,
           if (checked != null) 'checked': checked,
           if (selected != null) 'selected': selected,
           if (args['detailed'] == true) 'bounds': info['bounds'],
         });
       }
-      return {'ok':true,'source':'flutter','snapshotId':snapshotId,'total':total,'truncated':total > limit || all.length >= 10000,'elements':elements};
+      String? route;
+      var canGoBack = false;
+      if (monkey) {
+        try {
+          final routeInfo = await routing('get_router_info', <String, dynamic>{});
+          route = routeInfo['currentPath'] as String?;
+          canGoBack = route != null && routeInfo['canGoBack'] == true;
+        } catch (_) {}
+      }
+      return {'ok':true,'source':'flutter','snapshotId':snapshotId,'total':total,'truncated':total > limit || all.length >= 10000,'elements':elements, if (route != null) 'route': route, if (monkey) 'canGoBack': canGoBack, if (monkey) 'loading': loading, if (monkey) 'blank': !loading && !content && elements.isEmpty};
     }
     if (tool == 'get_ui_snapshot' || tool == 'inspect_key_issues') {
       final all = tree();

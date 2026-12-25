@@ -373,3 +373,7 @@ Scene 中可保存 `{"id":"open","type":"navigate","path":"/orders/${inputs.orde
 `expressionFile`、`libraryFile` 和 `initialFile` 从场景下的 `bodies/` 读取内容，路由之间可复用 `libraryFile` 中的绑定。普通规则也可以在同一场景里以更高优先级返回故障响应。动态规则按 Context 串行执行，响应交付失败时丢弃本次状态更新，后续请求读取最近一次提交。切换到不包含该存储的场景、修改初始数据或新建 Context 会重新初始化。表达式按受信工作区配置执行。Web 运行时限制请求、状态、响应大小和表达式执行规模。
 
 Playwright Chromium 测试可复用扩展内 `dist/browser-test-context.cjs` 的 `attachScene(context, rulesDirectory, sceneId)`。在首次导航前 `await pilot.ready(page)`。返回值还包含当前 Context 的 `history` 和 `override(rules)`，后者允许在测试中临时替换或补充规则。Playwright 测试使用相同的 HTTP 拦截器和状态引擎。此入口支持 HTTP 场景，Flutter Dio、代理和 WS 分别使用对应运行目标。
+
+## Monkey 智能探索
+
+[Monkey](monkey.md) 仍复用本目录中的 Mock 和 Scene action；`verify` 仅包含只读 `wait_for_widget`。探索期间的临时控件引用不可写回 Scene。

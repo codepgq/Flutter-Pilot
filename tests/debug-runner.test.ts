@@ -346,6 +346,27 @@ describe('strict fixture transport', () => {
     expect((await old).status).toBe(410);
     expect(failure).not.toHaveBeenCalled();
   });
+  it('streams completed Monkey mock receipts past the byte cap without losing strict isolation', async () => {
+    const bridge = new StrictHttp();
+    cleanups.push(() => bridge.close());
+    const port = await bridge.start();
+    const failure = vi.fn();
+    const response = rule('large', '/lookup');
+    response.mock!.body = JSON.stringify({ fixture: 'x'.repeat(520000) });
+    bridge.plan('rolling', [response], 0, failure);
+    const codes: Array<number | undefined> = [];
+    bridge.rollingEvidence((record) => codes.push(record.response?.status));
+    for (let i = 0; i < 40; ++i) {
+      const value = await (await request(port, bridge.token!, '/lookup')).json();
+      expect(value.status).toBe(200);
+      expect(value.body.length).toBe(response.mock!.body.length);
+    }
+    expect(codes).toEqual(new Array(40).fill(200));
+    expect(bridge.records().length).toBeLessThan(40);
+    expect(failure).not.toHaveBeenCalled();
+    expect((await request(port, bridge.token!, '/undeclared')).status).toBe(502);
+    expect(failure).toHaveBeenCalledWith(expect.objectContaining({ code: 'missing_mock' }));
+  });
 });
 
 describe('host project definition edits', () => {

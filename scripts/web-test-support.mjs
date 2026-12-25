@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -8,16 +8,23 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 const execute = promisify(execFile);
 export async function productionHost() {
-  const output = resolve('artifacts/web-flutter-runtime/web-test-host.cjs');
-  await build({
-    entryPoints: ['tests/fixtures/web/host.ts'],
-    outfile: output,
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    target: 'node20',
-  });
-  return createRequire(import.meta.url)(output);
+  const parent = resolve('artifacts/web-flutter-runtime');
+  await mkdir(parent, { recursive: true });
+  const dir = await mkdtemp(join(parent, 'web-test-host-'));
+  try {
+    const output = join(dir, 'host.cjs');
+    await build({
+      entryPoints: ['tests/fixtures/web/host.ts'],
+      outfile: output,
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node20',
+    });
+    return createRequire(import.meta.url)(output);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 export async function certificate(root) {
   await mkdir(root, { recursive: true });

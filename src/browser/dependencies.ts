@@ -4,9 +4,13 @@ import { constants } from 'node:fs';
 import { access, copyFile, mkdir, readFile, rename, rm, lstat, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, dirname, delimiter, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { BrowserError } from './protocol';
 import { sha256File } from '../runtime';
 import { detectNodeRuntime } from '../mcp/adapters';
+
+export const batchBrowserStorage = () =>
+  process.env.PILOT_BROWSER_STORAGE || join(homedir(), '.flutter-pilot', 'browser-cache');
 
 const systemBrowserCandidates = () => [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',

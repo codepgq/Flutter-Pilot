@@ -10,6 +10,13 @@
 - 每次新增或调整功能，完工前全面核对并同步更新三处文档，不等发版。仓库侧检查 README、docs 下所有相关指南及示例。MCP 侧检查工具描述、同名 Prompt、任务场景 Prompt、初始化提示、capabilities、overview 和离线指南。宿主侧更新 resources/testing/docs/README.md、相关 example/ 与适用的 resources/memory/init.md，新增随包文件登记到 src/project.ts 的 ensureProjectDocs。
 - 说明入口、参数、调用顺序、适用范围、失败处理与升级影响。可执行示例用生产 schema 或编译器验证，回归离线 Prompt 和宿主初始化同步、差异备份。在 IMPLEMENTATION.md 记录验证与未验收范围。区分随包模板已更新和具体宿主已同步，发布时继续核对 VSIX 与安装内容。
 
+## Monkey 智能探索（2026-12-25）
+
+- 独立进程使用项目报告目录管理任务。工作台入口打开同一测试中心，CLI 和 MCP 共用任务服务。以 Scene v2 作为唯一持久 Mock 和动作来源。实验参数是现有测试配置的可选 `monkeyProfiles`。配置读取、离线 Prompt、预检不会启动探索。
+- 全量探索不按业务按钮语义过滤。Flutter 只接受已声明并经宿主验证的严格 Mock 测试入口，必需通道握手及 Dart 出网状态不满足时停止。Web 使用独立 Chromium 与默认阻断出网的 Context，仅精确登记的本地静态资源和静态 Mock 履约，无业务 WS 上游。没有可信隔离宿主时不运行。
+- 强制只读起点验证。实际操作先记派发，再保存结果。结果待确认不自动重放；显式 Replay 在独立环境验证同一异常签名。临时 ref 不写入持久 Scene，回归草稿不自动导入。HTML 使用 `renderReportPage`。
+- 预检以只读方式检查 Flutter 专用模拟器、SDK 和可选私有 Appium。设备生命周期必须显式开启，仅操作确认归属的前台进程。Web 隔离故障在 Context 中保留至清理，不因诊断队列被读取而解除；漏 Mock 触发的 Promise 异常不掩盖环境故障。可见性测试仅用有界面托管 Chromium 的真实标签切换；超时保护独立于探索预算和暂停。
+
 ## 严格 Mock 的隔离测试宿主（2026-12-22）
 
 - `launch.isolatedHost` 仅用于显式声明的 `strict_mock` 生成入口。查询、保存与流程图读取不执行宿主准备。独立运行器持有原项目与设备租约后，每批在临时副本复制 `include` 中的 Git 工作文件、按套件应用 `patches`，在 `flutterRoot` 离线解析依赖。仅从副本启动，结束清理副本。Scene、用例、报告与锁留在原项目。不根据文件名自动运行宿主脚本。

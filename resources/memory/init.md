@@ -54,3 +54,9 @@ HTTP / WS 接入方式、采集前提、Mock 生效的验证依据。
 ```
 
 写完检查规则头、记忆引用路径及资源 ID，报告文件变更、证据和未验证项。给出一句适合在新对话中验证主动调用的请求，不要把写入文件当成运行验证通过。
+
+## Monkey 智能探索
+
+宿主需要 Monkey 时查阅 `.flutter-pilot/docs/monkey.md`。核对合成账号、隔离通道、Mock Scene 与只读起点验证；不得为业务测试绕过隔离检查。
+
+Monkey 使用已有 Scene 和专用隔离宿主。Flutter 配置中逐一说明 `flutterChannels` 的原生 SDK、后台 isolate 和 WebView 是禁用还是接入回环夹具；缺证据不运行。多 Mock 每段独立启动、验证和清理。运行器保护上限与探索预算分别配置；Web 确需真实页面可见性切换时仅在独立有界面 Chromium 启用。

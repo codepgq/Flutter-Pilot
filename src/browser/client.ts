@@ -11,7 +11,9 @@ export class BrowserWorkerClient extends EventEmitter {
   private token = '';
   private epoch = 0;
   private starting?: Promise<void>;
+  private stopping?: Promise<void>;
   private cleaning: Promise<void> = Promise.resolve();
+  private cleanupError?: BrowserError;
   private pending = new Map<
     string,
     { resolve: (value: any) => void; reject: (error: Error) => void; cleanup: () => void }
@@ -26,6 +28,7 @@ export class BrowserWorkerClient extends EventEmitter {
     return !!this.child?.connected;
   }
   async start(dependencies: string, executable: string) {
+    if (this.stopping) throw new BrowserError('WORKER_STOPPING', 'Browser Worker is stopping.');
     if (this.starting) return this.starting;
     this.starting = this.startOnce(dependencies, executable);
     try {
@@ -36,35 +39,49 @@ export class BrowserWorkerClient extends EventEmitter {
   }
   private async startOnce(dependencies: string, executable: string) {
     await this.cleaning;
+    if (this.cleanupError) throw this.cleanupError;
     if (this.running) return;
+    // A disconnected IPC channel is not an exit. Never replace a child before
+    // the previous generation has reaped its process group and scratch tree.
+    if (this.child) throw new BrowserError('WORKER_STOPPING', 'Previous Worker has not exited.');
+    if (this.stopping) throw new BrowserError('WORKER_STOPPING', 'Browser Worker startup cancelled.');
     const nodePath = await detectNodeRuntime();
     if (!nodePath) throw new BrowserError('NODE_REQUIRED', 'Browser Worker requires Node.js.');
     this.token = randomBytes(32).toString('hex');
     const generation = ++this.epoch;
     const scratch = await mkdtemp(join(tmpdir(), 'pilot-browser-owned-'));
     const owned = new Set<number>();
-    const child = fork(this.workerPath, [], {
-      execPath: nodePath,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '1',
-        FLUTTER_PILOT_BROWSER_TOKEN: this.token,
-        FLUTTER_PILOT_BROWSER_GENERATION: String(generation),
-        FLUTTER_PILOT_BROWSER_DEPENDENCIES: dependencies,
-        FLUTTER_PILOT_BROWSER_EXECUTABLE: executable,
-        TMPDIR: scratch,
-        TMP: scratch,
-        TEMP: scratch,
-        XDG_CONFIG_HOME: join(scratch, 'config'),
-      },
-      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-    });
+    let child: ChildProcess;
+    try {
+      if (this.stopping) throw new BrowserError('WORKER_STOPPING', 'Browser Worker startup cancelled.');
+      child = fork(this.workerPath, [], {
+        execPath: nodePath,
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: '1',
+          FLUTTER_PILOT_BROWSER_TOKEN: this.token,
+          FLUTTER_PILOT_BROWSER_GENERATION: String(generation),
+          FLUTTER_PILOT_BROWSER_DEPENDENCIES: dependencies,
+          FLUTTER_PILOT_BROWSER_EXECUTABLE: executable,
+          TMPDIR: scratch,
+          TMP: scratch,
+          TEMP: scratch,
+          XDG_CONFIG_HOME: join(scratch, 'config'),
+          XDG_CACHE_HOME: join(scratch, 'cache'),
+        },
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      });
+    } catch (error) {
+      await rm(scratch, { recursive: true, force: true });
+      throw error;
+    }
     this.child = child;
     child.stderr?.on('data', (data) => this.emit('log', data.toString().slice(-2048)));
     child.on('message', (value: any) => {
       if (this.child !== child || value?.token !== this.token || value.generation !== generation) return;
       if (value.event === 'ownedProcess' && Number.isSafeInteger(value.pid) && value.pid > 0)
         owned.add(value.pid);
+      if (value.event === 'releasedProcess') owned.delete(value.pid);
       if (value.event) this.emit(value.event, value);
       else if (value.id) {
         const pending = this.pending.get(value.id);
@@ -83,9 +100,17 @@ export class BrowserWorkerClient extends EventEmitter {
       for (const pid of owned) {
         try {
           process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
-        } catch {}
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+            this.cleanupError = new BrowserError('BROWSER_CLEANUP_FAILED', 'Could not stop owned Chromium.');
+        }
       }
-      this.cleaning = rm(scratch, { recursive: true, force: true }).catch(() => {});
+      this.cleaning = rm(scratch, { recursive: true, force: true, maxRetries: 5 }).catch(() => {
+        this.cleanupError = new BrowserError(
+          'BROWSER_CLEANUP_FAILED',
+          'Could not remove private browser data.',
+        );
+      });
       for (const pending of this.pending.values()) {
         pending.cleanup();
         pending.reject(
@@ -101,11 +126,14 @@ export class BrowserWorkerClient extends EventEmitter {
       this.emit('disconnected', { generation });
     };
     child.once('exit', exit);
-    child.once('error', exit);
+    child.on('error', () => {
+      // A delivery or signal error on a live child does not transfer ownership.
+      if (!child.pid) void exit();
+    });
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         cleanup();
-        void this.stop();
+        void this.stop().catch(() => {});
         reject(new BrowserError('WORKER_TIMEOUT', 'Browser Worker startup timed out.'));
       }, 10000);
       const ready = () => {
@@ -181,16 +209,29 @@ export class BrowserWorkerClient extends EventEmitter {
     });
   }
   async stop() {
+    if (this.stopping) return this.stopping;
+    this.stopping = this.stopOnce();
+    try {
+      await this.stopping;
+    } finally {
+      this.stopping = undefined;
+    }
+  }
+  private async stopOnce() {
+    // startOnce can still be awaiting Node detection or creation of its scratch directory.
+    if (!this.child && this.starting) await this.starting.catch(() => {});
     const child = this.child;
-    if (!child) return;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
-      child.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
+    if (child) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+        child.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        child.kill('SIGTERM');
       });
-      child.kill('SIGTERM');
-    });
+    }
     await this.cleaning;
+    if (this.cleanupError) throw this.cleanupError;
   }
 }

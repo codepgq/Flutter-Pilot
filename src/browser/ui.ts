@@ -132,7 +132,7 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
       image: { mimeType: 'image/png', data: png.toString('base64') },
     });
   }
-  if (tool === 'press_key') {
+  if (tool === 'press_key' && !args.selector) {
     await page.keyboard.press([...(args.modifiers ?? []), args.keyName].join('+'));
     signal.throwIfAborted();
     return result({ inputMethod: 'browser-keyboard' });
@@ -179,19 +179,70 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
   const handle = args.selector?.ref ? await webReference(page, args.selector.ref) : undefined;
   try {
     const value = handle ?? (await unique(page, args.selector));
-    if (tool === 'tap' || tool === 'enter_text') {
+    const inspect = <R>(fn: (el: Element, left: boolean) => R, left: boolean) =>
+      handle ? handle.evaluate(fn, left) : (value as Locator).evaluate(fn, left);
+    const position =
+      tool === 'drag'
+        ? await inspect((el, left) => {
+            if (!el.matches('input[type=range]')) return null;
+            return {
+              x: el.clientWidth * (left ? 0.15 : 0.85),
+              y: el.clientHeight * 0.5,
+            };
+          }, args.direction === 'left')
+        : undefined;
+    if (position === null) throw new BrowserError('NOT_ACTIONABLE', 'Target is no longer a range input.');
+    if (
+      ['tap', 'enter_text', 'double_tap', 'long_press', 'select_option', 'press_key', 'drag'].includes(tool)
+    ) {
       try {
         await value.click({ trial: true, timeout });
+        if (position) await value.click({ trial: true, timeout, position });
       } catch {
         throw new BrowserError('NOT_ACTIONABLE', 'DOM target is disabled, covered or not actionable.');
       }
       signal.throwIfAborted();
     }
     if (tool === 'tap') await value.click({ timeout });
-    else if (tool === 'enter_text') {
+    else if (tool === 'double_tap') await value.dblclick({ timeout });
+    else if (tool === 'long_press') await value.click({ timeout, delay: 500 });
+    else if (tool === 'press_key') {
+      if (!(await inspect((el) => el === el.ownerDocument.activeElement, false)))
+        throw new BrowserError('FOCUS_CHANGED', 'Keyboard target lost focus before the key was sent.');
+      signal.throwIfAborted();
+      await page.keyboard.press(args.keyName);
+    } else if (position) {
+      const bounds = await value.boundingBox();
+      if (!bounds) throw new BrowserError('NOT_ACTIONABLE', 'Range target no longer has a layout box.');
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      signal.throwIfAborted();
+      await page.mouse.down();
+      try {
+        await page.mouse.move(bounds.x + position.x, bounds.y + position.y, { steps: 8 });
+      } finally {
+        await page.mouse.up();
+      }
+    } else if (tool === 'select_option') {
+      await value.press('ArrowDown', { timeout });
+    } else if (tool === 'enter_text') {
       if (!(await value.isEditable())) throw new BrowserError('NOT_EDITABLE', 'DOM target is not editable.');
-      const text = args.mode === 'append' ? (await value.inputValue()) + args.text : args.text;
-      await value.fill(text, { timeout });
+      const numeric =
+        args.monkey === true && (await inspect((el) => el.matches('input[type=number]'), false));
+      if (numeric) {
+        // Playwright rejects invalid numbers before dispatching. Let Chromium apply its own
+        // filtering and input events instead of stopping on ordinary invalid-number cases.
+        if (args.mode !== 'append') await value.fill('', { timeout });
+        else await value.press('End', { timeout });
+        if (args.text) {
+          if (!(await inspect((el) => el === el.ownerDocument.activeElement, false)))
+            return { ok: false, code: 'FOCUS_CHANGED', uncertain: true };
+          signal.throwIfAborted();
+          await page.keyboard.insertText(args.text);
+        }
+      } else {
+        const text = args.mode === 'append' ? (await value.inputValue()) + args.text : args.text;
+        await value.fill(text, { timeout });
+      }
     } else if (tool === 'scroll') {
       const direction = args.direction ?? 'down',
         horizontal = direction === 'left' || direction === 'right',
@@ -203,22 +254,28 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
           handle ? handle.evaluate(fn, arg) : (region as Locator).evaluate(fn, arg);
         const before = await evaluate(
           (el, h) => ({
+            root: el === document.scrollingElement,
             position: h ? el.scrollLeft : el.scrollTop,
             limit: h ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight,
             overflow: h ? getComputedStyle(el).overflowX : getComputedStyle(el).overflowY,
           }),
           horizontal,
         );
-        if (before.limit <= 0 || !['auto', 'scroll', 'overlay'].includes(before.overflow))
+        if (before.limit <= 0 || (!before.root && !['auto', 'scroll', 'overlay'].includes(before.overflow)))
           throw new BrowserError('NOT_SCROLLABLE', 'Selected region is not scrollable in this direction.');
         if ((distance > 0 && before.position >= before.limit) || (distance < 0 && before.position <= 0))
           throw new BrowserError(
             'SCROLL_BOUNDARY',
             'Selected region is at its boundary; no parent scrolling.',
           );
-        await region.scrollIntoViewIfNeeded({ timeout });
+        if (!before.root) await region.scrollIntoViewIfNeeded({ timeout });
         const point = await evaluate((el, h) => {
-          const r = el.getBoundingClientRect();
+          // Root scrolling still needs a real hit on this document, not a child
+          // scroller or an embedded frame underneath the viewport center.
+          const root = el === document.scrollingElement;
+          const r = root
+            ? { x: 0, y: 0, width: innerWidth, height: innerHeight }
+            : el.getBoundingClientRect();
           for (const fx of [0.5, 0.15, 0.85])
             for (const fy of [0.5, 0.15, 0.85]) {
               const x = r.x + r.width * fx,
@@ -227,6 +284,7 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
               if (!hit || !el.contains(hit)) continue;
               while (hit && hit !== el) {
                 const style = getComputedStyle(hit);
+                if (hit.matches('iframe,object,embed') || (root && style.position === 'fixed')) break;
                 if (
                   ['auto', 'scroll', 'overlay'].includes(h ? style.overflowX : style.overflowY) &&
                   (h ? hit.scrollWidth > hit.clientWidth : hit.scrollHeight > hit.clientHeight)
@@ -246,7 +304,9 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
         const delta =
           Math.sign(distance) *
           Math.min(Math.abs(distance), distance > 0 ? before.limit - before.position : before.position);
+        signal.throwIfAborted();
         await page.mouse.move(point.x, point.y);
+        signal.throwIfAborted();
         await page.mouse.wheel(horizontal ? delta : 0, horizontal ? 0 : delta);
         await evaluate(async (el, h) => {
           await new Promise<void>((resolve) => {

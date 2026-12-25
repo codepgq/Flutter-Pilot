@@ -1760,3 +1760,11 @@ test('VM 连接与场景控制随工作台宽度切换双列和单列', async ({
   await page.setViewportSize({ width: 320, height: 760 });
   expect(await page.locator('main').evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
 });
+
+test('workbench opens the Monkey entry through the host bridge', async ({ page }) => {
+  await page.goto('/');
+  await state(page);
+  await page.getByRole('button', { name: /^测试 \d+$/ }).click();
+  await page.getByRole('button', { name: 'Monkey 测试', exact: true }).click();
+  expect(await messages(page)).toContainEqual({ action: 'tests.monkey', payload: {} });
+});

@@ -104,3 +104,11 @@ WS/WSS 仅覆盖 Page 接入且开启采集后的业务消息。支持文本方�
 | 多端业务                  | 各 run 固定单运行时，不提供跨端分布式事务编排                                        |
 
 测试使用本地受控夹具，不能替代真实后端、资金、认证恢复或跨设备验收。
+
+## Monkey 智能探索
+
+[Web Monkey](monkey.md) 使用独立 Chromium Context、入口静态资产精确路径、阻断出网的 Worker 和静态 Scene Mock；普通托管浏览器运行行为不变。可选 `webCycleVisibility` 仅在有界面模式使用，切换隔离标签页，要求真实的隐藏和可见回执。
+
+Monkey 的静态资源和运行器自启动服务就绪检查只直连回环，不使用系统代理或跟随重定向；这不改变普通开发启动行为。
+
+Monkey Chromium 续跑需显式设置 `crashRestarts`，并在已确认 renderer 崩溃且已完成清理后从新 Context 验证起点；不对未确认操作重试。

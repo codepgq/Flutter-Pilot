@@ -1850,3 +1850,446 @@ function flowView() {
 const updateFlow = flowView();
 await refresh();
 setInterval(refresh, 1500);
+
+const monkeyPanel = el('monkey-panel');
+let monkeyProfiles;
+let monkeyRuntime;
+let monkeyId;
+let monkeyBusy = false;
+let monkeyRefreshing = false;
+let monkeyRefreshPending = false;
+let monkeyRevision;
+const monkeyUuid = /^[a-f0-9-]{36}$/;
+async function monkeyApi(path, body) {
+  const response = await request(
+    'monkey/' + path,
+    body === undefined
+      ? undefined
+      : {
+          method: 'POST',
+          headers: hdr,
+          body: JSON.stringify(body),
+        },
+  );
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? 'Monkey 请求失败。');
+  return result;
+}
+function drawMonkeyProfile() {
+  const profile = monkeyProfiles?.find(({ id }) => id === el('monkey-profile').value);
+  el('monkey-config').textContent = profile
+    ? [
+        profile.runtime,
+        profile.mode,
+        profile.limits?.durationSeconds ? profile.limits.durationSeconds + ' 秒' : '',
+        profile.limits?.maxSteps ? profile.limits.maxSteps + ' 步' : '',
+        profile.mockSceneId,
+        profile.setup?.actionId,
+        profile.verify?.actionId,
+        profile.reset?.actionId,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : (monkeyRuntime ?? '') + ' · 一次性配置；不写入项目的测试配置。';
+  el('monkey-custom').hidden = !!profile;
+  el('monkey-isolation').hidden = !!profile || monkeyRuntime !== 'flutter';
+  el('monkey-flutter').hidden = monkeyRuntime !== 'flutter';
+  el('monkey-web').hidden = monkeyRuntime !== 'web';
+}
+function monkeyPayload() {
+  const value = (name) => el('monkey-' + name).value.trim();
+  const list = (name) =>
+    value(name)
+      .split(/[,，]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  const number = (name) => (value(name) ? Number(value(name)) : undefined);
+  const boolean = (name) => (value(name) ? value(name) === 'true' : undefined);
+  const scenes = list('mocks');
+  const profile = monkeyProfiles?.find(({ id }) => id === value('profile'));
+  const actionRef = (name, required) => {
+    const raw = value(name);
+    if (!raw && !required) return undefined;
+    const match = /^([\w.-]{1,128})\s*\/\s*([\w.-]{1,128})$/.exec(raw);
+    if (!match)
+      throw new Error(
+        '请输入有效的' +
+          { setup: '起始操作', verify: '起点验证', reset: '恢复操作' }[name] +
+          '引用（Scene ID / Action ID）。',
+      );
+    return { sceneId: match[1], actionId: match[2] };
+  };
+  if (!profile && monkeyRuntime === 'flutter' && !el('monkey-attest').checked)
+    throw new Error('请先在高级选项确认 Flutter 隔离宿主及网络通道。');
+  const weights = ['smart', 'random', 'stress'];
+  const strategy = weights.some((name) => value(name + '-weight'))
+    ? Object.fromEntries(
+        weights.map((name, index) => [
+          name,
+          number(name + '-weight') ?? profile?.strategy?.[name] ?? [60, 25, 15][index],
+        ]),
+      )
+    : undefined;
+  return {
+    mockSceneId: scenes.length === 1 ? scenes[0] : undefined,
+    mockSceneIds: scenes.length > 1 ? scenes : undefined,
+    profileId: profile?.id,
+    mode: value('mode') || undefined,
+    durationSeconds: number('duration'),
+    maxSteps: number('steps'),
+    runnerTimeoutSeconds: number('runner-timeout'),
+    seed: number('seed'),
+    strategy,
+    evidence: { screenshots: value('screenshots') || undefined, network: boolean('network') },
+    ...(!profile
+      ? {
+          runtime: monkeyRuntime,
+          setup: actionRef('setup', false),
+          verify: actionRef('verify', true),
+          reset: actionRef('reset', false),
+        }
+      : {}),
+    ...(monkeyRuntime === 'web'
+      ? {
+          webAssets: value('assets') ? list('assets') : profile ? undefined : ['/'],
+          headless: boolean('headless'),
+          webCycleVisibility: boolean('visibility'),
+        }
+      : {
+          deviceId: value('device') || undefined,
+          flutterDeviceLifecycle: boolean('lifecycle'),
+          ...(!profile && el('monkey-attest').checked
+            ? {
+                flutterIsolation: 'verified_test_host',
+                flutterChannels: {
+                  nativeSdk: value('native'),
+                  backgroundIsolate: value('isolate'),
+                  webView: value('webview'),
+                },
+              }
+            : {}),
+        }),
+  };
+}
+function selectMonkeyRun(id) {
+  if (monkeyId === id) return;
+  monkeyId = id;
+  monkeyRevision = undefined;
+  // Never leave controls bound to a different run while the next read is in flight.
+  for (const name of ['controls', 'current', 'trends', 'timeline', 'issues', 'coverage-note'])
+    el('monkey-' + name).replaceChildren();
+  el('monkey-budget').hidden = el('monkey-graph').hidden = true;
+  el('monkey-progress').textContent = id ? '正在读取任务…' : '暂无任务';
+  el('monkey-runs').value = id ?? '';
+}
+function submitMonkey(action) {
+  if (!monkeyProfiles) return;
+  const form = el('monkey-form');
+  if (!form.reportValidity()) return;
+  try {
+    void monkeyAction(action, monkeyPayload());
+  } catch (error) {
+    el('monkey-message').textContent = error.message;
+  }
+}
+async function monkeyAction(route, payload) {
+  if (monkeyBusy) return;
+  monkeyBusy = true;
+  el('monkey-check').disabled = el('monkey-start').disabled = true;
+  const selection = monkeyId;
+  el('monkey-message').textContent = '正在处理…';
+  try {
+    const result = await monkeyApi(route, payload);
+    if (result.runId && monkeyId === selection) selectMonkeyRun(result.runId);
+    if (route === 'preflight' && JSON.stringify(payload) !== JSON.stringify(monkeyPayload())) {
+      el('monkey-message').textContent = '参数已改变，请重新检查环境。';
+      return;
+    }
+    el('monkey-message').textContent =
+      [result.reason, result.file].filter(Boolean).join(' · ') ||
+      (route === 'preflight'
+        ? result.environment?.preparationRequired
+          ? '配置通过；浏览器依赖将在派发后准备，隔离通道仍需启动验证。'
+          : '配置通过，隔离通道将在启动时验证。'
+        : '请求已受理。' + (result.runId ?? ''));
+    if (route !== 'preflight') await refreshMonkey();
+  } catch (error) {
+    el('monkey-message').textContent = error.message;
+  } finally {
+    monkeyBusy = false;
+    el('monkey-check').disabled = el('monkey-start').disabled = !monkeyProfiles;
+  }
+}
+function drawMonkeyGraph(graph) {
+  const canvas = el('monkey-graph');
+  const nodes = graph.nodes.slice(0, 20);
+  canvas.hidden = !nodes.length;
+  if (!nodes.length) return;
+  const ctx = canvas.getContext('2d');
+  const points = new Map(
+    nodes.map((node, index) => [node.id, [25 + (index % 10) * 76, index < 10 ? 49 : 138, node.visits]]),
+  );
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = '#a79bd6';
+  for (const edge of graph.edges) {
+    const a = points.get(edge.from),
+      b = points.get(edge.to);
+    if (!a || !b || a === b) continue;
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.stroke();
+  }
+  for (const [id, [x, y, visits]] of points) {
+    ctx.fillStyle = '#5439bb';
+    ctx.beginPath();
+    ctx.arc(x, y, 4 + Math.min(10, Math.log2(visits + 1) * 2), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#201c30';
+    ctx.font = '11px monospace';
+    ctx.fillText(id.slice(0, 6), x - 16, y + 24);
+  }
+}
+async function refreshMonkey() {
+  if (monkeyRefreshing) {
+    monkeyRefreshPending = true;
+    return;
+  }
+  monkeyRefreshing = true;
+  try {
+    if (!monkeyProfiles) {
+      const result = await monkeyApi('profiles');
+      monkeyRuntime = result.runtime;
+      monkeyProfiles = result.profiles.filter((profile) => profile.runtime === monkeyRuntime);
+      setOptions(el('monkey-profile'), [...monkeyProfiles, { id: '', name: '一次性配置' }]);
+      drawMonkeyProfile();
+      el('monkey-check').disabled = el('monkey-start').disabled = false;
+    }
+    const { runs } = await monkeyApi('runs');
+    if (!monkeyId) selectMonkeyRun(runs[0]?.runId);
+    setOptions(
+      el('monkey-runs'),
+      runs.map(({ runId, runtime, status }) => ({ id: runId, name: runtime + ' · ' + status })),
+      monkeyId,
+    );
+    if (!monkeyId) return;
+    el('monkey-runs').value = monkeyId;
+    const id = monkeyId;
+    const run = await monkeyApi(id);
+    if (monkeyId !== id) return;
+    const duration = Math.max(0, Math.floor(((run.finishedAt ?? Date.now()) - run.startedAt) / 1000));
+    const seconds = run.elapsedMs === undefined ? duration : Math.round(run.elapsedMs / 1000);
+    const active = ['running', 'paused'].includes(run.status);
+    el('monkey-progress').textContent = [
+      run.status,
+      run.result,
+      run.replay ? '复现 ' + run.replay : '',
+      run.shortestVerifiedSteps === undefined ? '' : '已验证路径 ' + run.shortestVerifiedSteps + ' 步',
+      run.sourceRunId ? '原任务 ' + run.sourceRunId : '',
+      run.issueId ? '原异常 ' + run.issueId : '',
+      run.segment
+        ? '运行段 ' +
+          run.segment +
+          '/' +
+          run.segments.length +
+          ' · ' +
+          (run.segments[run.segment - 1].mockSceneId ?? '无 Mock')
+        : '',
+      seconds + ' 秒',
+      run.steps + ' 步',
+      run.states + ' 个状态',
+      seconds > 0 ? (run.steps / seconds).toFixed(1) + ' 步/秒' : '',
+      active && run.remainingSteps !== undefined ? '剩余 ' + run.remainingSteps + ' 步' : '',
+      active && run.remainingMs !== undefined ? '剩余 ' + Math.round(run.remainingMs / 1000) + ' 秒' : '',
+      run.elements === undefined ? '' : run.elements + ' 个交互元素',
+      '覆盖 ' + run.exercised + '/' + run.discovered,
+      run.issues + ' 个异常',
+      '清理 ' + run.cleanup,
+      run.reason,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const budget = el('monkey-budget');
+    const stepLimit = run.plan?.limits?.maxSteps;
+    const elapsed = run.elapsedMs ?? 0;
+    const fractions = [
+      stepLimit && run.remainingSteps !== undefined ? 1 - run.remainingSteps / stepLimit : 0,
+      run.remainingMs !== undefined &&
+      elapsed + run.remainingMs > 0 &&
+      (!stepLimit || run.plan?.limits?.durationSeconds)
+        ? elapsed / (elapsed + run.remainingMs)
+        : 0,
+    ];
+    budget.hidden = !active || (stepLimit === undefined && run.remainingMs === undefined);
+    budget.value = Math.max(0, Math.min(1, Math.max(...fractions)));
+    const last = run.timeline?.at(-1);
+    el('monkey-current').textContent = [
+      run.currentState ? '页面状态 ' + run.currentState : '',
+      last ? '最后操作 ' + last.action.tool + ' · ' + last.status : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    el('monkey-trends').replaceChildren(
+      ...(run.trends ?? [])
+        .slice(-12)
+        .map((sample) =>
+          make(
+            'li',
+            [
+              Math.round(sample.elapsedMs / 1000) + ' 秒',
+              sample.states + ' 个状态',
+              sample.heapBytes === undefined ? '' : (sample.heapBytes / 1048576).toFixed(1) + ' MiB 堆内存',
+              sample.requests === undefined ? '' : sample.requests + ' 次已观察请求',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          ),
+        ),
+    );
+    el('monkey-timeline').replaceChildren(
+      ...(run.timeline ?? []).map(({ step, segment, action, status, durationMs }) =>
+        make(
+          'li',
+          (segment ? '运行段 ' + segment + ' · ' : '') +
+            '#' +
+            step +
+            ' · ' +
+            action.tool +
+            ' · ' +
+            status +
+            (durationMs === undefined ? '' : ' · ' + durationMs + ' ms'),
+        ),
+      ),
+    );
+    const controls = [];
+    if (run.status === 'running') controls.push(button('暂停', () => monkeyAction(id + '/pause', {})));
+    if (run.status === 'paused') controls.push(button('继续', () => monkeyAction(id + '/resume', {})));
+    if (['queued', 'preparing', 'running', 'paused'].includes(run.status))
+      controls.push(button('停止', () => monkeyAction(id + '/cancel', {})));
+    const confirmed = !!run.finishedAt && run.cleanup === 'confirmed' && run.status !== 'uncertain';
+    if (
+      confirmed &&
+      run.status === 'completed' &&
+      run.replay === 'reproduced' &&
+      run.sourceRunId &&
+      run.issueId
+    ) {
+      const source = run.sourceRunId,
+        issueId = run.issueId;
+      controls.push(
+        button('缩减', () => monkeyAction(source + '/minimize', { issueId })),
+        button('导出草稿', () => monkeyAction(source + '/export', { issueId })),
+      );
+    }
+    if (run.report && monkeyUuid.test(id)) {
+      const link = make('a', '打开 HTML 报告');
+      const path = 'monkey-report/' + id + '/report.html';
+      link.href = path;
+      link.target = '_blank';
+      if (globalThis.pilotCenterOpenReport)
+        link.onclick = (event) => {
+          event.preventDefault();
+          globalThis.pilotCenterOpenReport(path);
+        };
+      controls.push(link);
+    }
+    el('monkey-controls').replaceChildren(...controls);
+    const revision = [
+      id,
+      run.status,
+      confirmed,
+      run.steps,
+      run.states,
+      run.issues,
+      run.segment,
+      run.recoveries,
+    ].join(':');
+    if (monkeyRevision === revision) return;
+    const { issues, total } = await monkeyApi(id + '/issues');
+    if (monkeyId !== id) return;
+    el('monkey-issues').replaceChildren(
+      ...issues.map((issue) => {
+        const row = make('li');
+        row.append(
+          make(
+            'span',
+            issue.severity +
+              ' · ' +
+              issue.kind +
+              (issue.segment ? ' · 运行段 ' + issue.segment : '') +
+              ' · 第 ' +
+              issue.firstStep +
+              ' 步 · ' +
+              issue.count +
+              ' 次',
+          ),
+        );
+        if (confirmed && !run.sourceRunId && issue.severity !== 'uncertain') {
+          row.append(
+            ...[
+              ['复现', 'replay'],
+              ['缩减', 'minimize'],
+              ['导出草稿', 'export'],
+            ].map(([label, action]) =>
+              button(label, () => monkeyAction(id + '/' + action, { issueId: issue.id })),
+            ),
+          );
+        }
+        return row;
+      }),
+    );
+    const notes = ['覆盖仅限已发现的 UI 操作。'];
+    if (total > issues.length)
+      notes.push(`异常仅展示 ${issues.length}/${total}，可通过 CLI 或 MCP 分页查询。`);
+    if (run.omittedIssues) notes.push(`另有 ${run.omittedIssues} 项异常未保留。`);
+    if (run.states) {
+      const graph = await monkeyApi(id + '/graph');
+      if (monkeyId !== id) return;
+      drawMonkeyGraph(graph);
+      if (
+        graph.truncated ||
+        graph.totalNodes > Math.min(graph.nodes.length, 20) ||
+        graph.totalEdges > graph.edges.length
+      )
+        notes.push('关系图为部分预览，最多展示 20 个状态。');
+    } else el('monkey-graph').hidden = true;
+    el('monkey-coverage-note').textContent = notes.join(' ');
+    monkeyRevision = revision;
+  } catch (error) {
+    el('monkey-message').textContent = error.message;
+  } finally {
+    monkeyRefreshing = false;
+    if (monkeyRefreshPending) {
+      monkeyRefreshPending = false;
+      void refreshMonkey();
+    }
+  }
+}
+if (monkeyPanel) {
+  el('monkey-form').addEventListener('input', () => {
+    el('monkey-message').textContent = '';
+  });
+  el('monkey-profile').addEventListener('change', drawMonkeyProfile);
+  el('monkey-runs').addEventListener('change', (event) => {
+    selectMonkeyRun(event.currentTarget.value);
+    void refreshMonkey();
+  });
+  el('monkey-check').onclick = () => submitMonkey('preflight');
+  el('monkey-form').onsubmit = (event) => {
+    event.preventDefault();
+    submitMonkey('run');
+  };
+  const show = () => monkeyPanel.scrollIntoView();
+  if (document.body.dataset.startSection === 'monkey') requestAnimationFrame(show);
+  window.addEventListener('message', ({ data }) => {
+    if (data?.type === 'pilot.center.monkey') show();
+  });
+  const visible = new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting) void refreshMonkey();
+  });
+  visible.observe(monkeyPanel);
+  setInterval(() => {
+    const top = monkeyPanel.getBoundingClientRect().top;
+    if (monkeyId || (top >= 0 && top < innerHeight)) void refreshMonkey();
+  }, 2000);
+}

@@ -15,6 +15,30 @@ interface CapabilityRoute {
 /** Task vocabulary shared by initialization, offline discovery and capability prompts. */
 export const capabilityRoutes = [
   {
+    id: 'monkeyTesting',
+    title: 'Flutter / Web Monkey 探索测试',
+    requests: ['Monkey 测试', '智能探索', '随机操作', '异常复现', '缩减复现路径'],
+    tools: [
+      'list_monkey_profiles',
+      'preflight_monkey',
+      'run_monkey',
+      'get_monkey_run',
+      'list_monkey_runs',
+      'pause_monkey_run',
+      'resume_monkey_run',
+      'cancel_monkey_run',
+      'get_monkey_issues',
+      'get_monkey_graph',
+      'replay_monkey_issue',
+      'minimize_monkey_issue',
+      'export_monkey_case',
+    ],
+    prompt: 'monkey_testing',
+    topics: ['overview', 'workflow'],
+    workflow:
+      '新建探索先查配置并预检，显式派发独立任务后查询 runId，不接管当前 App 或浏览器。只读分析见 monkey_issue_analysis；明确要求复现、缩减或导出时见 monkey_replay，用原任务与异常 ID。',
+  },
+  {
     id: 'flutterRouter',
     title: 'Flutter 内部路由',
     requests: ['发现路由', '页面跳转', 'GoRouter', '命名路由'],

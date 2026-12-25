@@ -1,6 +1,6 @@
 import { captureText } from '../capture-text';
 import { randomUUID } from 'node:crypto';
-import type { Page, WebSocketRoute } from 'playwright';
+import type { BrowserContext, Page, WebSocketRoute } from 'playwright';
 import {
   wsUrlMatches,
   type WsConnection,
@@ -25,104 +25,134 @@ export class BrowserSockets {
   private bytes = 0;
   constructor(private emit: (event: Record<string, unknown>) => void) {}
   async install(page: Page, pageId: string, runtimeId: string, generation: number) {
-    await page.routeWebSocket('**/*', (socket) => {
-      const server = socket.connectToServer();
-      // Development transport must never be interpreted as application messages.
+    await page.routeWebSocket('**/*', (socket) => this.attach(socket, pageId, runtimeId, generation, page));
+  }
+  async installIsolated(
+    context: BrowserContext,
+    identity: () => string | undefined,
+    runtimeId: string,
+    generation: number,
+    blocked: () => void,
+    abnormalClose?: (code: number) => void,
+  ) {
+    await context.routeWebSocket('**/*', (socket) => {
+      const pageId = identity();
       if (
-        socket.protocols().some((p) => /vite-hmr|webpack|hot-reload/i.test(p)) ||
-        /\/(?:_next\/webpack-hmr|sockjs-node|__vite_ping|@vite)(?:[/?]|$)/.test(
-          new URL(socket.url()).pathname,
+        !pageId ||
+        !this.mock ||
+        !this.rules.some(
+          (rule) => rule.enabled && rule.match.url && wsUrlMatches(rule.match.url, socket.url()),
         )
-      )
-        return;
-      const id = randomUUID(),
-        identity = { pageId, runtimeId, generation };
-      const info: WsConnection & pageIdentity = {
-        ...identity,
-        id,
-        isolateId: pageId,
-        endpoint: socket.url(),
-        url: socket.url(),
-        status: 'open',
-        capture: 'attached',
-        openedAt: performance.timeOrigin + performance.now(),
-        sent: 0,
-        received: 0,
-      };
-      const transfer = (message: string | Buffer, direction: 'inbound' | 'outbound', synthetic = false) => {
-        if (info.status !== 'open') return;
-        const text = typeof message === 'string',
-          bytes = Buffer.byteLength(message);
-        const rule =
-          this.capture && this.mock && text && bytes <= limit && !synthetic
-            ? this.rules
-                .filter(
-                  (r) =>
-                    r.enabled &&
-                    (!r.match.direction || r.match.direction === direction) &&
-                    (r.match.connectionId
-                      ? r.match.connectionId === id
-                      : wsUrlMatches(r.match.url!, info.url)) &&
-                    (r.match.contains === undefined || message.includes(r.match.contains)) &&
-                    (r.match.textEquals === undefined || message === r.match.textEquals),
-                )
-                .sort((a, b) => b.priority - a.priority)[0]
-            : undefined;
-        const dropped = rule?.action.type === 'drop',
-          effective = rule?.action.type === 'replace' ? rule.action.text! : message;
-        if (!dropped) (direction === 'inbound' ? socket : server).send(effective);
-        if (direction === 'inbound') info.received++;
-        else info.sent++;
-        if (this.capture) {
-          const original = text
-            ? bytes > limit
-              ? captureText(Buffer.from(message), limit)
-              : message
-            : message.subarray(0, limit).toString('base64');
-          const record: WsMessage & pageIdentity = {
-            ...identity,
-            id: randomUUID(),
-            connectionId: id,
-            timestamp: performance.timeOrigin + performance.now(),
-            direction,
-            kind: text ? 'text' : 'binary',
-            original,
-            effective: dropped ? undefined : rule?.action.type === 'replace' ? rule.action.text : original,
-            encoding: text ? 'text' : 'base64',
-            bytes,
-            truncated: bytes > limit,
-            outcome: synthetic ? 'synthetic' : dropped ? 'dropped' : rule ? 'replaced' : 'original',
-            ...(rule ? { ruleId: rule.id } : {}),
-          };
-          this.messages.unshift(record);
-          this.bytes += Buffer.byteLength(JSON.stringify(record));
-          while (this.messages.length > 1000 || this.bytes > 16 * 1024 * 1024) {
-            const removed = this.messages.pop();
-            if (removed) this.bytes -= Buffer.byteLength(JSON.stringify(removed));
-            else break;
-          }
-          this.emit({ event: 'ws', message: record, connection: { ...info }, ...identity });
-        }
-      };
-      socket.onMessage((message) => transfer(message, 'outbound'));
-      server.onMessage((message) => transfer(message, 'inbound'));
-      this.connections.set(id, { info, transfer });
-      const pageClosed = () => closed();
-      const closed = (other?: WebSocketRoute, code?: number, reason?: string) => {
-        if (info.status === 'closed') return;
-        info.status = 'closed';
-        info.closedAt = performance.timeOrigin + performance.now();
-        page.off('close', pageClosed);
-        // Retain history without keeping the page and routes alive via transfer.
-        this.connections.set(id, { info });
-        void other?.close({ ...(code && code !== 1006 ? { code } : {}), reason }).catch(() => {
-          // The page or peer may have closed first.
-        });
-      };
-      socket.onClose((code, reason) => closed(server, code, reason));
-      server.onClose((code, reason) => closed(socket, code, reason));
-      page.once('close', pageClosed);
+      ) {
+        blocked();
+        return socket.close({ code: 1008 });
+      }
+      this.attach(socket, pageId, runtimeId, generation, undefined, abnormalClose);
     });
+  }
+  private attach(
+    socket: WebSocketRoute,
+    pageId: string,
+    runtimeId: string,
+    generation: number,
+    page?: Page,
+    abnormalClose?: (code: number) => void,
+  ) {
+    const server = page ? socket.connectToServer() : undefined;
+    // Development transport must never be interpreted as application messages.
+    if (
+      socket.protocols().some((p) => /vite-hmr|webpack|hot-reload/i.test(p)) ||
+      /\/(?:_next\/webpack-hmr|sockjs-node|__vite_ping|@vite)(?:[/?]|$)/.test(new URL(socket.url()).pathname)
+    )
+      return;
+    const id = randomUUID(),
+      identity = { pageId, runtimeId, generation };
+    const info: WsConnection & pageIdentity = {
+      ...identity,
+      id,
+      isolateId: pageId,
+      endpoint: socket.url(),
+      url: socket.url(),
+      status: 'open',
+      capture: 'attached',
+      openedAt: performance.timeOrigin + performance.now(),
+      sent: 0,
+      received: 0,
+    };
+    const transfer = (message: string | Buffer, direction: 'inbound' | 'outbound', synthetic = false) => {
+      if (info.status !== 'open') return;
+      const text = typeof message === 'string',
+        bytes = Buffer.byteLength(message);
+      const rule =
+        this.capture && this.mock && text && bytes <= limit && !synthetic
+          ? this.rules
+              .filter(
+                (r) =>
+                  r.enabled &&
+                  (!r.match.direction || r.match.direction === direction) &&
+                  (r.match.connectionId
+                    ? r.match.connectionId === id
+                    : wsUrlMatches(r.match.url!, info.url)) &&
+                  (r.match.contains === undefined || message.includes(r.match.contains)) &&
+                  (r.match.textEquals === undefined || message === r.match.textEquals),
+              )
+              .sort((a, b) => b.priority - a.priority)[0]
+          : undefined;
+      const dropped = rule?.action.type === 'drop' || (!server && direction === 'outbound'),
+        effective = rule?.action.type === 'replace' ? rule.action.text! : message;
+      if (!dropped) (direction === 'inbound' ? socket : server)?.send(effective);
+      if (direction === 'inbound') info.received++;
+      else info.sent++;
+      if (this.capture) {
+        const original = text
+          ? bytes > limit
+            ? captureText(Buffer.from(message), limit)
+            : message
+          : message.subarray(0, limit).toString('base64');
+        const record: WsMessage & pageIdentity = {
+          ...identity,
+          id: randomUUID(),
+          connectionId: id,
+          timestamp: performance.timeOrigin + performance.now(),
+          direction,
+          kind: text ? 'text' : 'binary',
+          original,
+          effective: dropped ? undefined : rule?.action.type === 'replace' ? rule.action.text : original,
+          encoding: text ? 'text' : 'base64',
+          bytes,
+          truncated: bytes > limit,
+          outcome: synthetic ? 'synthetic' : dropped ? 'dropped' : rule ? 'replaced' : 'original',
+          ...(rule ? { ruleId: rule.id } : {}),
+        };
+        this.messages.unshift(record);
+        this.bytes += Buffer.byteLength(JSON.stringify(record));
+        while (this.messages.length > 1000 || this.bytes > 16 * 1024 * 1024) {
+          const removed = this.messages.pop();
+          if (removed) this.bytes -= Buffer.byteLength(JSON.stringify(removed));
+          else break;
+        }
+        this.emit({ event: 'ws', message: record, connection: { ...info }, ...identity });
+      }
+    };
+    socket.onMessage((message) => transfer(message, 'outbound'));
+    server?.onMessage((message) => transfer(message, 'inbound'));
+    this.connections.set(id, { info, transfer });
+    const pageClosed = () => closed();
+    const closed = (other?: WebSocketRoute, code?: number, reason?: string) => {
+      if (info.status === 'closed') return;
+      info.status = 'closed';
+      info.closedAt = performance.timeOrigin + performance.now();
+      if (code && code !== 1000 && code !== 1001 && code !== 1005) abnormalClose?.(code);
+      page?.off('close', pageClosed);
+      // Retain history without keeping the page and routes alive via transfer.
+      this.connections.set(id, { info });
+      void other?.close({ ...(code && code !== 1006 ? { code } : {}), reason }).catch(() => {
+        // The page or peer may have closed first.
+      });
+    };
+    socket.onClose((code, reason) => closed(server, code, reason));
+    server?.onClose((code, reason) => closed(socket, code, reason));
+    page?.once('close', pageClosed);
   }
   list() {
     return [...this.connections.values()].map((v) => ({

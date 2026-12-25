@@ -2040,9 +2040,9 @@ describe('扩展与工作台整合', () => {
   it('场景规则保存后才激活，同步失败明确显示而不回退旧规则', async () => {
     await open();
     await message('rules.save', { rule: { ...rule, mock: { ...rule.mock, status: 999 } } });
-    expect(latest().state.lastError).toContain('状态码');
+    await vi.waitFor(() => expect(latest().state.lastError ?? '').toContain('状态码'));
     await message('rules.save', { rule });
-    expect((await readScenes()).scenes[0].httpRules[0].id).toBe('test');
+    await vi.waitFor(async () => expect((await readScenes()).scenes[0].httpRules[0]?.id).toBe('test'));
     expect(latest().state.rules).toEqual([]);
     const id = latest().state.scenes.scenes[0].id;
     fake.rejectSync = true;

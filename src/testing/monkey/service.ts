@@ -1,0 +1,1701 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import {
+  appendFile,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { batchBrowserStorage, BrowserDependencies } from '../../browser/dependencies';
+import { validateWebAction } from '../../browser/ui-schema';
+import { compileSceneAction } from '../../workflows/model';
+import { launchDebugProcess } from '../debug-client';
+import { escaped, readDebugReportFile, renderReportPage } from '../debug-report';
+import {
+  debugSelection,
+  freezeDebugDefinition,
+  inspectMonkeyDevice,
+  readDebugProject,
+  resolveDebugDevice,
+  runDebugSuite,
+  type DebugBatchReport,
+} from '../debug-runner';
+import { TestError, validateTestDocument } from '../model';
+import { explore, inputValue, outcome, Graph } from './engine';
+import { actionsFor } from './runtime';
+import {
+  defaultRunnerTimeoutSeconds,
+  issueIdSchema,
+  resolveMonkeyProfile,
+  monkeyRequest,
+  runIdSchema,
+  type Issue,
+  type MonkeyConfig,
+  type MonkeyRequest,
+  type MonkeyState,
+  type Trace,
+} from './model';
+import { DeviceLease } from '../../automation/lease';
+import { homedir } from 'node:os';
+
+const statuses = new Set(['completed', 'failed', 'blocked', 'cancelled', 'uncertain']);
+const attachedEntry = 'monkey.json';
+const journal = 'trace.jsonl';
+
+async function reportRoot(workspace: string, create = false) {
+  const root = await realpath(workspace);
+  let path = root;
+  for (const part of ['.flutter-pilot', 'reports']) {
+    path = join(path, part);
+    if (create)
+      await mkdir(path, { mode: 0o700 }).catch((error) => {
+        if (error.code !== 'EEXIST') throw error;
+      });
+    if (!(await lstat(path)).isDirectory())
+      throw new TestError('REPORT_PATH_INVALID', '测试报告目录不是本项目目录。');
+  }
+  return path;
+}
+async function taskPath(workspace: string, id: string) {
+  const path = join(await reportRoot(workspace), runIdSchema.parse(id));
+  if (!(await lstat(path)).isDirectory()) throw new TestError('REPORT_PATH_INVALID', 'Monkey 报告目录无效。');
+  return path;
+}
+async function save(path: string, value: string) {
+  const temp = path + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(temp, value, { flag: 'wx', mode: 0o600 });
+    await rename(temp, path);
+  } finally {
+    await unlink(temp).catch(() => {});
+  }
+}
+const json = (value: unknown) => JSON.stringify(value);
+const file = <T>(path: string, max?: number) => readDebugReportFile<T>(path, max);
+const pending = (status: string) => !statuses.has(status);
+const stateOf = (dir: string) => file<MonkeyState>(join(dir, attachedEntry));
+const issuesOf = (dir: string) =>
+  file<Issue[]>(join(dir, 'issues.json'), 40 * 1024 * 1024).catch(() =>
+    file<Issue[]>(join(dir, 'live-issues.json')).catch(() => []),
+  );
+
+export async function listMonkeyProfiles(workspace: string) {
+  const { config } = await readDebugProject(workspace);
+  return { runtime: config.runtime === 'web' ? 'web' : 'flutter', profiles: config.monkeyProfiles };
+}
+
+async function prepare(workspace: string, request: MonkeyRequest, signal?: AbortSignal) {
+  const input = monkeyRequest.parse(request);
+  const definition = await readDebugProject(workspace);
+  const { config, root } = definition;
+  const selected = input.profileId
+    ? config.monkeyProfiles.find((profile) => profile.id === input.profileId)
+    : undefined;
+  if (input.profileId && !selected)
+    throw new TestError('MONKEY_PROFILE_NOT_FOUND', '未找到指定的 Monkey 配置。');
+  const { deviceId, seed } = input;
+  const mode = config.runtime === 'web' ? 'web' : 'flutter';
+  const profile = resolveMonkeyProfile(mode, input, selected);
+  if (profile.runtime !== mode || (selected && selected.runtime !== mode))
+    throw new TestError('WRONG_MONKEY_RUNTIME', 'Monkey 平台必须匹配项目测试启动配置。');
+  if (
+    profile.runtime === 'flutter' &&
+    (config.runtime !== 'strict_mock' ||
+      !profile.mockSceneId ||
+      !profile.flutterIsolation ||
+      !profile.flutterChannels)
+  )
+    throw new TestError(
+      'ISOLATION_REQUIRED',
+      'Flutter Monkey 需要 strict_mock、Mock Scene 和完整的 flutterChannels 预检声明。',
+    );
+  if (profile.runtime === 'flutter') {
+    if (profile.webLocale || profile.webRotateViewport || profile.webCycleVisibility)
+      throw new TestError('WRONG_MONKEY_RUNTIME', '浏览器语言、视口及页面可见性选项仅支持 Chromium。');
+    const coverage = profile.flutterChannels!;
+    for (const [name, source] of [
+      ['nativeSdk', 'native_startup'],
+      ['backgroundIsolate', 'background_isolate'],
+      ['webView', 'webview'],
+    ] as const) {
+      const registered = config.network?.channels.some((channel) => channel.source === source) ?? false;
+      if ((coverage[name] === 'loopback_fixture') !== registered)
+        throw new TestError(
+          'ISOLATION_CHANNEL_MISMATCH',
+          'Flutter 隔离声明与启动配置的网络通道不一致：' + name,
+        );
+    }
+  }
+  if (profile.runtime === 'web') {
+    if (profile.flutterDeviceLifecycle || profile.flutterIsolation || profile.flutterChannels || deviceId)
+      throw new TestError('WRONG_MONKEY_RUNTIME', '设备和原生隔离选项仅支持 Flutter 模拟器。');
+    if (profile.webCycleVisibility && profile.headless)
+      throw new TestError('HEADED_REQUIRED', '真实页面可见性切换需要有界面托管 Chromium。');
+    const entry = new URL(config.webUrl!);
+    if (
+      entry.search ||
+      entry.hash ||
+      !profile.webAssets.includes(entry.pathname) ||
+      profile.webAssets.some((value) => value.split('/').some((part) => part === '..' || part === '.'))
+    )
+      throw new TestError('ISOLATION_REQUIRED', 'Web 需要将无查询参数的本地入口及静态资源登记为 webAssets。');
+  }
+  if (profile.crashRestarts && mode !== 'web')
+    throw new TestError('CRASH_RESTART_UNSUPPORTED', '崩溃后开启新段只支持独立的单 Mock Chromium 任务。');
+  if (profile.mode === 'scenario' && !profile.setup)
+    throw new TestError('MONKEY_SETUP_REQUIRED', '业务探索需要 setup Scene action。');
+  const testId = 'monkey-exploration';
+  const setup = profile.setup ? [{ action: profile.setup }] : [];
+  const tests = validateTestDocument({
+    version: 3,
+    tests: [
+      {
+        id: testId,
+        name: profile.name,
+        sceneId: profile.mockSceneId,
+        setup,
+        timeoutMs: 300000,
+        steps: [{ id: 'verify-start', action: profile.verify }],
+        expect: { noRuntimeErrors: true },
+      },
+    ],
+  });
+  const suiteId = 'monkey-exploration';
+  const prepared = {
+    ...definition,
+    tests,
+    config: {
+      ...config,
+      reportAssertionValues: false,
+      reportScreenshots: false,
+      webFailureTrace: false,
+      webConcurrency: profile.runtime === 'web' ? 1 : undefined,
+      isolatedHost: config.isolatedHost && {
+        ...config.isolatedHost,
+        patches: config.isolatedHost.patches.filter((patch) => !patch.suites),
+      },
+      suites: [
+        {
+          id: suiteId,
+          betweenCases: 'auto' as const,
+          commonScenes: [],
+          cases:
+            profile.runtime === 'flutter' &&
+            profile.mockSceneId &&
+            profile.mockDelayMsByScene[profile.mockSceneId]
+              ? [{ testId, delayMs: profile.mockDelayMsByScene[profile.mockSceneId], permissions: {} }]
+              : [testId],
+        },
+      ],
+    },
+  };
+  const { cases } = debugSelection(prepared.config, tests, { suite: suiteId });
+  const frozen = await freezeDebugDefinition(prepared, cases, profile.reset ? [profile.reset.sceneId] : []);
+  for (const ref of [profile.setup, profile.verify, profile.reset]) {
+    if (!ref) continue;
+    const compiled = compileSceneAction(
+      frozen.snapshot,
+      ref.sceneId,
+      ref.actionId,
+      {},
+      mode === 'flutter' ? 'flutter' : 'auto',
+    );
+    if (ref === profile.verify && compiled.steps.some((step) => step.tool !== 'wait_for_widget'))
+      throw new TestError('MONKEY_VERIFY_NOT_READONLY', '起点验证仅允许 wait_for_widget。');
+    if (ref === profile.verify && !compiled.steps.some((step) => step.args.state !== 'absent'))
+      throw new TestError('MONKEY_VERIFY_REQUIRED', '起点验证至少需要一个实际存在的 UI 标识。');
+    if (
+      mode === 'flutter' &&
+      compiled.steps.some(({ args }) =>
+        [args.selector, args.targetSelector].some(
+          (value) => value && (value as { source?: string }).source !== 'flutter',
+        ),
+      )
+    )
+      throw new TestError('MONKEY_UNSUPPORTED_ACTION', 'Flutter Monkey 仅支持显式 Flutter 选择器。');
+    if (mode === 'web' && compiled.steps.some((step) => !validateWebAction(step.tool, step.args)))
+      throw new TestError('MONKEY_UNSUPPORTED_ACTION', '指定场景包含 Web 不支持的操作。');
+  }
+  if (mode === 'web') {
+    const scene = frozen.snapshot.scenes.find((item) => item.id === profile.mockSceneId);
+    if (
+      scene?.httpRules.some(
+        (rule) =>
+          rule.enabled &&
+          (rule.dynamic ||
+            rule.redirect ||
+            rule.breakpoint ||
+            (rule.mock && (rule.mock.status < 200 || (rule.mock.status >= 300 && rule.mock.status < 400)))),
+      )
+    )
+      throw new TestError('MONKEY_UNSUPPORTED_MOCK', 'Web Monkey 需要静态、非跳转的 Scene HTTP Mock。');
+  }
+  const device = mode === 'flutter' ? await resolveDebugDevice(deviceId ?? config.device, signal) : undefined;
+  // Bump this when observable page, action or detector signatures change.
+  const contract = createHash('sha256').update(
+    json({ traceContract: 3, definition: frozen.configHash, profile, device }),
+  );
+  if (mode === 'flutter') {
+    for (const path of [
+      join(definition.flutterRoot, definition.entry),
+      join(definition.flutterRoot, 'pubspec.lock'),
+    ]) {
+      const info = await lstat(path).catch(() => undefined);
+      if (!info?.isFile() || info.size > 8 * 1024 * 1024) continue;
+      contract.update(path).update(await readFile(path));
+    }
+  }
+  return { profile, frozen, prepared, suiteId, device, root, seed, contractHash: contract.digest('hex') };
+}
+
+function segmentRequest(request: MonkeyRequest, number: number): MonkeyRequest {
+  const { mockSceneIds, ...input } = request;
+  if (!mockSceneIds) return input;
+  const scene = mockSceneIds[number - 1];
+  if (!scene) throw new TestError('INVALID_SEGMENT', '没有对应的 Mock 运行段。');
+  return { ...input, mockSceneId: scene };
+}
+
+async function preparePlan(workspace: string, request: MonkeyRequest, signal?: AbortSignal) {
+  const parsed = monkeyRequest.parse(request);
+  if (parsed.mockSceneIds && parsed.crashRestarts)
+    throw new TestError('CRASH_RESTART_UNSUPPORTED', '多 Mock 运行不自动重启发生崩溃的运行段。');
+  if (parsed.mockSceneId && parsed.mockSceneIds)
+    throw new TestError('INVALID_MONKEY_MOCKS', '请使用单个 mockSceneId 或多场景 mockSceneIds。');
+  const segments: Awaited<ReturnType<typeof prepare>>[] = [];
+  for (let number = 1; number <= (parsed.mockSceneIds?.length ?? 1); number++) {
+    signal?.throwIfAborted();
+    segments.push(await prepare(workspace, segmentRequest(parsed, number), signal));
+  }
+  if (segments.length > 1 && segments.some(({ profile }) => profile.crashRestarts))
+    throw new TestError('CRASH_RESTART_UNSUPPORTED', '多 Mock 运行不自动重启发生崩溃的运行段。');
+  if (
+    segments.some(
+      ({ device, profile }) =>
+        device !== segments[0].device || profile.runtime !== segments[0].profile.runtime,
+    )
+  )
+    throw new TestError('EDIT_CONFLICT', '多 Mock 运行段必须使用同一平台和设备。');
+  const contractHash =
+    segments.length === 1
+      ? segments[0].contractHash
+      : createHash('sha256')
+          .update(json(segments.map(({ contractHash }) => contractHash)))
+          .digest('hex');
+  return { segments, contractHash };
+}
+
+export async function preflightMonkey(
+  workspace: string,
+  request: MonkeyRequest,
+  signal?: AbortSignal,
+  resources = join(__dirname, '..', 'resources'),
+) {
+  const { segments, contractHash } = await preparePlan(workspace, request, signal);
+  const { profile, device, prepared } = segments[0];
+  let environment;
+  if (device) {
+    environment = await inspectMonkeyDevice(prepared, device, profile.flutterDeviceLifecycle, signal);
+  } else if (profile.runtime === 'web') {
+    const dependencies = await new BrowserDependencies(
+      join(batchBrowserStorage(), 'browser-runtime'),
+      join(resources, 'browser'),
+    ).status();
+    signal?.throwIfAborted();
+    environment = {
+      browser: 'chromium' as const,
+      prepared: dependencies.prepared,
+      ...(dependencies.prepared ? {} : { preparationRequired: true as const }),
+      browserVersion: dependencies.version,
+      browserSource: dependencies.source,
+      headless: profile.headless,
+      localServer: prepared.webProfile ? ('configured_launch' as const) : ('existing_required' as const),
+    };
+  }
+  return {
+    profile,
+    ...(segments.length > 1 ? { profiles: segments.map(({ profile }) => profile) } : {}),
+    definitionHash: contractHash,
+    device,
+    environment,
+    actions: actionsFor(profile, device),
+    isolation: 'verification_required_at_startup',
+  };
+}
+
+type Job = {
+  request: MonkeyRequest;
+  sourceRunId?: string;
+  issueId?: string;
+  minimize?: boolean;
+  expectedHash: string;
+  sourceHash?: string;
+};
+interface StartOptions {
+  workspace: string;
+  node: string;
+  entry: string;
+}
+export async function startMonkey(
+  host: StartOptions,
+  request: MonkeyRequest,
+  signal?: AbortSignal,
+  replay?: {
+    sourceRunId: string;
+    issueId: string;
+    minimize?: boolean;
+  },
+) {
+  let original: MonkeyState | undefined;
+  let verifiedWork: Awaited<ReturnType<typeof prepare>> | undefined;
+  if (replay) {
+    const source = await taskPath(host.workspace, replay.sourceRunId);
+    original = await stateOf(source);
+    issueIdSchema.parse(replay.issueId);
+    if (pending(original.status) || original.cleanup !== 'confirmed' || original.status === 'uncertain')
+      throw new TestError('REPLAY_UNCONFIRMED_SOURCE', '原任务尚未完成或清理未确认。');
+    const finding = (await issuesOf(source)).find(({ id }) => id === replay.issueId);
+    if (!finding) throw new TestError('MONKEY_ISSUE_NOT_FOUND', '原任务中没有指定异常。');
+    if (finding.severity === 'uncertain')
+      throw new TestError('REPLAY_UNCONFIRMED_SOURCE', '未确认操作不可重放。');
+    if (replay.minimize && !(await bestPath(source, replay.issueId)))
+      throw new TestError('MONKEY_REPLAY_REQUIRED', '先确认原异常可以复现。');
+    const input = (await file<Job>(join(source, 'job.json'))).request;
+    const sourcePlan = await preparePlan(host.workspace, input, signal);
+    if (original.configHash !== sourcePlan.contractHash)
+      throw new TestError('EDIT_CONFLICT', '项目测试或 Scene 快照已改变，无法验证原始环境。');
+    request = segmentRequest(input, finding.segment ?? 1);
+    verifiedWork = sourcePlan.segments[input.mockSceneIds ? (finding.segment ?? 1) - 1 : 0];
+  }
+  const { segments, contractHash } = verifiedWork
+    ? { segments: [verifiedWork], contractHash: verifiedWork.contractHash }
+    : await preparePlan(host.workspace, request, signal);
+  const { profile, device, seed } = segments[0];
+  signal?.throwIfAborted();
+  const runId = randomUUID();
+  const dir = join(await reportRoot(host.workspace, true), runId);
+  await mkdir(dir, { mode: 0o700 });
+  const startedAt = Date.now();
+  const state: MonkeyState = {
+    version: 1,
+    runId,
+    runtime: profile.runtime,
+    mode: profile.mode,
+    status: 'queued',
+    startedAt,
+    heartbeat: startedAt,
+    seed: seed ?? original?.seed ?? randomBytes(4).readUInt32LE(),
+    steps: 0,
+    states: 0,
+    edges: 0,
+    discovered: 0,
+    exercised: 0,
+    issues: 0,
+    omittedIssues: 0,
+    recoveries: 0,
+    truncated: false,
+    cleanup: 'pending',
+    configHash: contractHash,
+    plan: {
+      actions: actionsFor(profile, device),
+      device,
+      profileId: profile.id,
+      mockSceneId: request.mockSceneIds ? undefined : profile.mockSceneId,
+      mockSceneIds: request.mockSceneIds,
+      limits: profile.limits,
+      effective: {
+        strategy: profile.strategy,
+        detectors: profile.detectors,
+        evidence: { ...profile.evidence, trace: true },
+        setup: profile.setup,
+        verify: profile.verify,
+        reset: profile.reset,
+        maxInputLength: profile.maxInputLength,
+        runnerTimeoutSeconds: profile.runnerTimeoutSeconds ?? defaultRunnerTimeoutSeconds,
+        syntheticInputCount: profile.syntheticInputs.length,
+        expectedPollingCount: profile.expectedPolling.length,
+        mockDelayMsByScene: profile.mockDelayMsByScene,
+        ...(profile.runtime === 'flutter'
+          ? {
+              flutterChannels: profile.flutterChannels,
+              flutterDeviceLifecycle: profile.flutterDeviceLifecycle,
+            }
+          : {
+              webViewport: segments[0].prepared.config.webViewport,
+              webLocale: profile.webLocale,
+              webCycleVisibility: profile.webCycleVisibility,
+              headless: profile.headless,
+            }),
+      },
+    },
+    sourceRunId: replay?.sourceRunId,
+    issueId: replay?.issueId,
+  };
+  await save(
+    join(dir, 'job.json'),
+    json({
+      request: { ...request, deviceId: device, seed: state.seed },
+      expectedHash: contractHash,
+      sourceHash: original?.configHash,
+      ...replay,
+    } satisfies Job),
+  );
+  await save(join(dir, attachedEntry), json(state));
+  try {
+    await launchDebugProcess(host, ['monkey', 'worker', '--run-id', runId]);
+  } catch {
+    state.status = 'failed';
+    state.reason = 'RUNNER_START_FAILED';
+    state.cleanup = 'confirmed';
+    state.finishedAt = Date.now();
+    await report(dir, state, []);
+    state.report = 'report.html';
+    await save(join(dir, attachedEntry), json(state));
+    throw new TestError('RUNNER_START_FAILED', '独立 Monkey 进程未启动。');
+  }
+  return { runId, status: state.status, seed: state.seed };
+}
+
+interface VerifiedPath {
+  runId: string;
+  issueId: string;
+  steps: Trace[];
+}
+async function bestPath(source: string, issueId: string) {
+  const verified = await file<VerifiedPath>(
+    join(source, 'verified-' + issueIdSchema.parse(issueId) + '.json'),
+    40 * 1024 * 1024,
+  ).catch(() => undefined);
+  if (!verified || verified.issueId !== issueId || !runIdSchema.safeParse(verified.runId).success) return;
+  const attempt = join(dirname(source), verified.runId);
+  if (!(await lstat(attempt).catch(() => undefined))?.isDirectory()) return;
+  const receipt = await stateOf(attempt).catch(() => undefined);
+  if (
+    !receipt ||
+    receipt.sourceRunId !== basename(source) ||
+    receipt.issueId !== issueId ||
+    receipt.status !== 'completed' ||
+    receipt.cleanup !== 'confirmed' ||
+    receipt.replay !== 'reproduced' ||
+    !receipt.replayAttempt ||
+    receipt.shortestVerifiedSteps !== verified.steps?.length
+  )
+    return;
+  const steps = await confirmedTrace(attempt, replayFile(receipt.replayAttempt), receipt.steps);
+  if (json(steps) === json(verified.steps)) return verified;
+}
+const segmentTrace = (number?: number) =>
+  number && number > 1 ? 'trace-segment-' + number + '.jsonl' : journal;
+function replayFile(attempt: number, network = false) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > 30)
+    throw new TestError('INVALID_ATTEMPT', '复现尝试编号无效。');
+  return (network ? 'replay-network-' : 'replay-') + attempt + '.jsonl';
+}
+const segmentNetwork = (number?: number) =>
+  number && number > 1 ? 'network-segment-' + number + '.jsonl' : 'network.jsonl';
+
+function graphEvidence(graph: Graph, findings: Issue[]) {
+  const byState = new Map<string, string[]>();
+  for (const issue of findings) {
+    const related = new Set([
+      issue.state,
+      issue.lastOccurrence?.state,
+      ...(issue.pathSamples?.map((row) => row.state) ?? []),
+    ]);
+    for (const state of related) {
+      if (!state) continue;
+      const key = issue.segment ? issue.segment + ':' + state : state;
+      const ids = byState.get(key) ?? [];
+      ids.push(issue.id);
+      byState.set(key, ids);
+    }
+  }
+  return {
+    nodes: [...graph.nodes.values()].map((node) => ({
+      ...node,
+      ...(byState.has(node.id) ? { issues: byState.get(node.id) } : {}),
+    })),
+    edges: [...graph.edges.values()],
+    truncated: graph.truncated,
+  };
+}
+
+// A step is durable only after its matching dispatch and terminal receipt.
+// Never deduplicate a damaged journal by taking the last row for each step.
+async function confirmedTrace(source: string, name: string, last: number, segment?: number) {
+  const invalid = () => new TestError('MONKEY_TRACE_UNCONFIRMED', '操作轨迹不完整或存在未确认派发。');
+  if (!Number.isSafeInteger(last) || last < 0 || last > 100000) throw invalid();
+  const executed: Trace[] = [];
+  if (!last) return executed;
+  const path = join(source, name);
+  if (!(await lstat(path).catch(() => undefined))?.isFile()) throw invalid();
+  const input = createReadStream(path);
+  const reader = createInterface({ input, crlfDelay: Infinity });
+  let dispatch: Trace | undefined;
+  let step = 1;
+  try {
+    for await (const line of reader) {
+      const entry = JSON.parse(line) as Trace;
+      if (entry.step !== step || entry.segment !== segment || !entry.action) throw invalid();
+      if (!dispatch) {
+        if (entry.status !== 'dispatched') throw invalid();
+        dispatch = entry;
+        continue;
+      }
+      if (
+        (entry.status !== 'executed' && entry.status !== 'skipped') ||
+        dispatch.before !== entry.before ||
+        dispatch.at !== entry.at ||
+        json(dispatch.action) !== json(entry.action)
+      )
+        throw invalid();
+      if (entry.status === 'executed') executed.push(entry);
+      if (step === last) return executed;
+      step++;
+      dispatch = undefined;
+    }
+    throw invalid();
+  } finally {
+    reader.close();
+    input.destroy();
+  }
+}
+
+function uncertainReceipt(batch?: DebugBatchReport) {
+  return (
+    batch?.status === 'uncertain' ||
+    batch?.cases.some(
+      ({ status, run }) =>
+        status === 'uncertain' || run?.status === 'uncertain' || run?.failure?.uncertain === true,
+    )
+  );
+}
+
+export async function runMonkeyWorker(
+  workspace: string,
+  runId: string,
+  resources: string,
+  outer: AbortSignal,
+) {
+  const dir = await taskPath(workspace, runId);
+  const job = await file<Job>(join(dir, 'job.json'));
+  const state = await stateOf(dir);
+  if (state.status !== 'queued') throw new TestError('RUN_ALREADY_STARTED', '任务已派发。');
+  await writeFile(join(dir, 'owner'), String(process.pid), { flag: 'wx', mode: 0o600 });
+  let graph: Graph | undefined,
+    issues: Issue[] = [],
+    batch: DebugBatchReport | undefined;
+  let attemptCount = 0;
+  const runAttempts: { id: string; steps: number; status: string; replay?: MonkeyState['replay'] }[] = [];
+  const cleanupUnknown = () => batch?.cleanup === 'unconfirmed' || !!(batch?.coldStarts && !batch.cleanup);
+  let verified: { source: string; path: VerifiedPath } | undefined;
+  let pendingMutation = false;
+  let attemptActive = false;
+  const segmentBatches: DebugBatchReport[] = [];
+  const cancel = new AbortController();
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new TestError('MONKEY_RUNNER_TIMEOUT', '达到 Monkey 运行器保护上限。')),
+    (state.plan?.effective?.runnerTimeoutSeconds ?? defaultRunnerTimeoutSeconds) * 1000,
+  );
+  timer.unref();
+  const signal = AbortSignal.any([outer, cancel.signal, deadline.signal]);
+  const runnerTimedOut = () => deadline.signal.aborted && signal.reason === deadline.signal.reason;
+  const statePath = join(dir, attachedEntry);
+  let writes = Promise.resolve();
+  const persist = () => {
+    state.heartbeat = Date.now();
+    const data = json(state);
+    const next = writes.then(() => save(statePath, data));
+    writes = next.catch(() => {});
+    return next;
+  };
+  const control = async () => {
+    try {
+      if (
+        await lstat(join(dir, 'cancel')).catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
+        })
+      )
+        return 'cancel' as const;
+      const command = await readFile(join(dir, 'control'), 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+        return 'run';
+      });
+      if (command === 'run' || command === 'pause') return command;
+    } catch {
+      /* A corrupt or unreadable command must not resume a paused job. */
+    }
+    throw new TestError('MONKEY_CONTROL_UNAVAILABLE', '无法确认任务控制状态。');
+  };
+  // A pause can arrive after the last explorer checkpoint but before the next
+  // Mock segment or minimization trial. Setup is itself allowed to mutate UI.
+  const waitForLaunch = async (limit: AbortSignal) => {
+    const pausedAt = performance.now();
+    let command = await control();
+    while (command === 'pause') {
+      if (state.status !== 'paused') {
+        state.status = 'paused';
+        await persist();
+      }
+      if (performance.now() - pausedAt > 1800000) throw new TestError('PAUSE_EXPIRED', '暂停时间超过上限。');
+      await delay(250, undefined, { signal: limit });
+      command = await control();
+    }
+    if (command === 'cancel') throw new TestError('CANCELLED', '用户停止 Monkey 探索。');
+    limit.throwIfAborted();
+  };
+  let polling: Promise<void> | undefined;
+  let exploring = false;
+  let monitorFailed = false;
+  const tick = setInterval(() => {
+    if (polling || statuses.has(state.status)) return;
+    polling = (async () => {
+      if ((await control()) === 'cancel' && !cancel.signal.aborted && !exploring && pending(state.status)) {
+        state.status = 'stopping';
+        cancel.abort(new TestError('CANCELLED', '用户停止 Monkey 探索。'));
+      }
+      await persist();
+    })()
+      .catch((error) => {
+        monitorFailed = true;
+        cancel.abort(error);
+      })
+      .finally(() => {
+        polling = undefined;
+      });
+  }, 1000);
+
+  const appLock = new DeviceLease(join(homedir(), '.flutter-pilot', 'test-app-leases'));
+  try {
+    state.status = 'preparing';
+    await persist();
+    const plan = await preparePlan(workspace, job.request, signal);
+    if (
+      plan.contractHash !== job.expectedHash ||
+      state.configHash !== job.expectedHash ||
+      state.sourceRunId !== job.sourceRunId ||
+      state.issueId !== job.issueId ||
+      state.plan?.effective?.runnerTimeoutSeconds !==
+        (plan.segments[0].profile.runnerTimeoutSeconds ?? defaultRunnerTimeoutSeconds)
+    )
+      throw new TestError('EDIT_CONFLICT', '派发后项目测试或 Scene 快照已改变。');
+    const { profile, root } = plan.segments[0];
+    const grouped = plan.segments.length > 1 || (!job.sourceRunId && profile.crashRestarts > 0);
+    const consolidated = new Graph();
+    const segmentIssues: Issue[] = [];
+    let finishedSteps = 0,
+      finishedElapsed = 0,
+      finishedRecoveries = 0,
+      finishedRecoveryAttempts = 0,
+      finishedBlocked = 0,
+      finishedOmitted = 0,
+      finishedRepeated = 0;
+    let finishedTrends: NonNullable<MonkeyState['trends']> = [];
+    let segment: number | undefined;
+    if ((await control()) === 'cancel') throw new TestError('CANCELLED', '用户停止 Monkey 探索。');
+    signal.throwIfAborted();
+    if (profile.runtime === 'web') await appLock.acquire(root);
+    else
+      await inspectMonkeyDevice(
+        plan.segments[0].prepared,
+        plan.segments[0].device!,
+        profile.flutterDeviceLifecycle,
+        signal,
+      );
+    const attempts = join(dir, 'attempts');
+    await mkdir(attempts, { mode: 0o700 });
+    const attempt = async (
+      work: (typeof plan.segments)[number],
+      recipe?: { steps: Trace[]; issue: string; strict: boolean; kind?: string },
+      limit = signal,
+      restart?: { limits: MonkeyConfig['limits']; seed: number },
+    ) => {
+      const { profile, prepared, suiteId, device, frozen } = work;
+      let replay: MonkeyState['replay'];
+      if (!grouped) await waitForLaunch(limit);
+      limit.throwIfAborted();
+      issues = [];
+      graph = undefined;
+      batch = undefined;
+      if (recipe) {
+        state.replayAttempt = attemptCount + 1;
+        state.replay = undefined;
+        state.status = 'preparing';
+        state.steps = state.states = state.edges = state.issues = state.discovered = state.exercised = 0;
+        state.timeline = [];
+        state.currentState = undefined;
+        await persist();
+      }
+      const attemptId = randomUUID();
+      attemptCount++;
+      const networkFile = recipe ? replayFile(attemptCount, true) : segmentNetwork(segment);
+      let retained = 0;
+      attemptActive = true;
+      batch = await runDebugSuite({
+        workspace,
+        definition: prepared,
+        suite: suiteId,
+        batchId: attemptId,
+        reportDir: attempts,
+        resources,
+        device,
+        signal: limit,
+        monkey: {
+          config: profile,
+          expectedHash: frozen.configHash,
+          run: async (adapter, _snapshot, _, until) => {
+            exploring = true;
+            try {
+              replay = await explore(
+                adapter,
+                recipe
+                  ? { ...profile, limits: { durationSeconds: 14400 } }
+                  : restart
+                    ? { ...profile, limits: restart.limits }
+                    : profile,
+                restart?.seed ?? state.seed,
+                {
+                  trace: async (entry) => {
+                    await appendFile(
+                      join(dir, recipe ? replayFile(attemptCount) : segmentTrace(segment)),
+                      json(segment ? { ...entry, segment } : entry) + '\n',
+                      { mode: 0o600 },
+                    );
+                    pendingMutation = entry.status === 'dispatched' || entry.status === 'uncertain';
+                  },
+                  network: async (step, receipts, omitted) => {
+                    const toWrite = receipts.slice(0, Math.max(0, 20000 - (state.networkReceipts ?? 0)));
+                    retained += toWrite.length;
+                    if (segment && state.segments) state.segments[segment - 1].networkReceipts = retained;
+                    state.networkReceipts = (state.networkReceipts ?? 0) + toWrite.length;
+                    state.omittedNetworkReceipts =
+                      (state.omittedNetworkReceipts ?? 0) + omitted + receipts.length - toWrite.length;
+                    if (toWrite.length)
+                      await appendFile(
+                        join(dir, networkFile),
+                        toWrite.map((row) => json({ step, ...row }) + '\n').join(''),
+                        { mode: 0o600 },
+                      );
+                  },
+                  control,
+                  checkpoint: async (next, findings, steps, recoveries, paused, omitted, progress) => {
+                    graph = next;
+                    issues = findings;
+                    if (segment) {
+                      const number = segment;
+                      // Preserve the detector signature for Replay while making issue URLs unique per segment.
+                      issues = findings.map((finding) => ({
+                        ...finding,
+                        id: createHash('sha256')
+                          .update(json([number, finding.id]))
+                          .digest('hex')
+                          .slice(0, 24),
+                        signature: finding.id,
+                        segment: number,
+                        firstStep: finding.firstStep,
+                        lastStep: finding.lastStep,
+                      }));
+                    }
+                    state.status = until.aborted ? 'stopping' : paused ? 'paused' : 'running';
+                    state.steps = finishedSteps + steps;
+                    state.recoveries = finishedRecoveries + recoveries;
+                    state.recoveryAttempts = finishedRecoveryAttempts + progress.recoveryAttempts;
+                    state.blockedCount = finishedBlocked + progress.blockedCount;
+                    state.states = consolidated.nodes.size + next.nodes.size;
+                    state.edges = consolidated.edges.size + next.edges.size;
+                    state.elements = consolidated.elements.size;
+                    for (const identity of next.elements)
+                      if (!consolidated.elements.has(identity)) state.elements++;
+                    state.discovered = state.exercised = 0;
+                    for (const node of [...consolidated.nodes.values(), ...next.nodes.values()]) {
+                      state.discovered += Object.keys(node.discovered).length;
+                      state.exercised += Object.keys(node.executed).length;
+                    }
+                    const omittedByGroup = Math.max(0, segmentIssues.length + issues.length - 200);
+                    if (omittedByGroup) issues = issues.slice(0, issues.length - omittedByGroup);
+                    state.issues = segmentIssues.length + issues.length;
+                    state.omittedIssues = finishedOmitted + omitted + omittedByGroup;
+                    state.truncated = consolidated.truncated || next.truncated;
+                    const initialRequests = finishedTrends.at(-1)?.requests ?? 0;
+                    const trends = finishedTrends.concat(
+                      progress.trends.map((sample) => ({
+                        ...sample,
+                        elapsedMs: finishedElapsed + sample.elapsedMs,
+                        states: consolidated.nodes.size + sample.states,
+                        requests:
+                          sample.requests === undefined ? undefined : initialRequests + sample.requests,
+                      })),
+                    );
+                    Object.assign(state, {
+                      remainingMs: progress.remainingMs,
+                      remainingSteps: progress.remainingSteps,
+                      currentState: progress.currentState,
+                      timeline: progress.timeline,
+                      elapsedMs: finishedElapsed + progress.elapsedMs,
+                      repeated: finishedRepeated + progress.repeated,
+                      trends: trends.length > 180 ? [trends[0], ...trends.slice(-179)] : trends,
+                      ...(segment
+                        ? { timeline: progress.timeline.map((entry) => ({ ...entry, segment })) }
+                        : {}),
+                    });
+                    await save(
+                      join(dir, 'preview-graph.json'),
+                      json({
+                        nodes: [...next.nodes.values()].slice(0, 100),
+                        edges: [...next.edges.values()].slice(0, 100),
+                        truncated:
+                          next.truncated ||
+                          next.nodes.size > 100 ||
+                          next.edges.size > 100 ||
+                          consolidated.nodes.size > 0,
+                      }),
+                    );
+                    await save(
+                      join(dir, 'live-issues.json'),
+                      json(
+                        [...segmentIssues, ...issues].map(
+                          ({ timeline: _timeline, screenshot: _image, ...finding }) => finding,
+                        ),
+                      ),
+                    );
+                    await persist();
+                  },
+                },
+                until,
+                recipe,
+              );
+            } finally {
+              exploring = false;
+            }
+          },
+        },
+      });
+      attemptActive = false;
+      runAttempts.push({ id: batch.id, steps: state.steps, status: batch.status, replay });
+      for (const issue of issues)
+        if (issue.screenshot) issue.screenshot = 'attempts/' + attemptId + '/' + issue.screenshot;
+      return replay;
+    };
+    if (job.sourceRunId && job.issueId) {
+      const source = await taskPath(workspace, job.sourceRunId);
+      const original = await stateOf(source);
+      const issue = (await issuesOf(source)).find((item) => item.id === job.issueId);
+      if (
+        !issue ||
+        original.configHash !== job.sourceHash ||
+        pending(original.status) ||
+        original.status === 'uncertain' ||
+        original.cleanup !== 'confirmed' ||
+        issue.severity === 'uncertain'
+      )
+        throw new TestError('REPLAY_UNCONFIRMED_SOURCE', '原异常或任务环境无法确认。');
+      const known = job.minimize ? await bestPath(source, issue.id) : undefined;
+      if (job.minimize && !known) throw new TestError('MONKEY_REPLAY_REQUIRED', '先确认原异常可以复现。');
+      const sourceTrace = original.replayAttempt
+        ? replayFile(original.replayAttempt)
+        : segmentTrace(issue.segment);
+      let path = known?.steps ?? (await confirmedTrace(source, sourceTrace, issue.firstStep, issue.segment));
+      const signature = issue.signature ?? issue.id;
+      const budget = job.minimize ? AbortSignal.any([signal, AbortSignal.timeout(15 * 60000)]) : signal;
+      const cleanAttempt = () =>
+        batch?.status === 'passed' && !uncertainReceipt(batch) && !cleanupUnknown() && !pendingMutation;
+      const replayPath = async (steps: Trace[], strict: boolean) => {
+        state.replay = await attempt(
+          plan.segments[0],
+          { steps, issue: signature, strict, kind: issue.kind },
+          budget,
+        );
+        if (!cleanAttempt()) {
+          state.replay = undefined;
+          return false;
+        }
+        if (state.replay !== 'reproduced') return false;
+        // Save the sequence that actually executed, including freshly resolved
+        // selectors and preconditions, not the proposed subsequence.
+        path = await confirmedTrace(dir, replayFile(attemptCount), state.steps);
+        return true;
+      };
+      const reproduced = await replayPath(path, true);
+      let bestEvidence = { batch, issues, graph, progress: { ...state } };
+      if (job.minimize && reproduced) {
+        let chunk = Math.ceil(path.length / 2);
+        reduce: while (chunk >= 1 && attemptCount < 30 && !budget.aborted) {
+          let reduced = false;
+          for (let offset = 0; offset < path.length && attemptCount < 30; offset += chunk) {
+            if (budget.aborted || (await control()) === 'cancel') break reduce;
+            const candidate = [...path.slice(0, offset), ...path.slice(offset + chunk)];
+            if (await replayPath(candidate, false)) {
+              bestEvidence = { batch, issues, graph, progress: { ...state } };
+              reduced = true;
+              break;
+            }
+            // A path mismatch is a valid negative trial. A failed batch, lost
+            // receipt or unknown cleanup is not: never dispatch another trial.
+            if (!cleanAttempt()) break reduce;
+          }
+          if (!reduced) chunk = Math.floor(chunk / 2);
+        }
+      }
+      const budgetExpiredCleanly =
+        !signal.aborted &&
+        budget.aborted &&
+        batch?.status === 'cancelled' &&
+        !pendingMutation &&
+        !uncertainReceipt(batch) &&
+        !cleanupUnknown();
+      if (
+        reproduced &&
+        (cleanAttempt() || budgetExpiredCleanly) &&
+        !signal.aborted &&
+        (await control()) !== 'cancel'
+      ) {
+        ({ batch, issues, graph } = bestEvidence);
+        const { networkReceipts, omittedNetworkReceipts } = state;
+        Object.assign(state, bestEvidence.progress, {
+          networkReceipts,
+          omittedNetworkReceipts,
+          shortestVerifiedSteps: path.length,
+        });
+        verified = { source, path: { runId, issueId: issue.id, steps: path } };
+      }
+    } else if (!grouped) {
+      await attempt(plan.segments[0]);
+    } else {
+      const queue: {
+        input: (typeof plan.segments)[number];
+        restart?: { limits: MonkeyConfig['limits']; seed: number };
+      }[] = plan.segments.map((input) => ({ input }));
+      state.segments = queue.map(({ input: { profile } }, i) => ({
+        number: i + 1,
+        mockSceneId: profile.mockSceneId,
+        steps: 0,
+        status: 'queued',
+      }));
+      await persist();
+      for (const [i, { input, restart }] of queue.entries()) {
+        await waitForLaunch(signal);
+        const row = state.segments[i];
+        state.segment = segment = row.number;
+        state.status = 'preparing';
+        state.currentState = undefined;
+        state.timeline = [];
+        state.remainingMs = undefined;
+        state.remainingSteps = undefined;
+        row.status = 'preparing';
+        issues = [];
+        graph = undefined;
+        batch = undefined;
+        await persist();
+        try {
+          await attempt(input, undefined, signal, restart);
+          const receipt = batch as DebugBatchReport | undefined;
+          row.status =
+            pendingMutation || uncertainReceipt(receipt) || cleanupUnknown()
+              ? 'uncertain'
+              : (receipt?.status ?? 'error');
+          row.cleanup = receipt?.cleanup;
+          row.report = receipt ? 'attempts/' + receipt.id + '/report.html' : undefined;
+          row.steps = state.steps - finishedSteps;
+          if (receipt) segmentBatches.push(receipt);
+        } catch (error) {
+          row.steps = state.steps - finishedSteps;
+          row.status =
+            attemptActive || outcome(error, '').uncertain
+              ? 'uncertain'
+              : signal.aborted
+                ? 'cancelled'
+                : 'error';
+          if (attemptActive) row.cleanup = 'unconfirmed';
+          throw error;
+        } finally {
+          if (graph) {
+            const observed: Graph = graph;
+            const nodeId = (id: string) => row.number + ':' + id;
+            for (const [id, node] of observed.nodes)
+              consolidated.nodes.set(nodeId(id), { ...node, id: nodeId(id), segment: row.number });
+            for (const [id, edge] of observed.edges)
+              consolidated.edges.set(nodeId(id), { ...edge, from: nodeId(edge.from), to: nodeId(edge.to) });
+            for (const identity of observed.elements) consolidated.elements.add(identity);
+            consolidated.truncated ||= observed.truncated;
+          }
+          segmentIssues.push(...issues);
+          graph = consolidated;
+          issues = [...segmentIssues];
+        }
+        finishedSteps = state.steps;
+        finishedElapsed = state.elapsedMs ?? 0;
+        finishedRecoveries = state.recoveries;
+        finishedRecoveryAttempts = state.recoveryAttempts ?? 0;
+        finishedBlocked = state.blockedCount ?? 0;
+        finishedTrends = state.trends ?? [];
+        finishedOmitted = state.omittedIssues;
+        finishedRepeated = state.repeated ?? 0;
+        if (row.status !== 'passed' || cleanupUnknown() || uncertainReceipt(batch) || pendingMutation) {
+          const receipt = batch as DebugBatchReport | undefined;
+          const crash =
+            receipt?.cases[0]?.run?.failure?.code === 'WEB_PAGE_CRASH' &&
+            receipt.cleanup === 'browser_confirmed' &&
+            !pendingMutation &&
+            !uncertainReceipt(receipt) &&
+            issues.some((issue) => issue.segment === row.number && issue.kind === 'WEB_PAGE_CRASH');
+          const remainingSteps =
+            profile.limits.maxSteps === undefined ? undefined : profile.limits.maxSteps - finishedSteps;
+          const fullDuration = profile.limits.durationSeconds ?? (profile.limits.maxSteps ? undefined : 1800);
+          const remainingDuration =
+            fullDuration === undefined ? undefined : Math.floor(fullDuration - finishedElapsed / 1000);
+          if (
+            !crash ||
+            i >= profile.crashRestarts ||
+            signal.aborted ||
+            (await control()) === 'cancel' ||
+            (remainingSteps !== undefined && remainingSteps <= 0) ||
+            (remainingDuration !== undefined && remainingDuration < 1)
+          )
+            break;
+          queue.push({
+            input,
+            restart: {
+              limits: { maxSteps: remainingSteps, durationSeconds: remainingDuration },
+              seed: (state.seed + i + 1) >>> 0,
+            },
+          });
+          state.segments.push({
+            number: row.number + 1,
+            mockSceneId: profile.mockSceneId,
+            steps: 0,
+            status: 'queued',
+            restartAfterCrash: true,
+          });
+          await persist();
+        }
+      }
+    }
+    // Launcher isolation can reject startup before a case/run receipt exists.
+    const code = batch?.cases[0]?.run?.failure?.code ?? batch?.failureCode;
+    if (
+      code &&
+      /mock|egress|isolation|fixture|channel_missing|web_asset|external_navigation|web_redirect|vm_disconnected/i.test(
+        code,
+      ) &&
+      !issues.some((issue) => issue.kind.toLowerCase() === code.toLowerCase() && issue.segment === segment)
+    ) {
+      const id = (await import('../../browser/monkey-isolation')).diagnosticHash(
+        'environment:' + (segment ?? '') + ':' + code,
+      );
+      issues.push({
+        id,
+        kind: code,
+        severity: 'environment',
+        state: state.currentState ?? '',
+        firstStep: segment ? (state.segments?.[segment - 1].steps ?? 0) : state.steps,
+        lastStep: segment ? (state.segments?.[segment - 1].steps ?? 0) : state.steps,
+        count: 1,
+        ...(segment ? { segment } : {}),
+      });
+    }
+    state.issues = issues.length;
+    const cancelled =
+      signal.aborted ||
+      code === 'CANCELLED' ||
+      batch?.status === 'cancelled' ||
+      (await control()) === 'cancel';
+    state.reason = runnerTimedOut()
+      ? 'MONKEY_RUNNER_TIMEOUT'
+      : (code ??
+        (cancelled ? 'CANCELLED' : batch?.status === 'passed' ? undefined : 'MONKEY_START_OR_RUN_FAILED'));
+    state.status =
+      pendingMutation || uncertainReceipt(batch) || cleanupUnknown()
+        ? 'uncertain'
+        : runnerTimedOut()
+          ? 'failed'
+          : cancelled
+            ? 'cancelled'
+            : code === 'EXPLORATION_BLOCKED'
+              ? 'blocked'
+              : batch?.status === 'passed'
+                ? 'completed'
+                : 'failed';
+  } catch (error) {
+    const result = outcome(error, 'MONKEY_RUN_FAILED');
+    state.reason = runnerTimedOut() ? 'MONKEY_RUNNER_TIMEOUT' : result.code;
+    state.status =
+      result.uncertain || pendingMutation || attemptActive || uncertainReceipt(batch) || cleanupUnknown()
+        ? 'uncertain'
+        : !runnerTimedOut() && (signal.aborted || result.code === 'CANCELLED')
+          ? 'cancelled'
+          : 'failed';
+  } finally {
+    clearTimeout(timer);
+    clearInterval(tick);
+    await polling;
+    if (monitorFailed && state.status !== 'uncertain' && !runnerTimedOut()) {
+      state.status = 'failed';
+      state.reason = outcome(cancel.signal.reason, 'MONKEY_MONITOR_FAILED').code;
+    }
+    for (const row of state.segments ?? []) if (row.status === 'queued') row.status = 'skipped';
+    // An unknown UI outcome forbids replay, but a confirmed teardown still
+    // releases the project lease. Never infer teardown from a previous trial.
+    state.cleanup = attemptActive || cleanupUnknown() ? 'unconfirmed' : 'confirmed';
+    if (state.cleanup === 'confirmed') await appLock.release();
+    const terminal = state.status;
+    state.status = 'finalizing';
+    await persist();
+    try {
+      if (graph) await save(join(dir, 'graph.json'), json(graphEvidence(graph, issues)));
+      await save(join(dir, 'issues.json'), json(issues));
+      state.status = terminal;
+      state.finishedAt = Date.now();
+      state.result = issues.length ? 'issues_found' : state.steps ? 'no_issues_observed' : undefined;
+      if (runAttempts.length) await save(join(dir, 'attempts.json'), json(runAttempts));
+      await report(dir, state, issues, batch, graph, segmentBatches);
+      state.report = 'report.html';
+      if (verified && terminal === 'completed' && state.cleanup === 'confirmed') {
+        const name = 'verified-' + verified.path.issueId + '.json';
+        const previous = await bestPath(verified.source, verified.path.issueId);
+        if (!previous || previous.steps.length > verified.path.steps.length)
+          await save(join(verified.source, name), json(verified.path));
+      }
+    } catch (error) {
+      if (terminal === 'completed') {
+        state.status = 'failed';
+        state.reason = 'MONKEY_REPORT_FAILED';
+      }
+      throw error;
+    } finally {
+      if (state.status === 'finalizing') state.status = terminal;
+      state.finishedAt ??= Date.now();
+      await persist();
+    }
+  }
+  return state;
+}
+
+async function report(
+  dir: string,
+  state: MonkeyState,
+  issues: Issue[],
+  batch?: DebugBatchReport,
+  graph?: Graph,
+  segmentBatches: DebugBatchReport[] = [],
+) {
+  const title = 'Monkey 探索';
+  const detail = issues
+    .map(
+      (item) =>
+        '<li><a href="issue-' +
+        item.id +
+        '.html">' +
+        escaped(item.kind) +
+        '</a> · ' +
+        item.count +
+        ' 次 · ' +
+        (item.segment ? '运行段 ' + item.segment + ' · ' : '') +
+        escaped(item.severity) +
+        ' · 第 ' +
+        item.firstStep +
+        ' 步</li>',
+    )
+    .join('');
+  const header =
+    '<header><p>Flutter Pilot · Monkey</p><h1>' +
+    title +
+    '</h1><p>' +
+    escaped(
+      [
+        state.runtime,
+        state.plan?.device,
+        state.mode,
+        state.plan?.mockSceneId,
+        state.status,
+        state.reason,
+        state.replay,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    ) +
+    '</p></header>';
+  const hotspots = [...(graph?.nodes.values() ?? [])].sort((a, b) => b.visits - a.visits).slice(0, 15);
+  const graphSummary = hotspots.length
+    ? '<h2>状态热点</h2><table><thead><tr><th>页面状态</th><th>页面分组</th><th>观察次数</th><th>未执行操作</th></tr></thead><tbody>' +
+      hotspots
+        .map(
+          (node) =>
+            '<tr><td><code>' +
+            escaped(node.id) +
+            '</code></td><td><code>' +
+            escaped(node.page ?? '—') +
+            '</code></td><td>' +
+            node.visits +
+            '</td><td>' +
+            (Object.keys(node.discovered).length - Object.keys(node.executed).length) +
+            '</td></tr>',
+        )
+        .join('') +
+      '</tbody></table>'
+    : '';
+  const paths = [...(graph?.edges.values() ?? [])]
+    .filter(({ from, to }) => from !== to)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 15);
+  const pathsSummary = paths.length
+    ? '<h2>高频跳转</h2><table><thead><tr><th>来源</th><th>操作</th><th>去向</th><th>次数</th></tr></thead><tbody>' +
+      paths
+        .map(
+          ({ from, to, tool, count }) =>
+            '<tr><td><code>' +
+            escaped(from) +
+            '</code></td><td>' +
+            escaped(tool ?? '-') +
+            '</td><td><code>' +
+            escaped(to) +
+            '</code></td><td>' +
+            count +
+            '</td></tr>',
+        )
+        .join('') +
+      '</tbody></table>'
+    : '';
+  const sampled = state.trends ?? [];
+  const trendCount = Math.min(sampled.length, 24);
+  const samples = Array.from(
+    { length: trendCount },
+    (_, index) => sampled[Math.floor((index * (sampled.length - 1)) / Math.max(1, trendCount - 1))],
+  );
+  const trendSummary = samples.length
+    ? '<details><summary>状态、网络和内存采样（' +
+      samples.length +
+      ' / ' +
+      sampled.length +
+      '）</summary>' +
+      '<table><thead><tr><th>探索秒数</th><th>累计状态</th><th>累计已观测请求</th><th>堆字节</th></tr></thead><tbody>' +
+      samples
+        .map(
+          (sample) =>
+            '<tr><td>' +
+            (sample.elapsedMs / 1000).toFixed(1) +
+            '</td><td>' +
+            sample.states +
+            '</td><td>' +
+            (sample.requests ?? '—') +
+            '</td><td>' +
+            (sample.heapBytes ?? '—') +
+            '</td></tr>',
+        )
+        .join('') +
+      '</tbody></table></details>'
+    : '';
+  const networkLinks = state.segments
+    ? state.segments
+        .filter(({ networkReceipts }) => networkReceipts)
+        .map(({ number }) => '<a href="' + segmentNetwork(number) + '">第 ' + number + ' 段脱敏网络凭证</a>')
+        .join('')
+    : state.networkReceipts && !state.sourceRunId
+      ? '<a href="network.jsonl">脱敏网络凭证</a>'
+      : '';
+  const segmentSummary = state.segments?.length
+    ? '<h2>Mock 运行段</h2><ol>' +
+      state.segments
+        .map(
+          (item) =>
+            '<li>' +
+            (item.restartAfterCrash ? '已确认崩溃后的新段 · ' : '') +
+            escaped(item.mockSceneId ?? '默认') +
+            ' · ' +
+            escaped(item.status) +
+            ' · ' +
+            item.steps +
+            ' 步' +
+            (item.report ? ' · <a href="' + escaped(item.report) + '">启动与清理</a>' : '') +
+            (item.steps ? ' · <a href="' + segmentTrace(item.number) + '">操作轨迹</a>' : '') +
+            '</li>',
+        )
+        .join('') +
+      '</ol>'
+    : '';
+  const links =
+    '<div class="row metrics"><span>步数 <b>' +
+    state.steps +
+    '</b></span><span>页面状态 <b>' +
+    state.states +
+    '</b></span><span>页面关系 <b>' +
+    state.edges +
+    '</b></span><span>恢复成功 <b>' +
+    state.recoveries +
+    (state.recoveryAttempts === undefined ? '' : ' / ' + state.recoveryAttempts) +
+    '</b></span><span>探索受阻 <b>' +
+    (state.blockedCount ?? '-') +
+    '</b></span><span>交互元素 <b>' +
+    (state.elements ?? '-') +
+    '</b></span><span>独立异常 <b>' +
+    state.issues +
+    '</b></span><span>操作覆盖 <b>' +
+    state.exercised +
+    ' / ' +
+    state.discovered +
+    '</b></span>' +
+    (state.omittedIssues ? '<span>省略异常事件 <b>' + state.omittedIssues + '</b></span>' : '') +
+    (state.elapsedMs === undefined
+      ? ''
+      : '<span>实际探索 <b>' + (state.elapsedMs / 1000).toFixed(1) + ' 秒</b></span>') +
+    (state.steps && state.repeated !== undefined
+      ? '<span>重复操作 <b>' + Math.round((state.repeated * 100) / state.steps) + '%</b></span>'
+      : '') +
+    (state.elapsedMs
+      ? '<span>新状态 / 分钟 <b>' + ((state.states * 60000) / state.elapsedMs).toFixed(1) + '</b></span>'
+      : '') +
+    '<span>清理 <b>' +
+    state.cleanup +
+    '</b></span>' +
+    (state.plan?.device ? '<span>设备 <b>' + escaped(state.plan.device) + '</b></span>' : '') +
+    (state.plan?.mockSceneId ? '<span>Mock <b>' + escaped(state.plan.mockSceneId) + '</b></span>' : '') +
+    (state.plan?.effective?.runnerTimeoutSeconds === undefined
+      ? ''
+      : '<span>运行器保护 <b>' + state.plan.effective.runnerTimeoutSeconds + ' 秒</b></span>') +
+    '<span>Seed <b>' +
+    state.seed +
+    '</b></span></div>' +
+    (detail ? '<h2>异常</h2><ul>' + detail + '</ul>' : '') +
+    segmentSummary +
+    graphSummary +
+    pathsSummary +
+    trendSummary +
+    '<nav class="row links"><a href="monkey.json">任务记录</a>' +
+    (state.steps && !state.sourceRunId && !state.segments ? '<a href="trace.jsonl">操作轨迹</a>' : '') +
+    networkLinks +
+    (state.omittedNetworkReceipts
+      ? '<span>未保存网络摘要：' + state.omittedNetworkReceipts + '</span>'
+      : '') +
+    (graph && state.states && state.reason !== 'RUNNER_HEARTBEAT_LOST'
+      ? '<a href="graph.json">页面状态图数据</a>'
+      : '') +
+    (state.shortestVerifiedSteps === undefined
+      ? ''
+      : '<span>最短已验证路径：' + state.shortestVerifiedSteps + ' 步</span>') +
+    (state.sourceRunId && batch ? '<a href="attempts.json">复现尝试</a>' : '') +
+    (state.replayAttempt && state.steps
+      ? '<a href="' + replayFile(state.replayAttempt) + '">复现轨迹</a>'
+      : '') +
+    (state.reason === 'RUNNER_HEARTBEAT_LOST'
+      ? '<span>运行已中断，只显示最后持久化的状态和证据。</span>'
+      : '') +
+    (state.truncated ? '<span>部分状态或控件未采集</span>' : '') +
+    (state.omittedIssues ? '<span>未保留的异常事件：' + state.omittedIssues + '</span>' : '') +
+    (batch ? '<a href="attempts/' + batch.id + '/report.html">启动与清理报告</a>' : '') +
+    '</nav>';
+  const batches = segmentBatches.length ? segmentBatches : batch ? [batch] : [];
+  const cases = batches.flatMap((receipt, segmentIndex) =>
+    receipt.cases
+      .filter((item) => item.run || item.status !== 'skipped')
+      .map((item, index) => {
+        const related = issues.filter((issue) => !state.segments || issue.segment === segmentIndex + 1);
+        return {
+          segment: state.segments ? segmentIndex + 1 : undefined,
+          item: {
+            ...item,
+            screenshotCount: related.filter((issue) => issue.screenshot).length,
+            status:
+              item.status === 'passed' &&
+              related.some((issue) => issue.severity === 'critical' || issue.severity === 'error')
+                ? ('failed' as const)
+                : item.status,
+          },
+          number: segmentIndex + index + 1,
+          fileNumber: index + 1,
+          directory: 'attempts/' + receipt.id + '/',
+          durationMs: item.run?.durationMs,
+        };
+      }),
+  );
+  if (issues.length) {
+    await mkdir(join(dir, 'issues'), { recursive: true, mode: 0o700 });
+  }
+  for (const issue of issues) {
+    const selected = cases.find(({ segment }) => segment === issue.segment);
+    const selectedIssue = selected && {
+      ...selected,
+      item: { ...selected.item, screenshotCount: issue.screenshot ? 1 : 0 },
+    };
+    await save(join(dir, 'issues', issue.id + '.json'), json(issue));
+    const supplementalHtml =
+      '<h3>检测证据</h3><p>' +
+      escaped([issue.kind, issue.summary, issue.source, issue.severity].filter(Boolean).join(' · ')) +
+      '</p>' +
+      (issue.frames?.length ? '<h4>调用栈摘要</h4><pre>' + escaped(issue.frames.join('\n')) + '</pre>' : '') +
+      '<details><summary>脱敏时间线与运行证据</summary><pre>' +
+      escaped(JSON.stringify(issue, null, 2)) +
+      '</pre></details>' +
+      (issue.screenshot
+        ? '<img alt="异常时截图" style="max-width:100%" src="' + escaped(issue.screenshot) + '">'
+        : '');
+    await save(
+      join(dir, 'issue-' + issue.id + '.html'),
+      renderReportPage({
+        title: escaped(issue.kind),
+        header,
+        links:
+          '<nav><a href="report.html">返回探索报告</a> · <a href="issues/' +
+          issue.id +
+          '.json">脱敏异常 JSON</a></nav>' +
+          (!selected ? '<section>' + supplementalHtml + '</section>' : ''),
+        cases: selectedIssue ? [{ ...selectedIssue, supplementalHtml }] : [],
+        focus: selectedIssue?.item,
+        web: state.runtime === 'web',
+      }),
+    );
+  }
+  await save(
+    join(dir, 'report.html'),
+    renderReportPage({
+      title,
+      header,
+      links,
+      cases,
+      web: state.runtime === 'web',
+      coldStarts: batches.reduce((total, item) => total + (item.coldStarts ?? 0), 0) || undefined,
+    }),
+  );
+}
+export async function getMonkeyRun(workspace: string, runId: string) {
+  const dir = await taskPath(workspace, runId);
+  const state = await stateOf(dir);
+  if (pending(state.status) && Date.now() - state.heartbeat > 45000) {
+    state.status = 'uncertain';
+    state.cleanup = 'unconfirmed';
+    state.reason = 'RUNNER_HEARTBEAT_LOST';
+    const pid = Number(await readFile(join(dir, 'owner'), 'utf8').catch(() => ''));
+    let live = Number.isSafeInteger(pid) && pid > 0;
+    if (live) {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        live = (error as NodeJS.ErrnoException).code !== 'ESRCH';
+      }
+    }
+    if (!live) {
+      state.finishedAt = Date.now();
+      await report(dir, state, await issuesOf(dir));
+      state.report = 'report.html';
+      await save(join(dir, attachedEntry), json(state));
+    }
+  }
+  return { ...state, report: state.report ? join(dir, state.report) : undefined };
+}
+export async function listMonkeyRuns(workspace: string) {
+  const dir = await reportRoot(workspace).catch(() => undefined);
+  if (!dir) return { runs: [] };
+  const entries = (await readdir(dir, { withFileTypes: true })).filter(
+    (item) => item.isDirectory() && runIdSchema.safeParse(item.name).success,
+  );
+  const runs = (
+    await Promise.all(entries.map((item) => stateOf(join(dir, item.name)).catch(() => undefined)))
+  )
+    .filter((item): item is MonkeyState => !!item)
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .slice(0, 100);
+  return { runs };
+}
+export async function controlMonkey(workspace: string, id: string, command: 'pause' | 'resume' | 'cancel') {
+  const dir = await taskPath(workspace, id);
+  const state = await getMonkeyRun(workspace, id);
+  if (!pending(state.status) || state.status === 'finalizing') return state;
+  if (command === 'cancel') await save(join(dir, 'cancel'), '');
+  else if (
+    (command === 'pause' && state.status === 'running') ||
+    (command === 'resume' && state.status !== 'stopping')
+  )
+    await save(join(dir, 'control'), command === 'pause' ? 'pause' : 'run');
+  return { ...state, requested: command };
+}
+export async function monkeyEvidence(
+  workspace: string,
+  id: string,
+  kind: 'issues' | 'graph',
+  offset = 0,
+  limit = 100,
+  summary = false,
+) {
+  const dir = await taskPath(workspace, id);
+  if (kind === 'issues') {
+    const all = await issuesOf(dir);
+    const page = all.slice(offset, offset + limit);
+    return {
+      total: all.length,
+      issues: summary
+        ? page.map(({ id, kind, severity, segment, firstStep, lastStep, count }) => ({
+            id,
+            kind,
+            severity,
+            segment,
+            firstStep,
+            lastStep,
+            count,
+          }))
+        : page,
+    };
+  }
+  const graph = await file<{ nodes: unknown[]; edges: unknown[]; truncated: boolean }>(
+    join(dir, 'graph.json'),
+    64 * 1024 * 1024,
+  ).catch(() =>
+    file<{ nodes: unknown[]; edges: unknown[]; truncated: boolean }>(join(dir, 'preview-graph.json')).catch(
+      () => ({ nodes: [], edges: [], truncated: false }),
+    ),
+  );
+  return {
+    totalNodes: graph.nodes.length,
+    totalEdges: graph.edges.length,
+    truncated: graph.truncated,
+    nodes: graph.nodes.slice(offset, offset + limit).map((node) => {
+      if (!summary) return node;
+      const { id, page, segment, visits } = node as {
+        id: string;
+        page?: string;
+        segment?: number;
+        visits: number;
+      };
+      return { id, page, segment, visits };
+    }),
+    edges: graph.edges.slice(offset, offset + limit),
+  };
+}
+
+export async function exportMonkeyCase(workspace: string, runId: string, issueId: string) {
+  const source = await taskPath(workspace, runId);
+  const verified = await bestPath(source, issueId);
+  if (!verified) throw new TestError('MONKEY_REPLAY_REQUIRED', '先确认异常可以复现。');
+  const issue = (await issuesOf(source)).find(({ id }) => id === issueId);
+  const original = await stateOf(source);
+  if (
+    !issue ||
+    pending(original.status) ||
+    original.status === 'uncertain' ||
+    original.cleanup !== 'confirmed'
+  )
+    throw new TestError('REPLAY_UNCONFIRMED_SOURCE', '原异常或任务环境无法确认。');
+  if (!verified.steps.length) return { ready: false, reason: '起点已触发异常，无法生成空操作。' };
+  const request = (await file<Job>(join(source, 'job.json'))).request;
+  const { segments, contractHash } = await preparePlan(workspace, request);
+  const { profile, frozen } = segments[request.mockSceneIds ? (issue?.segment ?? 1) - 1 : 0];
+  if (original.configHash !== contractHash)
+    throw new TestError('EDIT_CONFLICT', '当前 Scene 与已验证路径不一致。');
+  const missing = verified.steps.filter(
+    ({ action }) => !action.stable || !['tap', 'enter_text', 'clear_text', 'scroll'].includes(action.tool),
+  );
+  if (missing.length)
+    return {
+      ready: false,
+      steps: missing.map(({ step, action }) => ({ step, tool: action.tool })),
+      reason: '需要稳定选择器及可编译动作。',
+    };
+  const actionId = 'monkey-' + issueId;
+  const targets = Object.fromEntries(
+    verified.steps.flatMap(({ action }, index) =>
+      action.stable ? [[`target-${index + 1}`, action.stable]] : [],
+    ),
+  );
+  const steps: import('../../workflows/model').WorkflowStep[] = [
+    ...verified.steps.flatMap(({ action }, index): import('../../workflows/model').WorkflowStep[] => {
+      const id = 'step-' + (index + 1),
+        target = 'target-' + (index + 1);
+      if (action.tool === 'enter_text' || action.tool === 'clear_text')
+        return [
+          {
+            id,
+            target,
+            type: 'enter_text',
+            text: action.tool === 'clear_text' ? '' : inputValue(action.input!, profile)!,
+          },
+          ...(profile.runtime === 'flutter'
+            ? [{ id: 'hide-' + (index + 1), type: 'hide_keyboard' as const }]
+            : []),
+        ];
+      if (action.tool === 'scroll')
+        return [{ id, target, type: 'scroll', direction: action.direction, distance: 300 }];
+      return [{ id, target, type: 'tap' }];
+    }),
+  ];
+  if (steps.length > 500)
+    return { ready: false, reason: '路径超过单个 Scene action 的 500 步上限，先缩减。' };
+  const action = { id: actionId, name: 'Monkey 回归 ' + issueId, steps };
+  const draftScene = {
+    id: actionId,
+    name: action.name,
+    targets,
+    actions: [action],
+    httpRules: [],
+    wsRules: [],
+  };
+  compileSceneAction(
+    { ...frozen.snapshot, scenes: [...frozen.snapshot.scenes, draftScene] },
+    actionId,
+    actionId,
+    {},
+    profile.runtime === 'flutter' ? 'flutter' : 'auto',
+  );
+  const visual =
+    issue?.kind === 'SUSPECTED_BLANK' ? 'blank' : issue?.kind === 'SUSPECTED_LOADING' ? 'loading' : undefined;
+  const durationMs = visual === 'blank' ? profile.detectors.blankMs : profile.detectors.loadingMs;
+  if (issue.severity !== 'error' && (!visual || durationMs < 250 || durationMs > 120000)) {
+    const output = 'draft-' + issueId + '.json';
+    await save(join(source, output), json({ scene: draftScene, missingAssertion: issue?.kind }));
+    return {
+      ready: false,
+      file: join(source, output),
+      reason: '当前异常需要宿主业务断言，已导出可编译的 Scene 操作。',
+    };
+  }
+  const expect = visual
+    ? { noVisualStall: { kind: visual, durationMs } }
+    : { noRuntimeErrors: true as const };
+  const definition = {
+    id: actionId,
+    name: action.name,
+    sceneId: profile.mockSceneId,
+    ...(visual ? { timeoutMs: Math.min(300000, durationMs + 15000) } : {}),
+    setup: profile.setup ? [{ action: profile.setup }] : undefined,
+    steps: [
+      { id: 'verify-start', action: profile.verify },
+      { id: 'reproduce', action: { sceneId: actionId, actionId } },
+    ],
+    expect,
+  };
+  validateTestDocument({ version: 3, tests: [definition] });
+  const output = 'draft-' + issueId + '.json';
+  await save(join(source, output), json({ scene: draftScene, testVersion: 3, test: definition }));
+  return {
+    ready: true,
+    file: join(source, output),
+    assertion: visual ? 'noVisualStall' : 'noRuntimeErrors',
+  };
+}
+
+export async function monkeyReportResource(workspace: string, runId: string, resource: string) {
+  const dir = await taskPath(workspace, runId);
+  const primary =
+    /^(?:report\.html|monkey\.json|issues\.json|issues\/[a-f0-9]{24}\.json|graph\.json|(?:trace|network)(?:-segment-[2-8])?\.jsonl|replay-(?:network-)?(?:[1-9]|[12]\d|30)\.jsonl|attempts\.json|issue-[a-f0-9]{24}\.html)$/;
+  const attempt =
+    /^attempts\/[a-f0-9-]{36}\/(?:report\.html|batch\.json|[a-f0-9]{24}\.png|1(?:\.html|\.json|\.jsonl|\.evidence\.json|\.screen-\d{1,2}\.png))$/;
+  if (!primary.test(resource) && !attempt.test(resource))
+    throw new TestError('REPORT_PATH_INVALID', '无效的报告文件。');
+  const path = join(dir, resource);
+  if ((await realpath(path)) !== path) throw new TestError('REPORT_PATH_INVALID', '无效的报告文件。');
+  const stat = await lstat(path);
+  if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw new TestError('REPORT_LIMIT', '报告文件过大。');
+  const type = path.endsWith('.html')
+    ? 'text/html; charset=utf-8'
+    : path.endsWith('.png')
+      ? 'image/png'
+      : path.endsWith('.json')
+        ? 'application/json; charset=utf-8'
+        : 'text/plain; charset=utf-8';
+  return { data: await readFile(path), type };
+}
