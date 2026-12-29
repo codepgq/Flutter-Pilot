@@ -1,4 +1,9 @@
-import { monkeyIgnoreGuide, monkeyInstructions, monkeySettingsGuide } from '../testing/monkey/tools';
+import {
+  monkeyIgnoreGuide,
+  monkeyPlanningGuide,
+  monkeyInstructions,
+  monkeySettingsGuide,
+} from '../testing/monkey/tools';
 import {
   automationGuide,
   instantPositionGuide,
@@ -35,6 +40,8 @@ export const quickMonkeySteps = [
   '用户指定时长或步数时，传 durationSeconds 或 maxSteps。指定登录或模块时，从 list_scenes 和 list_scene_actions 按前提匹配真实的 setup 和对应的只读 verify，确认所需 Mock，说明后续探索范围取决于宿主暴露的页面。不要按名字猜选择器、Mock、账号或设备。',
   monkeySettingsGuide,
   monkeyIgnoreGuide,
+  monkeyPlanningGuide,
+  '「先扫描整个 App，再自动规划」用 planned 和 durationSeconds:1800。「交易 30 分钟、资产 15 分钟、其余自动」先确认真实入口，再用 planning.focus 的 targetSeconds:1800 和 900。「随机测试 20 分钟，避免死循环」用 mode:random、durationSeconds:1200。「内部优先，外跳最后」沿用所有模式的默认边界，补充已确认的 deferTargets。',
   '配置、Mock、入口或设备有多个可信选项且上下文无法判断时，只询问对应决策。Flutter 自启动需要 strict_mock 启动项和 Mock Scene，否则用 live。Web 复用已登记的静态路径。收到 WEB_STATIC_ASSETS_REQUIRED 时，从构建产物或本地服务查出实际静态路径，一次性传入 webAssets。没有 verify 时 Runner 在隔离启动后只读观察稳定且可操作的起点，失败即停。',
   '派发后保存 runId，通过 get_monkey_run 按原任务查到终态。默认自动打开统一 HTML。向用户总结 status、cleanup、analysis.findings、未覆盖范围与报告路径，必要时用 get_monkey_issues / get_monkey_graph 看实际证据。掉线或超时先查原 runId。仅分析时不运行，明确要求才复现。',
 ];
@@ -250,7 +257,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       '登录、填表、下单确认等固定操作需要加速时，读取 workflow：探索一次保存 Scene 操作，后续参数化执行，无需逐步模型判断。',
       '需要沉淀业务测试时，读取 workflow.testing。Flutter 流程回归用 mock_scene，真实链路用 real_api，登录接续见 workflow.testing.connectedFlutter。Test Case 复用 Scene 操作并关联 HTTP、WS 和 UI 证据。',
       '严格 Mock 的入口由补丁生成时，查看 workflow 的 isolatedHost。只读列举无需准备副本。',
-      'Flutter / Web 一句话探索使用 quick_run_monkey，只读检查用 plan_quick_monkey。在工作台顶部「Monkey 配置」维护 .flutter-pilot/monkey.json 和项目忽略名单 .flutter-pilot/monkey-ignore.json。单次请求使用 ignoreTargets。详见 overview.monkeyTesting 和 monkey_testing。',
+      'Flutter / Web 一句话探索使用 quick_run_monkey，只读检查用 plan_quick_monkey。在工作台顶部「Monkey 配置」维护 .flutter-pilot/monkey.json 和项目忽略名单 .flutter-pilot/monkey-ignore.json。默认 planned，按需传 planning.focus、deferTargets 或 ignoreTargets。运行计划见 get_monkey_run.explorationPlan。详见 overview.monkeyTesting 和 monkey_testing。',
       '工作台或侧栏一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites。工作台「选择业务套件」可跨批次勾选用例，部分选择保存在 quick-test.json 的 caseFilters，未分组仅支持单条调试。独立批次仍用 run_debug_suite 显式指定套件。',
       '需要通过MCP热重载源码、热重启应用以展示不同状态和UI时，读取 workflow 的 lifecycle；无需额外终端操作入口。',
     ],

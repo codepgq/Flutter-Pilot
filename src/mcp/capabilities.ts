@@ -21,6 +21,8 @@ export const capabilityRoutes = [
       '跑一下 Monkey 测试',
       '猴子测试',
       '智能探索',
+      '先扫描再规划测试',
+      '外跳留到最后',
       '随机操作',
       '跳过 Monkey 指定控件',
       '异常复现',
@@ -46,7 +48,7 @@ export const capabilityRoutes = [
     prompt: 'monkey_testing',
     topics: ['overview', 'workflow'],
     workflow:
-      '一句话运行使用 quick_run_monkey，自动发现配置并预检。仅检查使用 plan_quick_monkey。人工登录用 manualLogin，保留现场用 holdAfterRun。真实后端、真机或接入已运行的 App 用 live，业务操作由宿主管理，monkeyLive 可选。在工作台顶部「Monkey 配置」管理默认值、Profile 和接入限制（.flutter-pilot/monkey.json），或保存项目忽略名单至 .flutter-pilot/monkey-ignore.json，或用单次 ignoreTargets 按 Flutter ValueKey 或 Web test-id 跳过控件。按 list_sessions.monkeySessions 选择设备，用户确认后再接续原 runId。按 runId 跟进终态、清理、HTML 和异常分析。只读分析见 monkey_issue_analysis，复现或缩减见 monkey_replay。',
+      '一句话运行使用 quick_run_monkey，自动发现配置并预检。默认 planned，扫描计入预算。只读预算用 plan_quick_monkey，重点用 planning.focus，已知外跳用 deferTargets，运行中用 explorationPlan。人工登录用 manualLogin，保留现场用 holdAfterRun。真实后端、真机或接入已运行的 App 用 live，业务操作由宿主管理，monkeyLive 可选。在工作台顶部「Monkey 配置」管理默认值、Profile 和接入限制（.flutter-pilot/monkey.json），或保存项目忽略名单至 .flutter-pilot/monkey-ignore.json，或用单次 ignoreTargets 按 Flutter ValueKey 或 Web test-id 跳过控件。按 list_sessions.monkeySessions 选择设备，用户确认后再接续原 runId。按 runId 跟进终态、清理、HTML 和异常分析。只读分析见 monkey_issue_analysis，复现或缩减见 monkey_replay。',
   },
   {
     id: 'flutterRouter',

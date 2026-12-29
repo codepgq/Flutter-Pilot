@@ -70,7 +70,7 @@ const startHTML = () => {
         });
       </script>`;
   if (browserApp.startsWith('visibility'))
-    return `<!doctype html><link rel="icon" href="data:,"><p data-testid="submit">Verified fixture home</p>
+    return `<!doctype html><link rel="icon" href="data:,"><button data-testid="submit">Fixture home</button>
       <button data-testid="visibility-observed" hidden>Observed both visibility transitions</button>
       <script>
         let hidden = false, returned = false, blockedWorker = false;
@@ -150,6 +150,9 @@ const startHTML = () => {
         document.querySelector('#detail').hidden=screen!=='detail';
       }
     </script>`;
+  if (browserApp === 'deferred-external')
+    return `<!doctype html><button data-testid="submit">In-app action</button>
+      <a data-testid="external-link" href="http://127.0.0.1:${upstreamPort}/deferred-canary">External</a>`;
   const onClick =
     browserApp === 'ws-match'
       ? "let ws=new WebSocket('ws://'+location.host+'/socket');ws.onopen=()=>ws.send('fixture')"
@@ -265,6 +268,9 @@ await scenes.importPackage(
         targets: {
           submit: { source: 'web', testId: 'submit' },
           signIn: { source: 'web', testId: 'sign-in' },
+          ...(businessOnly
+            ? { details: { source: 'web', testId: 'details' }, home: { source: 'web', testId: 'home' } }
+            : {}),
           ...(ignoredOnly ? { nested: { source: 'web', role: 'button', name: 'Nested' } } : {}),
           ...(roleOnly
             ? { roleFixture: { source: 'web', role: 'button', name: 'Fixture critical action' } }
@@ -281,6 +287,23 @@ await scenes.importPackage(
             name: 'Open synthetic home',
             steps: [{ id: 'submit', type: 'tap', target: 'signIn' }],
           },
+          ...(businessOnly
+            ? [
+                {
+                  id: 'open-details',
+                  name: 'Open details',
+                  steps: [
+                    { id: 'before', type: 'wait_for_widget', target: 'details', state: 'actionable' },
+                    { id: 'open', type: 'tap', target: 'details' },
+                  ],
+                },
+                {
+                  id: 'verify-details',
+                  name: 'Verify details',
+                  steps: [{ id: 'after', type: 'wait_for_widget', target: 'home', state: 'visible' }],
+                },
+              ]
+            : []),
           ...(ignoredOnly
             ? [
                 {
@@ -391,17 +414,21 @@ const traceOf = async ({ runId }) =>
     .split('\n')
     .map(JSON.parse)
     .filter((step) => step.status === 'executed');
-async function verifyVisibilityTrace(state) {
+async function verifyVisibilityTrace(state, negative = false) {
   assert.equal(state.plan.effective.headless, false);
   assert.equal(state.plan.effective.webCycleVisibility, true);
   assert.ok(state.plan.actions.includes('cycle_page_visibility'));
   const rows = await traceOf(state);
   const cycle = rows.find(({ action }) => action.tool === 'cycle_page_visibility');
-  const marker = rows.find(
-    ({ action }) => action.tool === 'tap' && action.stable?.testId === 'visibility-observed',
+  assert.ok(
+    cycle && rows.some(({ step, action }) => step < cycle.step && action.stable?.testId === 'submit'),
+    JSON.stringify(rows),
   );
-  assert.ok(cycle && marker && cycle.step < marker.step, JSON.stringify(rows));
-  return marker.step;
+  assert.equal(state.explorationPlan.external.executed, negative ? 2 : 1);
+  assert.ok(cycle.after && cycle.after !== cycle.before, JSON.stringify(cycle));
+  if (negative) assert.equal(rows.at(-1).action.stable?.testId, 'visibility-observed');
+  else assert.equal(cycle.step, rows.at(-1).step);
+  return rows.at(-1).step;
 }
 async function waitUntil(runId, predicate, timeout = 20000) {
   const end = Date.now() + timeout;
@@ -448,6 +475,8 @@ async function verifyPausedTimeout() {
     '10000',
     '--runner-timeout',
     '5',
+    '--mode',
+    'stress',
     '--seed',
     '7',
   );
@@ -551,6 +580,29 @@ async function verifyReportPages(runs) {
     assert.equal(await readFile(indexPath, 'utf8'), noProfiles);
     console.log('Monkey run', runId, root, 'center-one-shot');
     runs.push({ ...direct, severity: 'passed' });
+    await centerPage.locator('#monkey-mode').selectOption('stress');
+    await centerPage.locator('#monkey-steps').fill('');
+    await centerPage.locator('#monkey-duration').fill('30');
+    const liveDispatch = centerPage.waitForResponse(
+      (response) => response.url().endsWith('/monkey/run') && response.request().method() === 'POST',
+    );
+    await centerPage.getByRole('button', { name: '开始探索' }).click();
+    const live = await liveDispatch;
+    assert.ok(live.ok(), await live.text());
+    const { runId: liveId } = await live.json();
+    try {
+      await centerPage.locator('#monkey-progress').filter({ hasText: 'running' }).waitFor({ timeout: 15000 });
+      await centerPage
+        .locator('#monkey-exploration-summary')
+        .filter({ hasText: /深度探索.*页面 1.*覆盖动作/ })
+        .waitFor({ timeout: 10000 });
+      await centerPage.locator('#monkey-exploration-modules tr').filter({ hasText: '自动探索' }).waitFor();
+      assert.equal((await api.getMonkeyRun(root, liveId)).status, 'running');
+      console.log('Monkey run', liveId, root, 'center-live-plan');
+    } finally {
+      await api.controlMonkey(root, liveId, 'cancel');
+      await waitUntil(liveId, ({ status }) => status === 'cancelled');
+    }
     for (const { runId, report, status, severity, empty, screenshotIssue, trends } of runs) {
       await centerPage.locator('#monkey-runs').selectOption(runId);
       await centerPage.locator('#monkey-progress').filter({ hasText: status }).waitFor();
@@ -565,6 +617,11 @@ async function verifyReportPages(runs) {
       assert.equal(page.url(), url + reportPath);
       assert.equal(await (await page.request.get(page.url())).text(), await readFile(report, 'utf8'));
       assert.match(await page.locator('header').innerText(), new RegExp(status));
+      if (!empty && !screenshotIssue && status === 'completed') {
+        await page.getByRole('heading', { name: '运行时探索计划', exact: true }).waitFor();
+        await page.getByText('本轮已发现范围内的动作覆盖率', { exact: false }).waitFor();
+        await page.getByRole('columnheader', { name: '未完成原因' }).waitFor();
+      }
       if (trends?.length) {
         const details = page.getByText('状态、网络和内存采样', { exact: false });
         await details.click();
@@ -784,7 +841,7 @@ try {
     const state = await waitUntil(requested.runId, (value) => !!value.finishedAt, 60000);
     assert.equal(state.status, 'completed', JSON.stringify(state));
     assert.equal(state.cleanup, 'confirmed');
-    assert.equal(state.steps, 5);
+    assert.ok(state.steps >= 2 && state.steps <= 5);
     assert.equal(state.seed, 77);
     assert.equal(state.plan.mockSceneId, 'ui');
     assert.equal(state.segments, undefined);
@@ -799,13 +856,14 @@ try {
       profileId: 'smoke',
       headless: false,
       webCycleVisibility: true,
-      maxSteps: 5,
+      deferTargets: { testIds: ['visibility-observed'] },
+      maxSteps: 100,
       seed: 77,
     });
     assert.equal(isolated.status, 'failed', JSON.stringify(isolated));
     assert.equal(isolated.cleanup, 'confirmed');
     assert.equal(isolated.reason, 'MISSING_MOCK');
-    const markerStep = await verifyVisibilityTrace(isolated);
+    const markerStep = await verifyVisibilityTrace(isolated, true);
     assert.equal(cli('status', '--run-id', isolated.runId).report, isolated.report);
     assert.ok(routes.length > loaded, 'Negative control did not load a fresh fixture');
     const findings = (await api.monkeyEvidence(root, isolated.runId, 'issues')).issues;
@@ -920,16 +978,52 @@ try {
     assert.match(await readFile(redirected.report, 'utf8'), /WEB_REDIRECT_UNSUPPORTED/);
   } else if (businessOnly) {
     browserApp = 'business';
-    for (const mode of ['random', 'smart', 'scenario', 'stress', 'hybrid']) {
+    for (const mode of ['random', 'smart', 'scenario', 'stress', 'hybrid', 'planned']) {
       const explored = await run({
         profileId: 'smoke',
         mode,
         maxSteps: mode === 'smart' ? 120 : 24,
         seed: 7,
         setup: { sceneId: 'ui', actionId: 'sign-in' },
+        ...(mode === 'planned'
+          ? {
+              planning: {
+                scanPercent: 0,
+                focus: [
+                  {
+                    name: '详情',
+                    entry: {
+                      action: { sceneId: 'ui', actionId: 'open-details' },
+                      verify: { sceneId: 'ui', actionId: 'verify-details' },
+                    },
+                    weight: 3,
+                  },
+                ],
+              },
+            }
+          : {}),
       });
-      assert.equal(explored.status, 'completed', JSON.stringify(explored));
+      assert.ok(
+        explored.status === 'completed' ||
+          (explored.status === 'blocked' &&
+            ['NO_REACHABLE_FRONTIER', 'LOOP_ESCAPE_EXHAUSTED'].includes(explored.reason)),
+        JSON.stringify(explored),
+      );
       assert.equal(explored.cleanup, 'confirmed');
+      assert.equal(explored.explorationPlan.end, explored.reason);
+      if (mode === 'planned') {
+        const journal = await traceOf(explored);
+        const focus = journal.filter(({ action }) => action.tool === 'scene_focus');
+        assert.equal(focus.length, 1);
+        assert.equal(focus[0].status, 'executed');
+        assert.equal(focus[0].action.reproducible, false);
+        assert(explored.explorationPlan.events.some(({ kind }) => kind === 'focus:entered'));
+        assert(
+          explored.explorationPlan.modules.some(
+            ({ name, pages, covered }) => name === '详情' && pages && covered,
+          ),
+        );
+      }
       if (mode === 'smart') {
         const rows = (await api.monkeyReportResource(root, explored.runId, 'trace.jsonl')).data
           .toString()
@@ -1037,7 +1131,7 @@ try {
     assert.deepEqual(upgrades, []);
   } else if (soak) {
     browserApp = 'soak';
-    const state = await run({ profileId: 'smoke', maxSteps: 10000, seed: 77 });
+    const state = await run({ profileId: 'smoke', mode: 'stress', maxSteps: 10000, seed: 77 });
     assert.equal(state.steps, 10000);
     console.log(
       'Monkey soak evidence:',
@@ -1112,6 +1206,8 @@ try {
             'smoke',
             '--duration',
             '30',
+            '--mode',
+            'stress',
             '--seed',
             '7',
           ],
@@ -1135,6 +1231,7 @@ try {
         profileId: 'smoke',
         maxSteps: 80,
         seed: 7,
+        mode: 'stress',
         crashRestarts: 1,
       });
       await waitUntil(crash.runId, (state) => state.status === 'running' && state.steps > 1);
@@ -1183,6 +1280,14 @@ try {
           (item) => item.kind === 'EXTERNAL_NAVIGATION',
         ),
       );
+      browserApp = 'deferred-external';
+      const deferred = await run({ profileId: 'smoke', mode: 'random', maxSteps: 60 });
+      const externalTrace = await traceOf(deferred);
+      assert(externalTrace.slice(0, -1).some(({ action }) => action.stable?.testId === 'submit'));
+      assert.equal(externalTrace.filter(({ action }) => action.stable?.testId === 'external-link').length, 1);
+      assert.equal(externalTrace.at(-1).action.stable?.testId, 'external-link');
+      assert.equal(deferred.explorationPlan.phase, 'external');
+      assert(!routes.includes('upstream:/deferred-canary'));
       browserApp = 'ws-match';
       const socket = await run({ profileId: 'smoke', maxSteps: 8, mockSceneId: 'ws-fixture' });
       assert.equal(socket.status, 'completed', JSON.stringify(socket));
@@ -1264,7 +1369,11 @@ try {
       );
       browserApp = 'controls';
       const controls = await run({ profileId: 'smoke', maxSteps: 60, seed: 77 });
-      assert.equal(controls.status, 'completed', JSON.stringify(controls));
+      assert.ok(
+        controls.status === 'completed' ||
+          (controls.status === 'blocked' && controls.reason === 'NO_REACHABLE_FRONTIER'),
+        JSON.stringify(controls),
+      );
       const executed = (await traceOf(controls)).map(({ action }) => action.tool);
       for (const tool of ['clear_text', 'press_key', 'drag'])
         assert.ok(executed.includes(tool), JSON.stringify(executed));
@@ -1303,22 +1412,30 @@ try {
         mockDelayMsByScene: { 'batch-delayed': 450 },
       });
       assert.equal(multi.status, 'completed', JSON.stringify(multi));
-      assert.equal(multi.steps, 16);
+      assert.equal(
+        multi.steps,
+        multi.segments.reduce((sum, segment) => sum + segment.steps, 0),
+      );
       assert.equal(multi.cleanup, 'confirmed');
       assert.deepEqual(
-        multi.segments.map(({ mockSceneId, steps, status, cleanup }) => [
-          mockSceneId,
-          steps,
-          status,
-          cleanup,
-        ]),
+        multi.segments.map(({ mockSceneId, status, cleanup }) => [mockSceneId, status, cleanup]),
         [
-          ['ui', 4, 'passed', 'browser_confirmed'],
-          ['batch-error', 4, 'passed', 'browser_confirmed'],
-          ['batch-empty', 4, 'passed', 'browser_confirmed'],
-          ['batch-delayed', 4, 'passed', 'browser_confirmed'],
+          ['ui', 'passed', 'browser_confirmed'],
+          ['batch-error', 'passed', 'browser_confirmed'],
+          ['batch-empty', 'passed', 'browser_confirmed'],
+          ['batch-delayed', 'passed', 'browser_confirmed'],
         ],
       );
+      for (const segment of multi.segments) {
+        assert(segment.steps >= 1 && segment.steps <= 4, JSON.stringify(segment));
+        assert.equal(segment.explorationPlan.pages, 1);
+        assert.equal(segment.explorationPlan.states, 1);
+        assert.equal(
+          Object.values(segment.explorationPlan.phases).reduce((sum, phase) => sum + phase.steps, 0),
+          segment.steps,
+        );
+        assert.equal(segment.explorationPlan.events[0].step, 0);
+      }
       const html = await readFile(multi.report, 'utf8');
       assert.match(html, /Mock 运行段/);
       assert.match(html, /trace-segment-2\.jsonl/);
@@ -1365,7 +1482,11 @@ try {
         console.log('Monkey real Chromium report navigation passed.');
       }
 
-      const disconnected = await api.startMonkey(host, { profileId: 'smoke', durationSeconds: 30 });
+      const disconnected = await api.startMonkey(host, {
+        profileId: 'smoke',
+        mode: 'stress',
+        durationSeconds: 30,
+      });
       await waitUntil(disconnected.runId, (state) => state.status === 'running' && state.steps > 1);
       await api.controlMonkey(root, disconnected.runId, 'pause');
       await waitUntil(disconnected.runId, (state) => state.status === 'paused');

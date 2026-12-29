@@ -4,6 +4,27 @@ Monkey 在独立进程里对可发现、可操作的控件执行真实输入。A
 
 **项目边界**：插件和 MCP 只提供能力与配置。App 连哪个环境、用什么账号、能否下单或删除数据，都由宿主项目决定和管理。Monkey 默认不按“下单”“删除”“转账”等名称过滤，这些操作会真实发生。需要跳过指定控件时，填写下方的忽略名单。接入已运行的 App 另外支持宿主配置 `monkeyLive`。
 
+## 规划式探索与应用边界
+
+未指定模式时使用 `planned`。保留显式 `random`、`smart`、`scenario`、`stress`、`hybrid`。随机模式在正常探索中均匀选择，确认低收益循环后优先寻找其他分支，获得新覆盖后恢复随机。压力模式保留同页有意重复。每次运行及每个 Mock 段独立建图。
+
+规划任务默认分配 10% 预探索、80% 深度探索和 10% 压力与边界测试。按时间或步数分配，双预算先到为止。已知外跳最多预留 2% 总预算，优先来自压力阶段。仅可在最终阶段执行当前仍可唯一定位的延后目标，每个目标最多一次。探索和预定压力目标完成后可提前结束。
+
+在工作台「Monkey 配置」或测试中心设置 `planning.scanPercent`、`planning.stressPercent`、`planning.focus`、`deferTargets`。一次性参数优先于 Profile 和项目默认值。规划字段逐项覆盖，重点列表整体替换。延后标识合并，重合时忽略名单优先。
+
+重点入口四选一。Flutter 使用 `entry.widgetKey`，支持字符串和整数。Web 使用 `entry.testId`。路由用 `entry.route` 匹配观测路径。Scene 使用 `entry.action` 和只读 `entry.verify`，可选 `entry.start`，或复用入口开头的正向只读等待作为起点。Scene 入口每个运行段尝试一次实际派发，不切换 Mock。选 `weight`（1–100）或 `targetSeconds`，仅步数任务用权重。目标时长超过深度探索预算时，预检返回配置错误。
+
+```bash
+npm run pilot-debug -- monkey run --project /path/to/host --mode planned --duration 1800
+npm run pilot-debug -- monkey plan --project /path/to/host --duration 3600 \
+  --focus '[{"name":"交易","entry":{"widgetKey":"trade_tab"},"targetSeconds":1800}]' \
+  --defer-targets '{"widgetKeys":["open_system_settings"]}'
+```
+
+`plan_quick_monkey` 和 `preflight_monkey` 返回静态预算与入口校验。独立 Runner 运行后写入 `explorationPlan`，测试中心和 `get_monkey_run` 展示当前阶段、模块、覆盖、脱困和调整。最终 HTML 提供阶段用时、模块覆盖、页面关系、趋势及事件记录。覆盖率以本轮已发现的状态与动作为分母。保留现有原始重复计数，同时区分必要导航、主动压力和低收益重复。旧任务仍可读取原有报告和证据。配置或页面与操作签名不匹配时，复现返回 `EDIT_CONFLICT`。
+
+正常结束原因包括 `COVERAGE_EXHAUSTED` 和 `BUDGET_EXHAUSTED`。存在未覆盖目标且无已验证路径时为 `NO_REACHABLE_FRONTIER`，脱困上限为 `LOOP_ESCAPE_EXHAUSTED`。Flutter 通过 VM 生命周期观测前台。已具备原生控制且能确认原进程时，最多尝试一次切回。无法确认前台时报告 `APP_FOREGROUND_LOST` 并停止。Web 继续使用浏览器隔离；延后规则不放开外网。Live 沿用已运行进程和现有控制权限。
+
 ## Monkey 一句话测试（One-Prompt Monkey）
 
 在已有测试启动项的宿主项目中，打开接入 Flutter Pilot MCP 的 Agent 并输入：
@@ -161,17 +182,17 @@ npm run pilot-debug -- monkey replay --project /path/to/web-host --run-id <runId
 
 CLI 用 `monkey --help` 查看子命令参数；`run` 和 `preflight` 可用 `--file` 读一次性 JSON，重复 `--mock-scene` 会替换其中的选场方式。冲突与不适用的参数直接报错。测试中心的一次性配置填写现有 Scene ID / Action ID，不写回项目；高级选项可调整策略权重、证据、Flutter 专用设备、设备生命周期开关，或 Web 静态资源和浏览器显示方式。项目运行类型取自已有测试启动项。
 
-仅指定步数不会自动加上 30 分钟预算；同时指定步数和时长时取先达到的预算。未指定时采用配置的预算，没有配置则默认探索 30 分钟；独立运行器默认有 4 小时保护上限，包含启动和暂停，可通过 `runnerTimeoutSeconds`（CLI `--runner-timeout`、测试中心高级选项，1–14400 秒）缩短。到达上限标记为 `MONKEY_RUNNER_TIMEOUT` 并清理，不算完成步数预算。模式为 `random`、`smart`、`scenario`、`stress`、`hybrid`（默认 60/25/15）。每次运行记录实际种子，但相同种子不会消除网络时序、动画或宿主状态差异。可配置合成输入、长度限制、允许的正常轮询路径与面向健康探测的阈值。不要在自定义输入中使用秘密。
+仅指定步数不会自动加上 30 分钟预算；同时指定步数和时长时取先达到的预算。未指定时采用配置的预算，没有配置则默认探索 30 分钟；独立运行器默认有 4 小时保护上限，包含启动和暂停，可通过 `runnerTimeoutSeconds`（CLI `--runner-timeout`、测试中心高级选项，1–14400 秒）缩短。到达上限标记为 `MONKEY_RUNNER_TIMEOUT` 并清理，不算完成步数预算。默认模式为 `planned`。显式 `hybrid` 使用默认权重 60/25/15。每次运行记录实际种子，但相同种子不会消除网络时序、动画或宿主状态差异。可配置合成输入、长度限制、允许的正常轮询路径与面向健康探测的阈值。不要在自定义输入中使用秘密。
 
 预检不运行起始 Scene，不等于环境实测通过。Flutter 预检只读检查模拟器、SDK 和所请求的私有 Appium；启动时另外确认夹具握手和进程归属。Web 预检只读核对独立 Runner 的浏览器安装凭证和本地启动配置；未准备时显示 `preparationRequired`，由显式派发的独立任务准备浏览器；启动时另行检查实际服务和隔离。Runner 自启动服务的就绪探测和 Web 静态资源仅直连回环，不使用系统代理或跟随重定向。就绪地址重定向时，在零步停止并记录环境异常。派发后使用 `get_monkey_run` 查询任务。暂停发生在步骤边界，不计入探索时长，但独立运行器保护上限仍计时；跨 Mock 暂停不会启动下一段。取消后仍需等待并核对清理结果。遇到漏 Mock、登录刷新循环、隔离失败或操作结果未确认时，先核对证据，不自动重试原操作。关闭派发客户端不会主动停止独立进程。
 
 ### 可选 Flutter 设备生命周期
 
-默认不使用 Appium。在已准备私有 Appium 的专用模拟器上，可开启 `flutterDeviceLifecycle: true`，也可在 CLI 加 `--device-lifecycle`，或在测试中心高级选项开启。使用 `stress`，或让 `hybrid` 分配压力操作。旋转要求设备和 Flutter 布局都达到目标方向，运行结束恢复原方向；短暂离开前台后只允许恢复原有的所属进程。Android 返回仅在能确认存在可返回的路由时尝试，不能确认新路由便停止；iOS 使用可见的 App 返回控件。原生系统弹窗不自动应答。Appium 未准备时可另行运行 `npm run pilot-debug -- prepare-permissions`，预检及探索本身不安装驱动。
+默认不使用 Appium。在已准备私有 Appium 的专用模拟器上，可开启 `flutterDeviceLifecycle: true`，也可在 CLI 加 `--device-lifecycle`，或在测试中心高级选项开启。旋转可用于压力探索，切后台仅在最终外跳阶段执行。旋转要求设备和 Flutter 布局都达到目标方向，运行结束恢复原方向；短暂离开前台后只允许恢复原有的所属进程。Android 返回仅在能确认存在可返回的路由时尝试，不能确认新路由便停止；iOS 使用可见的 App 返回控件。原生系统弹窗不自动应答。Appium 未准备时可另行运行 `npm run pilot-debug -- prepare-permissions`，预检及探索本身不安装驱动。
 
 ### 可选 Web 页面可见性
 
-设置 `webCycleVisibility: true` 和 `headless: false`，或 CLI 使用 `--headed --page-visibility`，也可通过测试中心高级选项开启。在显式压力或混合策略中使用同一隔离 Context 内的空白标签页：只有 Chromium 真实报告页面先隐藏再恢复可见才算执行成功；不把失焦当成隐藏，也不伪造事件。未确认的结果停止该路径，不自动重试。此模式仍使用一次性 Chromium Profile、阻断出网代理和 Scene 拦截，不触碰日常浏览器。
+设置 `webCycleVisibility: true` 和 `headless: false`，或 CLI 使用 `--headed --page-visibility`，也可通过测试中心高级选项开启。所有模式只在最终外跳阶段使用同一隔离 Context 内的空白标签页。只有 Chromium 真实报告页面先隐藏再恢复可见才算执行成功；不把失焦当成隐藏，也不伪造事件。未确认的结果停止该路径，不自动重试。此模式仍使用一次性 Chromium Profile、阻断出网代理和 Scene 拦截，不触碰日常浏览器。
 
 ## 多 Mock 和崩溃处理
 
@@ -189,4 +210,4 @@ Chromium 的单 Mock 任务可显式设置 `crashRestarts: 1`（最多 2）。�
 
 Flutter 示例可用 `--gestures` 检查可见手势处理回执；`--isolate-probe` 验证独立 Dart isolate 的回环探测（不证明任意 isolate 全局禁止出网）；`--native-probe --webview-probe` 测试示例中的原生及嵌入式 WebView 回环适配器与未声明路径拒绝，不证明任意 SDK 或第三方 WebView 均已隔离；`--channel-preflight-failure` 验证错误声明阻止启动。用 `--fault=overflow|dispose|blank|loading|loop|hang|expected|missing|exit|unhandled|ws-close|heap|network-volume` 单独运行相应的合成异常宿主（每次传其中一个值）。用 `--egress` 在本地监听端验证业务启动屏障，用 `--regression` 验证草稿在缺陷存在时失败、移除缺陷后通过。长测用 `npm run test:monkey:soak`，分别为 iOS、Android 指定专用设备；单独执行某端可给对应专项脚本传 `--soak`。
 
-Flutter：`--lifecycle` 在准备好私有 Appium 的模拟器上验证实际前后台、方向和 Android 返回，`--compare-modes` 比较固定宿主相同步数的随机和智能覆盖，同时跑五种模式并检查临时控件更换、遮挡、禁用；`--disconnect-vm` 在专用宿主中仅切断 Runner 的调试连接，检查分类及不重试。另用 `--multi` 走正常、预期失败、空数据及延迟 Mock；`--recover` 核对 Scene 恢复；`--reduce` 验证可减少真实操作的路径；`--fault=blank --visual-regression` 验证白屏草稿在缺陷/修复构建上的失败/通过。Chromium：`--owned-server` 验证 Runner 启停配置中的本地静态服务；`--headed` 实跑可见性事件、确认 Service Worker 未注册且未匹配请求未到达监听端；`--business` 运行五种模式、合成删除/退出/重复提交、临时控件替换和响应式视口；`--network-diagnostics` 核对本地 WS 异常关闭、重复导航和重定向拒绝；`--heap` 验证内存趋势告警；`--role-regression` 核对角色定位器唯一性并实跑导出的回归用例；`--report-ui` 在真实浏览器用一次性配置派发任务并打开各终态的最终报告。独立 Cursor 测试可运行 `npm run test:monkey:ide`，使用专属临时用户目录，验证关闭 IDE 后恢复同一任务，不安装或重载日常窗口。
+Flutter：`--lifecycle` 在准备好私有 Appium 的模拟器上验证实际前后台、方向和 Android 返回，`--compare-modes` 在固定宿主实跑六种模式并检查临时控件更换、遮挡和禁用；`--unexpected-background` 验证 Android 恢复原进程，加 `--without-native` 验证停止；`--disconnect-vm` 在专用宿主中仅切断 Runner 的调试连接，检查分类及不重试。另用 `--multi` 走正常、预期失败、空数据及延迟 Mock；`--recover` 核对 Scene 恢复；`--reduce` 验证可减少真实操作的路径；`--fault=blank --visual-regression` 验证白屏草稿在缺陷/修复构建上的失败/通过。Chromium：`--owned-server` 验证 Runner 启停配置中的本地静态服务；`--headed` 实跑可见性事件、确认 Service Worker 未注册且未匹配请求未到达监听端；`--business` 运行六种模式并核对合成删除/退出/重复提交、临时控件替换和响应式视口；`--network-diagnostics` 核对本地 WS 异常关闭、重复导航和重定向拒绝；`--heap` 验证内存趋势告警；`--role-regression` 核对角色定位器唯一性并实跑导出的回归用例；`--report-ui` 在真实浏览器用一次性配置派发任务并打开各终态的最终报告。独立 Cursor 测试可运行 `npm run test:monkey:ide`，使用专属临时用户目录，验证关闭 IDE 后恢复同一任务，不安装或重载日常窗口。

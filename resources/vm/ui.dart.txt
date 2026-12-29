@@ -589,6 +589,7 @@
       finally { timings['inputMs'] = (timings['inputMs'] ?? 0) + clock.elapsedMicroseconds / 1000; }
     }
     if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
+    if (tool == 'monkey_app_lifecycle') return {'ok': true, 'lifecycle': binding.lifecycleState?.name};
     final ignoredKeys = (args['ignoreWidgetKeys'] as List?)?.toSet() ?? <dynamic>{};
     final waitForTap = tool == 'tap' && args['waitForActionable'] == true;
     if (binding.rootElement == null && !waitForTap) return fail('APP_NOT_READY', 'Flutter 尚未挂载根 Widget。');
@@ -817,6 +818,12 @@
           }
         }
         String? region;
+        var navigation = ['BackButton', 'CloseButton', 'DrawerButton', 'EndDrawerButton'].contains(type);
+        if (monkey && !navigation) e.visitAncestorElements((parent) {
+          final parentType = parent.widget.runtimeType.toString();
+          navigation = const ['TabBar', 'NavigationBar', 'BottomNavigationBar', 'NavigationRail', 'NavigationDrawer'].contains(parentType);
+          return !navigation;
+        });
         if (monkey) e.visitAncestorElements((parent) {
           final type = parent.widget.runtimeType.toString();
           if (type.endsWith('Dialog') || type == 'BottomSheet') region = type;
@@ -834,6 +841,7 @@
           if (monkey && input) 'inputKind': w.keyboardType.toString(),
           if (input && w.obscureText == true) 'obscured': true,
           if (region != null) 'context': region,
+          if (monkey && navigation) 'navigation': true,
           if (checked != null) 'checked': checked,
           if (selected != null) 'selected': selected,
           if (args['detailed'] == true) 'bounds': info['bounds'],
@@ -848,7 +856,7 @@
           canGoBack = route != null && routeInfo['canGoBack'] == true;
         } catch (_) {}
       }
-      return {'ok':true,'source':'flutter','snapshotId':snapshotId,'total':total,'truncated':total > limit || all.length >= 10000,'elements':elements, if (route != null) 'route': route, if (monkey) 'canGoBack': canGoBack, if (monkey) 'loading': loading, if (monkey) 'blank': !loading && !content && elements.isEmpty};
+      return {'ok':true,'source':'flutter','snapshotId':snapshotId,'total':total,'truncated':total > limit || all.length >= 10000,'elements':elements, if (route != null) 'route': route, if (monkey) 'canGoBack': canGoBack, if (monkey) 'lifecycle': binding.lifecycleState?.name, if (monkey) 'loading': loading, if (monkey) 'blank': !loading && !content && elements.isEmpty};
     }
     if (tool == 'get_ui_snapshot' || tool == 'inspect_key_issues') {
       final all = tree();

@@ -2,9 +2,11 @@ import {
   adapt,
   httpReceipt,
   monkeyIgnoreArgs,
+  monkeySceneArgs,
   networkBuffer,
   networkMonitor,
   sceneRecovery,
+  focusScene,
   wsReceipt,
   type MonkeyRuntime,
 } from '../testing/monkey/runtime';
@@ -705,7 +707,7 @@ export class BrowserController extends EventEmitter {
           const monkey = this.options.monkey;
           return await this.worker.request(
             'ui',
-            { target: target(), tool, args: { ...args, ...(monkey && monkeyIgnoreArgs(monkey.config)) } },
+            { target: target(), tool, args: { ...args, ...(monkey && monkeySceneArgs(monkey.config)) } },
             signal,
           );
         } catch (error) {
@@ -857,6 +859,7 @@ export class BrowserController extends EventEmitter {
                   networkOmitted: receipts.omitted,
                   heap: (signal) => this.worker.request<number>('monkey.heap', { target: current }, signal),
                   recover: sceneRecovery(monkey.config, monkey.snapshot, execute),
+                  focus: focusScene(monkey.config, monkey.snapshot, execute),
                   capture:
                     secret || !monkey.screenshot
                       ? undefined

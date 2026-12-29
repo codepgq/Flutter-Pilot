@@ -23,6 +23,9 @@ import {
   networkBuffer,
   networkMonitor,
   sceneRecovery,
+  focusScene,
+  flutterBoundary,
+  guardScene,
 } from './runtime';
 import type { MonkeyRuntime } from './runtime';
 
@@ -306,14 +309,20 @@ export async function runLiveSession(options: LiveSessionOptions): Promise<Debug
       until.throwIfAborted();
       return execute(tool, args, until);
     };
+    const boundary = flutterBoundary(async (until) => {
+      if (!vm.connected || (await ui.probe()).isolateId !== isolate) return { ok: false };
+      return execute('monkey_app_lifecycle', {}, until);
+    });
+    const checkedScene = guardScene(checkedExecute, boundary);
     const start = config.setup ?? config.verify;
     if (start)
       await sceneRecovery(
         { ...config, reset: start, verify: config.setup && config.verify },
         options.snapshot,
-        checkedExecute,
+        checkedScene,
       )!(signal);
     const adapter = adapt(config, {
+      boundary,
       deviceId: options.device,
       healthCheck: (until) => ui.heartbeat(until),
       execute: checkedExecute,
@@ -331,7 +340,8 @@ export async function runLiveSession(options: LiveSessionOptions): Promise<Debug
         options.excluded(excluded);
         return observation;
       },
-      recover: sceneRecovery(config, options.snapshot, checkedExecute),
+      recover: sceneRecovery(config, options.snapshot, checkedScene),
+      focus: focusScene(config, options.snapshot, checkedScene),
       heap: async () =>
         (await vm.call<{ heapUsage?: number }>('getMemoryUsage', { isolateId: isolate })).heapUsage,
       capture: async (id, until) => {

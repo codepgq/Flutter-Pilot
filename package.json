@@ -222,6 +222,7 @@
     "test:monkey:web": "node scripts/monkey-web-smoke.mjs",
     "test:monkey:replay": "node scripts/monkey-web-smoke.mjs --replay",
     "test:monkey:e2e": "npm run test:monkey:web && npm run test:monkey:flutter",
+    "test:monkey:efficiency": "node scripts/monkey-efficiency.mjs",
     "test:monkey:soak": "node scripts/monkey-web-smoke.mjs --soak && node scripts/monkey-flutter-smoke.mjs --soak",
     "test:monkey:ide": "node scripts/monkey-ide-smoke.mjs"
   },

@@ -22,6 +22,7 @@
 
 Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务回归**。在 Cursor / VS Code 里可查看 HTTP 和 WebSocket、模拟业务状态、操作界面；测试用例保存后，也能在**没有 IDE、没有 Agent**的情况下从终端运行 Flutter 批次，按例切换夹具并生成报告。
 
+- [Monkey 规划式探索](docs/monkey.md#规划式探索与应用边界)默认预探索、按模块分配预算并留到最终阶段执行已知外跳。显式随机模式也会主动脱困。
 - [批次报告与失败排查](docs/testing.md#在批次报告中排查失败)：Flutter 和 Web 独立批次报告按用例展示执行时间线。失败时可查看失败步骤、断言和已记录的等待诊断，复制脱敏日志。支持按关键词、状态和耗时筛选，分项耗时用独立横条展示。
 - 首次在宿主项目编写用例，可从工作台「测试 → 单条调试 → 使用手册」打开 `.flutter-pilot/docs/README.md`，按[宿主项目使用手册](resources/testing/docs/README.md)配置场景、操作和断言。插件用随包版本直接覆盖同名手册和示例，并为生成文件添加 Git 忽略规则。可通过测试中心、CLI `save-test` 或 MCP `save_test` 保存单条用例。
 - 想调试 App 或做一条 Mock：[安装插件](#安装插件) → [连接 Flutter](#vm-快速上手无需修改-flutter-源码) → [创建场景](#mock-场景)。

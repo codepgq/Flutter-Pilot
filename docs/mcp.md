@@ -474,3 +474,5 @@ Flutter 依据挂载控件和中心命中测试，Web 扫描主文档可见 DOM�
 在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](monkey.md#忽略指定控件)。
 
 Flutter 需要人工登录时用 `manualLogin: true`，探索完成后等人关闭用 `holdAfterRun: true`。`list_sessions.monkeySessions` 可按设备选择原 runId；`existingOnly: true` 不启动新 App。仅在用户确认对应阶段后传 deviceId 和 phase 给 `resume_monkey_run`。需要真实人机验证、真机或接入已运行的 App 时用 `live: true`，默认等待登录，不限制业务操作。`monkeyLive` 可选，由宿主手动填写，见 [Monkey 指南](monkey.md)。
+
+Monkey 默认 `planned`。用 `plan_quick_monkey` 只读检查预算，用 `quick_run_monkey` 启动预探索和深度测试。定向测试可用 `planning.focus`，已知外跳用 `deferTargets`。运行时计划和覆盖经 `get_monkey_run.explorationPlan` 查阅。

@@ -276,13 +276,8 @@ export async function planQuickMonkey(
 ) {
   if (input?.existingOnly) return selectExisting(workspace, input, signal);
   const { proposal, preparation } = await discover(workspace, input, signal);
-  const { profile, definitionHash, environment, device, actions, isolation } = await preflightMonkey(
-    workspace,
-    proposal,
-    signal,
-    resources,
-    preparation,
-  );
+  const { profile, definitionHash, environment, device, actions, isolation, strategy } =
+    await preflightMonkey(workspace, proposal, signal, resources, preparation);
   return {
     definitionHash,
     environment,
@@ -295,6 +290,9 @@ export async function planQuickMonkey(
     runtime: profile.runtime,
     profileId: proposal.profileId,
     mode: profile.mode,
+    strategy,
+    planning: profile.planning,
+    deferTargets: profile.deferTargets,
     ignoreTargets: profile.ignoreTargets,
     mockSceneId: proposal.mockSceneId,
     mockSceneIds: proposal.mockSceneIds,

@@ -238,6 +238,54 @@ test('Monkey 配置页保存项目默认值、Profile 和接入限制，并提�
   });
 });
 
+test('Monkey 规划配置显示预算、互斥入口及延后名单，并传入预检', async ({ page }) => {
+  await page.goto('/');
+  await state(page, {
+    monkeySettings: { settings: { monkeyDefaults: { mode: 'random' } }, revision: 'initial', hasFile: true },
+  });
+  await page.getByRole('button', { name: 'Monkey 配置', exact: true }).click();
+  await page.getByRole('button', { name: '单次运行', exact: true }).click();
+  const run = page.getByRole('region', { name: '单次运行' });
+  await run.getByText('策略与证据', { exact: true }).click();
+  await expect(run.getByLabel('预探索比例（%）')).toHaveCount(0);
+  await run.getByLabel('探索模式').selectOption('planned');
+  await run.getByLabel('时长（秒）', { exact: true }).fill('120');
+  await run.getByLabel('预探索比例（%）').fill('20');
+  await run.getByLabel('压力测试比例（%）').fill('80');
+  await expect(run.getByRole('alert')).toContainText('小于 100%');
+  await expect(run.getByRole('button', { name: '检查配置' })).toBeDisabled();
+  await run.getByLabel('压力测试比例（%）').fill('10');
+  await expect(run.getByLabel('预算预览')).toContainText('深度探索 70% 84 秒');
+  await run.getByRole('button', { name: '添加 重点模块' }).click();
+  await run.getByLabel('模块名称').fill('订单');
+  await run.getByLabel('入口类型').selectOption('testId');
+  await run.getByLabel('Web test-id', { exact: true }).fill('orders');
+  await run.getByLabel('模块权重').fill('3');
+  await run.getByLabel('目标时长（秒）').fill('60');
+  await expect(run.getByLabel('模块权重')).toHaveValue('');
+  const deferred = run.getByRole('group', { name: '最终阶段执行的控件' });
+  await deferred.getByRole('button', { name: '添加 Web test-id' }).click();
+  await deferred.getByLabel('Web test-id 1').fill('external');
+  await expect(run.getByLabel('预算预览')).toContainText('最终外跳 1% 1.2 秒');
+  await run.getByRole('button', { name: '检查配置' }).click();
+  expect(await messages(page)).toContainEqual({
+    action: 'monkey.plan',
+    payload: {
+      quick: true,
+      request: {
+        mode: 'planned',
+        durationSeconds: 120,
+        planning: {
+          scanPercent: 20,
+          stressPercent: 10,
+          focus: [{ name: '订单', entry: { testId: 'orders' }, targetSeconds: 60 }],
+        },
+        deferTargets: { testIds: ['external'] },
+      },
+    },
+  });
+});
+
 test('项目绑定展示 UUID 并打开配置、规则和读取项目文件', async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 920 });
   await page.goto('/');

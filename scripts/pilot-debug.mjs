@@ -32,6 +32,10 @@ const { positionals, values } = parseArgs({
     offset: { type: 'string' },
     limit: { type: 'string' },
     mode: { type: 'string' },
+    'scan-percent': { type: 'string' },
+    'stress-percent': { type: 'string' },
+    focus: { type: 'string' },
+    'defer-targets': { type: 'string' },
     headless: { type: 'boolean' },
     headed: { type: 'boolean' },
     'device-lifecycle': { type: 'boolean' },
@@ -162,6 +166,7 @@ const monkeyUsage = `用法：pilot-debug monkey <命令> [--project DIR]
   quick | plan [--existing-only | --manual-login] [--hold-after-run] [--profile ID] [--mock-scene ID ...] [--steps N | --duration SEC] [--device ID] [--file JSON]
   preflight | run  [--profile ID] [--file JSON] [--runtime flutter|web] [--mode MODE]
                    [--mock-scene ID ...] [--duration SEC] [--steps N] [--seed N]
+                   [--scan-percent N] [--stress-percent N] [--focus JSON] [--defer-targets JSON]
                    [--runner-timeout SEC] [--device ID] [--device-lifecycle]
                    [--headed | --headless] [--page-visibility]
   quick | plan --live --device ID   接入已运行的 App；VM 地址通过环境变量 PILOT_VM_URI 传入
@@ -196,6 +201,10 @@ async function monkeyCommand(subcommand) {
           'mock-scene',
           'runtime',
           'mode',
+          'scan-percent',
+          'stress-percent',
+          'focus',
+          'defer-targets',
           'headed',
           'headless',
           'device-lifecycle',
@@ -255,10 +264,55 @@ async function monkeyCommand(subcommand) {
       seed: monkeyNumber('seed', 0, 0xffffffff),
     }))
       if (value !== undefined) request[key] = value;
+    const jsonOption = (name) => {
+      try {
+        return JSON.parse(values[name]);
+      } catch {
+        throw new MonkeyUsageError(`--${name} 必须是有效的 JSON。`);
+      }
+    };
+    const planning = {
+      scanPercent: monkeyNumber('scan-percent', 0, 99),
+      stressPercent: monkeyNumber('stress-percent', 0, 99),
+      focus: values.focus === undefined ? undefined : jsonOption('focus'),
+    };
+    for (const [key, value] of Object.entries(planning))
+      if (value !== undefined) request.planning = { ...request.planning, [key]: value };
+    if (values['defer-targets'] !== undefined) request.deferTargets = jsonOption('defer-targets');
     if (quick)
       return subcommand === 'plan'
         ? api().planQuickMonkey(workspace, request)
         : api().quickRunMonkey(monkeyHost(), request);
+    if (
+      !request.profileId &&
+      !request.verify &&
+      !request.start &&
+      request.runtime === undefined &&
+      Object.keys(request).every((key) =>
+        [
+          'live',
+          'manualLogin',
+          'holdAfterRun',
+          'mockSceneId',
+          'mockSceneIds',
+          'setup',
+          'deviceId',
+          'durationSeconds',
+          'maxSteps',
+          'seed',
+          'mode',
+          'planning',
+          'deferTargets',
+          'ignoreTargets',
+          'runnerTimeoutSeconds',
+          'webAssets',
+        ].includes(key),
+      )
+    ) {
+      return subcommand === 'preflight'
+        ? api().planQuickMonkey(workspace, request)
+        : api().quickRunMonkey(monkeyHost(), { ...request, openReport: false });
+    }
     return subcommand === 'preflight'
       ? api().preflightMonkey(workspace, request)
       : api().startMonkey(monkeyHost(), request);

@@ -130,6 +130,10 @@ export async function webElements(
         const state = (name: string) =>
           el.hasAttribute(name) ? el.getAttribute(name) === 'true' : undefined;
         const testId = el.getAttribute('data-testid');
+        const anchor = el.closest('a[href]');
+        const leavesApp =
+          anchor instanceof HTMLAnchorElement &&
+          (anchor.origin !== location.origin || !['http:', 'https:'].includes(anchor.protocol));
         elements.push({
           ref,
           selector: { source: 'web' as const, ref },
@@ -141,6 +145,11 @@ export async function webElements(
           inputKind: editable ? (el.getAttribute('type') ?? undefined) : undefined,
           context: el.closest('dialog,[role=dialog]') ? 'dialog' : undefined,
           focused,
+          leavesApp: monkey && leavesApp,
+          navigation:
+            monkey &&
+            (el.matches('a[href], [role=link], [role=tab]') ||
+              el.closest('nav, [role=navigation], [role=tablist]') !== null),
           checked:
             el instanceof HTMLInputElement && el.matches('[type=checkbox],[type=radio]')
               ? el.checked

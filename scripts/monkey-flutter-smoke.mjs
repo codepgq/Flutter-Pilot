@@ -48,6 +48,10 @@ const channels = [
 ];
 const gestures = process.argv.includes('--gestures');
 const lifecycle = process.argv.includes('--lifecycle');
+const unexpectedBackground = process.argv.includes('--unexpected-background');
+const verifyNativeRestore = unexpectedBackground && !process.argv.includes('--without-native');
+if (unexpectedBackground && !deviceId.startsWith('emulator-'))
+  throw new Error('The unexpected-background fixture requires the dedicated Android emulator.');
 const egress = process.argv.includes('--egress');
 await cp('examples/flutter', root, {
   recursive: true,
@@ -100,7 +104,8 @@ try {
         ...(business ? { MONKEY_CANARY_BUSINESS: 'true' } : {}),
         ...(reduction ? { MONKEY_CANARY_REDUCE: 'true' } : {}),
         ...(recovery ? { MONKEY_CANARY_RECOVER: 'true' } : {}),
-        ...(lifecycle ? { MONKEY_CANARY_LIFECYCLE: 'true' } : {}),
+        ...(lifecycle || unexpectedBackground ? { MONKEY_CANARY_LIFECYCLE: 'true' } : {}),
+        ...(unexpectedBackground ? { MONKEY_CANARY_UNEXPECTED_BACKGROUND: 'true' } : {}),
         ...(egress
           ? { MONKEY_CANARY_LOCAL_URL: 'http://' + localHost + ':' + localPort + '/monkey-egress' }
           : multi
@@ -118,8 +123,24 @@ try {
           id: 'smoke',
           name: 'Flutter Monkey fixture',
           runtime: 'flutter',
-          mode: gestures || lifecycle ? 'stress' : business ? 'scenario' : 'smart',
-          ...(lifecycle ? { flutterDeviceLifecycle: true } : {}),
+          mode:
+            unexpectedBackground || recovery
+              ? 'planned'
+              : gestures || lifecycle
+                ? 'stress'
+                : business
+                  ? 'scenario'
+                  : 'smart',
+          ...(recovery
+            ? {
+                planning: {
+                  scanPercent: 0,
+                  stressPercent: 0,
+                  focus: [{ name: 'Recovery branch', entry: { widgetKey: 'monkey.home' } }],
+                },
+              }
+            : {}),
+          ...(lifecycle || verifyNativeRestore ? { flutterDeviceLifecycle: true } : {}),
           flutterIsolation: 'verified_test_host',
           flutterChannels: {
             nativeSdk: native ? 'loopback_fixture' : 'disabled',
@@ -240,7 +261,13 @@ try {
               steps: [
                 { id: 'ready', type: 'wait_for_widget', target: 'restore', state: 'actionable' },
                 { id: 'restore', type: 'tap', target: 'restore' },
-                { id: 'restored', type: 'wait_for_widget', target: 'restored', state: 'visible' },
+                ...(recovery ? [{ id: 'confirm', type: 'tap', target: 'restore' }] : []),
+                {
+                  id: 'restored',
+                  type: 'wait_for_widget',
+                  target: 'restored',
+                  ...(recovery ? { state: 'text_equals', text: 'Reset observed' } : { state: 'visible' }),
+                },
               ],
             },
           ],
@@ -276,7 +303,7 @@ try {
           maxSteps: 5,
         }
       : mode === 'soak'
-        ? { durationSeconds: 1800 }
+        ? { mode: 'stress', durationSeconds: 1800 }
         : fault
           ? {
               durationSeconds: fault === 'heap' ? 65 : fault === 'network-volume' ? 20 : 4,
@@ -288,17 +315,19 @@ try {
               },
             }
           : {
-              maxSteps: lifecycle
-                ? 80
-                : gestures
-                  ? 280
-                  : business
-                    ? 200
-                    : recovery
-                      ? 90
-                      : mode === 'clean'
-                        ? 1000
-                        : 5,
+              maxSteps: unexpectedBackground
+                ? 2
+                : lifecycle
+                  ? 80
+                  : gestures
+                    ? 280
+                    : business
+                      ? 200
+                      : recovery
+                        ? 90
+                        : mode === 'clean'
+                          ? 1000
+                          : 5,
             }),
   };
   const runRegression = async (draft, expectedCode) => {
@@ -400,22 +429,26 @@ try {
   }
   let pausedSteps;
   const original = disconnect
-    ? await run({ ...request, durationSeconds: 60, maxSteps: undefined }, undefined, async (runId) => {
-        const wait = async (test) => {
-          const until = Date.now() + 180000;
-          while (Date.now() < until) {
-            const state = await api.getMonkeyRun(root, runId);
-            if (test(state)) return state;
-            assert.ok(!state.finishedAt, JSON.stringify(state));
-            await new Promise((resolve) => setTimeout(resolve, 200));
-          }
-          throw Error('Dedicated VM transport did not reach the expected state');
-        };
-        await wait(({ status, steps }) => status === 'running' && steps >= 1);
-        await api.controlMonkey(root, runId, 'pause');
-        pausedSteps = (await wait(({ status }) => status === 'paused')).steps;
-        await writeFile(join(root, 'disconnect-vm'), '', { flag: 'wx' });
-      })
+    ? await run(
+        { ...request, mode: 'stress', durationSeconds: 60, maxSteps: undefined },
+        undefined,
+        async (runId) => {
+          const wait = async (test) => {
+            const until = Date.now() + 180000;
+            while (Date.now() < until) {
+              const state = await api.getMonkeyRun(root, runId);
+              if (test(state)) return state;
+              assert.ok(!state.finishedAt, JSON.stringify(state));
+              await new Promise((resolve) => setTimeout(resolve, 200));
+            }
+            throw Error('Dedicated VM transport did not reach the expected state');
+          };
+          await wait(({ status, steps }) => status === 'running' && steps >= 1);
+          await api.controlMonkey(root, runId, 'pause');
+          pausedSteps = (await wait(({ status }) => status === 'paused')).steps;
+          await writeFile(join(root, 'disconnect-vm'), '', { flag: 'wx' });
+        },
+      )
     : await run(
         quick?.input ?? request,
         undefined,
@@ -664,7 +697,21 @@ try {
     assert.equal(unexpected, 0);
     assert.ok((await readFile(original.report, 'utf8')).includes('EGRESS_BLOCKED'));
   } else {
-    assert.equal(original.status, 'completed', JSON.stringify(original));
+    const verifyBusinessEnd = async (state) => {
+      if (state.status === 'completed') return;
+      // Replaced controls and a confirmed delete can leave historical states that the fixture cannot re-enter.
+      assert.equal(state.status, 'blocked', JSON.stringify(state));
+      assert.equal(state.reason, 'NO_REACHABLE_FRONTIER');
+      assert.ok(state.explorationPlan.frontier > 0);
+      const { issues } = await api.monkeyEvidence(root, state.runId, 'issues');
+      assert.deepEqual(
+        issues.map(({ kind }) => kind),
+        ['NO_REACHABLE_FRONTIER'],
+      );
+    };
+    if (business) await verifyBusinessEnd(original);
+    else if (!unexpectedBackground || verifyNativeRestore)
+      assert.equal(original.status, 'completed', JSON.stringify(original));
     assert.equal(original.cleanup, 'confirmed');
     assert.ok(original.steps > 0);
     if (mode === 'soak') {
@@ -697,17 +744,19 @@ try {
         ),
         'A disabled or obscured control was executed',
       );
-      assert.match(await readFile(original.report, 'utf8'), /高频跳转/);
+      assert.match(await readFile(original.report, 'utf8'), /页面与模块关系/);
       if (compare) {
         const results = {};
-        for (const mode of ['random', 'smart', 'stress', 'hybrid']) {
+        for (const mode of ['random', 'smart', 'stress', 'hybrid', 'planned']) {
           const explored = await run({ ...request, mode, maxSteps: 80 });
-          assert.equal(explored.status, 'completed', JSON.stringify(explored));
+          await verifyBusinessEnd(explored);
           assert.equal(explored.cleanup, 'confirmed');
-          assert.equal(explored.steps, 80);
+          assert.ok(explored.steps > 0 && explored.steps <= 80);
           assert.ok(explored.states >= 2);
           results[mode] = {
             runId: explored.runId,
+            status: explored.status,
+            reason: explored.reason,
             states: explored.states,
             discovered: explored.discovered,
             exercised: explored.exercised,
@@ -722,6 +771,22 @@ try {
       assert.ok(original.recoveries >= 1, JSON.stringify(original));
       assert.equal(original.recoveryAttempts, original.recoveries);
       assert.ok(trace.some((row) => row.action.tool === 'scene_reset' && row.after));
+      const reset = trace.findIndex(({ action }) => action.tool === 'scene_reset');
+      assert.ok(trace.slice(reset + 1).some(({ action }) => action.stable?.key === 'monkey.recovery-marker'));
+    } else if (unexpectedBackground) {
+      const trace = await traceOf(original);
+      assert.equal(trace.filter(({ action }) => action.stable?.key === 'monkey.home').length, 1);
+      assert.equal(trace[0].reproducible, false);
+      assert.equal(original.explorationPlan.external.confirmed, 1);
+      assert.equal(original.explorationPlan.external.recovered, Number(verifyNativeRestore));
+      if (verifyNativeRestore) {
+        assert.equal(original.status, 'completed');
+        assert.equal(trace[0].code, 'APP_FOREGROUND_RECOVERED');
+        assert.equal(trace[1].action.stable?.key, 'monkey.device-resumed');
+      } else {
+        assert.equal(original.reason, 'APP_FOREGROUND_LOST');
+        assert.equal(original.steps, 1);
+      }
     } else if (lifecycle) {
       const trace = await traceOf(original);
       for (const tool of [
@@ -736,11 +801,10 @@ try {
           ),
           'Missing confirmed native action: ' + tool,
         );
-      for (const marker of ['monkey.device-resumed', 'monkey.device-landscape'])
-        assert.ok(
-          trace.some(({ action }) => action.stable?.key === marker),
-          'Missing Flutter lifecycle or orientation receipt: ' + marker,
-        );
+      const resumed = trace.filter(({ action }) => action.tool === 'cycle_background');
+      assert.equal(resumed.length, 1);
+      assert.equal(resumed[0].step, trace.at(-1).step);
+      assert.equal(original.explorationPlan.external.executed, 1);
       assert.ok(!trace.some(({ action }) => action.tool === 'back' && action.identity !== 'device-back'));
       const graph = await api.monkeyEvidence(root, original.runId, 'graph');
       assert.ok(graph.nodes.every(({ page }) => /^[a-f0-9]{24}$/.test(page)));

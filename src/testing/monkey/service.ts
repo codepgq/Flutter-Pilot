@@ -36,6 +36,7 @@ import { normalizeVmUrl } from '../../vm/client';
 import { runLiveSession } from './live';
 import { readMonkeyIgnoreTargets } from './ignore-file';
 import { actionsFor } from './runtime';
+import { explorationBudget } from './budget';
 import {
   defaultRunnerTimeoutSeconds,
   issueIdSchema,
@@ -44,6 +45,9 @@ import {
   monkeyRequest,
   runIdSchema,
   type Issue,
+  type ExplorationPlan,
+  type GraphNode,
+  type GraphEdge,
   type MonkeyConfig,
   type MonkeyRequest,
   type MonkeyState,
@@ -96,7 +100,14 @@ const issuesOf = (dir: string) =>
 
 export async function listMonkeyProfiles(workspace: string) {
   const { config } = await readDebugProject(workspace, undefined, undefined, { monkey: true });
-  return { runtime: config.runtime === 'web' ? 'web' : 'flutter', profiles: config.monkeyProfiles };
+  return {
+    runtime: config.runtime === 'web' ? 'web' : 'flutter',
+    defaults: config.monkeyDefaults,
+    profiles: config.monkeyProfiles.map((profile) => ({
+      ...profile,
+      mode: profile.mode ?? config.monkeyDefaults?.mode ?? 'planned',
+    })),
+  };
 }
 
 export async function readMonkeyProject(workspace: string) {
@@ -138,7 +149,7 @@ async function prepare(
   const mode = config.runtime === 'web' && !live ? 'web' : 'flutter';
   if (!input.verify && !input.start && !selected)
     throw new TestError('MONKEY_VERIFY_REQUIRED', '请指定起点验证动作，或使用一句话探索。');
-  const profile = resolveMonkeyProfile(mode, input, selected);
+  const profile = resolveMonkeyProfile(mode, input, selected, config.monkeyDefaults);
   const ignoreTargets = combineMonkeyIgnoreTargets(config.monkeyIgnoreTargets, profile.ignoreTargets);
   if (ignoreTargets) profile.ignoreTargets = ignoreTargets;
   if (profile.runtime !== mode || (selected && selected.runtime !== mode))
@@ -250,8 +261,25 @@ async function prepare(
     },
   };
   const { cases } = debugSelection(prepared.config, tests, { suite: suiteId });
-  const frozen = await freezeDebugDefinition(prepared, cases, profile.reset ? [profile.reset.sceneId] : []);
-  for (const ref of [profile.setup, profile.verify, profile.reset]) {
+  const focus = profile.mode === 'planned' ? (profile.planning?.focus ?? []) : [];
+  const focusedActions = focus.flatMap(({ entry }) => ('action' in entry ? [entry] : []));
+  for (const { entry } of focus) {
+    if (('testId' in entry && mode !== 'web') || ('widgetKey' in entry && mode !== 'flutter'))
+      throw new TestError('MONKEY_FOCUS_WRONG_RUNTIME', '重点入口标识与 Monkey 平台不匹配。');
+  }
+  const references = focusedActions
+    .flatMap(({ action, start, verify }) => [action, start, verify])
+    .filter(Boolean);
+  const frozen = await freezeDebugDefinition(prepared, cases, [
+    ...new Set(
+      [profile.reset?.sceneId, ...references.map((ref) => ref?.sceneId)].filter((id): id is string => !!id),
+    ),
+  ]);
+  const readOnly = new Set([
+    profile.verify,
+    ...focusedActions.flatMap(({ start, verify }) => [start, verify]),
+  ]);
+  for (const ref of [profile.setup, profile.verify, profile.reset, ...references]) {
     if (!ref) continue;
     const compiled = compileSceneAction(
       frozen.snapshot,
@@ -260,9 +288,9 @@ async function prepare(
       {},
       mode === 'flutter' ? 'flutter' : 'auto',
     );
-    if (ref === profile.verify && compiled.steps.some((step) => step.tool !== 'wait_for_widget'))
+    if (readOnly.has(ref) && compiled.steps.some((step) => step.tool !== 'wait_for_widget'))
       throw new TestError('MONKEY_VERIFY_NOT_READONLY', '起点验证仅允许 wait_for_widget。');
-    if (ref === profile.verify && !compiled.steps.some((step) => step.args.state !== 'absent'))
+    if (readOnly.has(ref) && !compiled.steps.some((step) => step.args.state !== 'absent'))
       throw new TestError('MONKEY_VERIFY_REQUIRED', '起点验证至少需要一个实际存在的 UI 标识。');
     if (
       mode === 'flutter' &&
@@ -275,6 +303,22 @@ async function prepare(
       throw new TestError('MONKEY_UNSUPPORTED_ACTION', 'Flutter Monkey 仅支持显式 Flutter 选择器。');
     if (mode === 'web' && compiled.steps.some((step) => !validateWebAction(step.tool, step.args)))
       throw new TestError('MONKEY_UNSUPPORTED_ACTION', '指定场景包含 Web 不支持的操作。');
+  }
+  for (const { action, start } of focusedActions) {
+    const { steps } = compileSceneAction(
+      frozen.snapshot,
+      action.sceneId,
+      action.actionId,
+      {},
+      mode === 'flutter' ? 'flutter' : 'auto',
+    );
+    const firstInput = steps.findIndex(({ tool }) => tool !== 'wait_for_widget');
+    if (firstInput === -1) throw new TestError('MONKEY_FOCUS_NO_ACTION', '重点入口需要至少一个可执行动作。');
+    if (!start && !steps.slice(0, firstInput).some(({ args }) => args.state !== 'absent'))
+      throw new TestError(
+        'MONKEY_FOCUS_START_REQUIRED',
+        '重点入口需要起点验证动作或首个输入前的可见控件检查。',
+      );
   }
   if (mode === 'web') {
     const scene = frozen.snapshot.scenes.find((item) => item.id === profile.mockSceneId);
@@ -298,7 +342,7 @@ async function prepare(
   // Bump this when observable page, action or detector signatures change.
   const contract = createHash('sha256').update(
     json({
-      traceContract: 3,
+      traceContract: 4,
       definition: frozen.configHash,
       profile,
       device,
@@ -362,6 +406,20 @@ async function preparePlan(
   return { segments, contractHash };
 }
 
+function staticExploration(profile: MonkeyConfig, device?: string) {
+  const deferred =
+    (profile.deferTargets?.widgetKeys?.length ?? 0) +
+    (profile.deferTargets?.testIds?.length ?? 0) +
+    actionsFor(profile, device).filter(
+      (tool) => tool === 'cycle_background' || tool === 'cycle_page_visibility',
+    ).length;
+  return {
+    mode: profile.mode,
+    budget: explorationBudget(profile, deferred),
+    focus: profile.planning?.focus ?? [],
+  };
+}
+
 export async function preflightMonkey(
   workspace: string,
   request: MonkeyRequest,
@@ -406,6 +464,7 @@ export async function preflightMonkey(
     device,
     environment,
     actions: actionsFor(profile, device),
+    strategy: staticExploration(profile, device),
     isolation: 'verification_required_at_startup',
   };
 }
@@ -537,6 +596,11 @@ export async function startMonkey(
         manualLogin: profile.manualLogin,
         holdAfterRun: profile.holdAfterRun,
         strategy: profile.strategy,
+        planning: profile.planning,
+        deferredTargetCount:
+          profile.runtime === 'flutter'
+            ? profile.deferTargets?.widgetKeys?.length
+            : profile.deferTargets?.testIds?.length,
         detectors: profile.detectors,
         evidence: { ...profile.evidence, trace: true },
         setup: profile.setup,
@@ -655,6 +719,10 @@ function replayFile(attempt: number, network = false) {
 const segmentNetwork = (number?: number) =>
   number && number > 1 ? 'network-segment-' + number + '.jsonl' : 'network.jsonl';
 
+function uncoveredActions(node: GraphNode) {
+  return Object.keys(node.discovered ?? {}).filter((id) => !node.executed?.[id]);
+}
+
 function graphEvidence(graph: Graph, findings: Issue[]) {
   const byState = new Map<string, string[]>();
   for (const issue of findings) {
@@ -674,6 +742,7 @@ function graphEvidence(graph: Graph, findings: Issue[]) {
   return {
     nodes: [...graph.nodes.values()].map((node) => ({
       ...node,
+      uncoveredActions: uncoveredActions(node),
       ...(byState.has(node.id) ? { issues: byState.get(node.id) } : {}),
     })),
     edges: [...graph.edges.values()],
@@ -710,7 +779,14 @@ async function confirmedTrace(source: string, name: string, last: number, segmen
         json(dispatch.action) !== json(entry.action)
       )
         throw invalid();
-      if (entry.status === 'executed') executed.push(entry);
+      if (entry.status === 'executed') {
+        if (entry.action.reproducible === false || entry.reproducible === false)
+          throw new TestError(
+            'MONKEY_TRACE_NOT_REPRODUCIBLE',
+            '异常路径包含本轮无法可靠复现的重点入口或外跳动作。',
+          );
+        executed.push(entry);
+      }
       if (step === last) return executed;
       step++;
       dispatch = undefined;
@@ -896,6 +972,7 @@ export async function runMonkeyWorker(
         state.steps = state.states = state.edges = state.issues = state.discovered = state.exercised = 0;
         state.timeline = [];
         state.currentState = undefined;
+        state.explorationPlan = undefined;
         await persist();
       }
       const attemptId = randomUUID();
@@ -1073,6 +1150,7 @@ export async function runMonkeyWorker(
                     timeline: progress.timeline,
                     elapsedMs: finishedElapsed + progress.elapsedMs,
                     repeated: finishedRepeated + progress.repeated,
+                    explorationPlan: progress.explorationPlan,
                     trends: trends.length > 180 ? [trends[0], ...trends.slice(-179)] : trends,
                     ...(segment
                       ? { timeline: progress.timeline.map((entry) => ({ ...entry, segment })) }
@@ -1250,6 +1328,7 @@ export async function runMonkeyWorker(
         state.segment = segment = row.number;
         state.status = 'preparing';
         state.currentState = undefined;
+        state.explorationPlan = undefined;
         state.timeline = [];
         state.remainingMs = undefined;
         state.remainingSteps = undefined;
@@ -1268,6 +1347,7 @@ export async function runMonkeyWorker(
           row.cleanup = receipt?.cleanup;
           row.report = receipt ? 'attempts/' + receipt.id + '/report.html' : undefined;
           row.steps = state.steps - finishedSteps;
+          row.explorationPlan = state.explorationPlan;
           if (receipt) segmentBatches.push(receipt);
         } catch (error) {
           row.steps = state.steps - finishedSteps;
@@ -1280,6 +1360,7 @@ export async function runMonkeyWorker(
           if (attemptActive) row.cleanup = 'unconfirmed';
           throw error;
         } finally {
+          row.explorationPlan = state.explorationPlan;
           if (graph) {
             const observed: Graph = graph;
             const nodeId = (id: string) => row.number + ':' + id;
@@ -1374,7 +1455,11 @@ export async function runMonkeyWorker(
     state.reason = runnerTimedOut()
       ? 'MONKEY_RUNNER_TIMEOUT'
       : (code ??
-        (cancelled ? 'CANCELLED' : batch?.status === 'passed' ? undefined : 'MONKEY_START_OR_RUN_FAILED'));
+        (cancelled
+          ? 'CANCELLED'
+          : batch?.status === 'passed'
+            ? state.explorationPlan?.end
+            : 'MONKEY_START_OR_RUN_FAILED'));
     state.status =
       pendingMutation || uncertainReceipt(batch) || cleanupUnknown()
         ? 'uncertain'
@@ -1382,7 +1467,14 @@ export async function runMonkeyWorker(
           ? 'failed'
           : cancelled
             ? 'cancelled'
-            : ['EXPLORATION_BLOCKED', 'MONKEY_START_UNVERIFIED', 'MONKEY_START_CHANGED'].includes(code ?? '')
+            : [
+                  'EXPLORATION_BLOCKED',
+                  'NO_REACHABLE_FRONTIER',
+                  'LOOP_ESCAPE_EXHAUSTED',
+                  'APP_FOREGROUND_LOST',
+                  'MONKEY_START_UNVERIFIED',
+                  'MONKEY_START_CHANGED',
+                ].includes(code ?? '')
               ? 'blocked'
               : batch?.status === 'passed'
                 ? 'completed'
@@ -1443,6 +1535,125 @@ export async function runMonkeyWorker(
   return state;
 }
 
+function explorationSummary(state: MonkeyState) {
+  const section = (plan: ExplorationPlan, segment?: number) => {
+    const phases = { scan: '预探索', explore: '深度探索', stress: '压力与边界', external: '最终外跳' };
+    const table = (title: string, columns: string[], rows: (string | number)[][]) =>
+      rows.length
+        ? '<h3>' +
+          title +
+          '</h3><table><thead><tr>' +
+          columns.map((column) => '<th>' + column + '</th>').join('') +
+          '</tr></thead><tbody>' +
+          rows
+            .map(
+              (row) =>
+                '<tr>' + row.map((value) => '<td>' + escaped(String(value)) + '</td>').join('') + '</tr>',
+            )
+            .join('') +
+          '</tbody></table>'
+        : '';
+    const coverage = plan.discovered ? Math.round((plan.covered / plan.discovered) * 100) + '%' : '—';
+    const escape = plan.escape.attempts
+      ? Math.round((plan.escape.successes / plan.escape.attempts) * 100) + '%'
+      : '—';
+    const steps = Object.values(plan.phases).reduce((sum, phase) => sum + phase.steps, 0);
+    const lowYieldRate = steps ? ((plan.repetitions.lowYield * 100) / steps).toFixed(1) + '%' : '—';
+    return (
+      '<section><h2>运行时探索计划' +
+      (segment ? ' · 第 ' + segment + ' 段' : '') +
+      '</h2><p>' +
+      escaped(plan.end ?? phases[plan.phase]) +
+      '</p><p>本轮已发现范围内的动作覆盖率 ' +
+      coverage +
+      '（' +
+      plan.covered +
+      ' / ' +
+      plan.discovered +
+      '），页面 ' +
+      plan.pages +
+      '，状态 ' +
+      plan.states +
+      '，未探索分支 ' +
+      plan.frontier +
+      '。</p><p>必要导航重复 ' +
+      plan.repetitions.navigation +
+      '，主动压力重复 ' +
+      plan.repetitions.pressure +
+      '，低收益重复 ' +
+      plan.repetitions.lowYield +
+      '（' +
+      lowYieldRate +
+      '）。脱困 ' +
+      plan.escape.attempts +
+      ' 次，成功率 ' +
+      escape +
+      '。</p><p>确认外跳 ' +
+      plan.external.confirmed +
+      '，恢复 ' +
+      plan.external.recovered +
+      '，延后候选 ' +
+      plan.external.deferred +
+      '，已派发延后操作 ' +
+      plan.external.executed +
+      '。</p>' +
+      table(
+        '阶段分布',
+        ['阶段', '动作', '用时（秒）'],
+        Object.entries(plan.phases).map(([id, usage]) => [
+          phases[id as keyof typeof phases],
+          usage.steps,
+          (usage.elapsedMs / 1000).toFixed(1),
+        ]),
+      ) +
+      table(
+        '模块计划与覆盖',
+        ['模块', '状态', '页面', '覆盖动作', '计划秒数 / 步数', '实际秒数 / 步数', '异常', '未完成原因'],
+        plan.modules.map((item) => [
+          item.name,
+          item.state,
+          item.pages,
+          item.covered + ' / ' + item.discovered,
+          (item.budgetMs === undefined ? '—' : (item.budgetMs / 1000).toFixed(1)) +
+            ' / ' +
+            (item.budgetSteps ?? '—'),
+          (item.usedMs / 1000).toFixed(1) + ' / ' + item.usedSteps,
+          item.issues,
+          item.state === 'blocked' && !item.pages
+            ? '入口前提或终点未验证'
+            : item.state === 'blocked'
+              ? (plan.end ?? '没有可验证路径')
+              : item.state === 'deferred'
+                ? '剩余操作限最终外跳阶段'
+                : ['partial', 'unvisited'].includes(item.state)
+                  ? (plan.end ?? state.reason ?? '—')
+                  : '—',
+        ]),
+      ) +
+      table(
+        '循环、外跳和预算调整',
+        ['步骤', '事件', '模块'],
+        plan.events.map((event) => [
+          event.step,
+          event.kind,
+          plan.modules.find(({ id }) => id === event.module)?.name ?? '—',
+        ]),
+      ) +
+      table(
+        '高频重复路径',
+        ['路径摘要', '次数'],
+        plan.paths.map(({ signature, count }) => [signature, count]),
+      ) +
+      '</section>'
+    );
+  };
+  if (state.segments?.some((segment) => segment.explorationPlan))
+    return state.segments
+      .map((segment) => (segment.explorationPlan ? section(segment.explorationPlan, segment.number) : ''))
+      .join('');
+  return state.explorationPlan ? section(state.explorationPlan) : '';
+}
+
 async function report(
   dir: string,
   state: MonkeyState,
@@ -1490,7 +1701,7 @@ async function report(
     '</p></header>';
   const hotspots = [...(graph?.nodes.values() ?? [])].sort((a, b) => b.visits - a.visits).slice(0, 15);
   const graphSummary = hotspots.length
-    ? '<h2>状态热点</h2><table><thead><tr><th>页面状态</th><th>页面分组</th><th>观察次数</th><th>未执行操作</th></tr></thead><tbody>' +
+    ? '<h2>状态热点</h2><table><thead><tr><th>页面状态</th><th>页面分组</th><th>模块与状态</th><th>观察次数</th><th>未执行操作</th></tr></thead><tbody>' +
       hotspots
         .map(
           (node) =>
@@ -1499,6 +1710,18 @@ async function report(
             '</code></td><td><code>' +
             escaped(node.page ?? '—') +
             '</code></td><td>' +
+            escaped(
+              [
+                (node.segment
+                  ? state.segments?.[node.segment - 1]?.explorationPlan
+                  : state.explorationPlan
+                )?.modules.find(({ id }) => id === node.module)?.name,
+                node.exploration,
+              ]
+                .filter(Boolean)
+                .join(' · ') || '—',
+            ) +
+            '</td><td>' +
             node.visits +
             '</td><td>' +
             (Object.keys(node.discovered).length - Object.keys(node.executed).length) +
@@ -1511,18 +1734,54 @@ async function report(
     .filter(({ from, to }) => from !== to)
     .sort((a, b) => b.count - a.count)
     .slice(0, 15);
+  const graphEndpoint = (id: string) => {
+    const node = graph?.nodes.get(id);
+    const plan = node?.segment ? state.segments?.[node.segment - 1]?.explorationPlan : state.explorationPlan;
+    const module = plan?.modules.find((item) => item.id === node?.module)?.name;
+    return (
+      (module ? escaped(module) + ' · ' : '') +
+      '<code title="' +
+      escaped(id) +
+      '">' +
+      escaped((node?.page ?? id).slice(0, 8)) +
+      '</code>'
+    );
+  };
+  const unfinished = [...(graph?.nodes.values() ?? [])]
+    .filter((node) => node.exploration && uncoveredActions(node).length > 0)
+    .sort((a, b) => Number(b.exploration === 'blocked') - Number(a.exploration === 'blocked'));
+  const unfinishedSummary = unfinished.length
+    ? '<details><summary>未覆盖页面状态（最多显示 15 项，共 ' +
+      unfinished.length +
+      ' 项）</summary><table><thead><tr><th>模块与页面</th><th>未执行操作</th>' +
+      '<th>状态</th></tr></thead><tbody>' +
+      unfinished
+        .slice(0, 15)
+        .map(
+          (node) =>
+            '<tr><td>' +
+            graphEndpoint(node.id) +
+            '</td><td>' +
+            uncoveredActions(node).length +
+            '</td><td>' +
+            escaped(node.exploration!) +
+            '</td></tr>',
+        )
+        .join('') +
+      '</tbody></table></details>'
+    : '';
   const pathsSummary = paths.length
-    ? '<h2>高频跳转</h2><table><thead><tr><th>来源</th><th>操作</th><th>去向</th><th>次数</th></tr></thead><tbody>' +
+    ? '<h2>页面与模块关系</h2><table><thead><tr><th>来源模块与页面</th><th>操作</th><th>去向模块与页面</th><th>次数</th></tr></thead><tbody>' +
       paths
         .map(
           ({ from, to, tool, count }) =>
-            '<tr><td><code>' +
-            escaped(from) +
-            '</code></td><td>' +
+            '<tr><td>' +
+            graphEndpoint(from) +
+            '</td><td>→ ' +
             escaped(tool ?? '-') +
-            '</td><td><code>' +
-            escaped(to) +
-            '</code></td><td>' +
+            '</td><td>' +
+            graphEndpoint(to) +
+            '</td><td>' +
             count +
             '</td></tr>',
         )
@@ -1535,13 +1794,51 @@ async function report(
     { length: trendCount },
     (_, index) => sampled[Math.floor((index * (sampled.length - 1)) / Math.max(1, trendCount - 1))],
   );
+  const hasCoverage = samples.some((sample) => sample.covered !== undefined);
+  const lowYieldRate = (sample: (typeof samples)[number]) =>
+    sample.steps && sample.lowYield !== undefined ? (100 * sample.lowYield) / sample.steps : undefined;
+  const series = (
+    label: string,
+    getValue: (sample: (typeof samples)[number]) => number | undefined,
+    limit?: number,
+  ) => {
+    const points = samples.flatMap((sample) => {
+      const value = getValue(sample);
+      return value === undefined ? [] : [[sample.elapsedMs, value]];
+    });
+    if (points.length < 2) return '';
+    const duration = Math.max(1, points.at(-1)![0]);
+    const maximum = limit ?? Math.max(1, ...points.map(([, value]) => value));
+    const coords = points
+      .map(
+        ([ms, value]) =>
+          (8 + (304 * ms) / duration).toFixed(1) + ',' + (56 - (48 * value) / maximum).toFixed(1),
+      )
+      .join(' ');
+    return (
+      '<figure><figcaption>' +
+      label +
+      '</figcaption><svg width="320" height="64" viewBox="0 0 320 64"' +
+      ' style="max-width:100%" role="img" aria-label="' +
+      label +
+      '">' +
+      '<path d="M8 8V56H312" stroke="currentColor" fill="none" opacity=".35"/>' +
+      '<polyline points="' +
+      coords +
+      '" stroke="currentColor" stroke-width="2" fill="none"/></svg></figure>'
+    );
+  };
   const trendSummary = samples.length
-    ? '<details><summary>状态、网络和内存采样（' +
+    ? series('累计覆盖动作趋势', (sample) => sample.covered) +
+      series('低收益重复率趋势（0–100%）', lowYieldRate, 100) +
+      '<details><summary>状态、网络和内存采样（' +
       samples.length +
       ' / ' +
       sampled.length +
       '）</summary>' +
-      '<table><thead><tr><th>探索秒数</th><th>累计状态</th><th>累计已观测请求</th><th>堆字节</th></tr></thead><tbody>' +
+      '<table><thead><tr><th>探索秒数</th><th>累计状态</th>' +
+      (hasCoverage ? '<th>累计覆盖动作</th><th>累计低收益重复</th><th>低收益重复率</th>' : '') +
+      '<th>累计已观测请求</th><th>堆字节</th></tr></thead><tbody>' +
       samples
         .map(
           (sample) =>
@@ -1549,7 +1846,17 @@ async function report(
             (sample.elapsedMs / 1000).toFixed(1) +
             '</td><td>' +
             sample.states +
-            '</td><td>' +
+            '</td>' +
+            (hasCoverage
+              ? '<td>' +
+                (sample.covered ?? '—') +
+                '</td><td>' +
+                (sample.lowYield ?? '—') +
+                '</td><td>' +
+                (lowYieldRate(sample) === undefined ? '—' : lowYieldRate(sample)!.toFixed(1) + '%') +
+                '</td>'
+              : '') +
+            '<td>' +
             (sample.requests ?? '—') +
             '</td><td>' +
             (sample.heapBytes ?? '—') +
@@ -1646,10 +1953,12 @@ async function report(
           : '') +
         '</p>'
       : '') +
+    explorationSummary(state) +
     (detail ? '<h2>异常</h2><ul>' + detail + '</ul>' : '') +
     segmentSummary +
     graphSummary +
     pathsSummary +
+    unfinishedSummary +
     trendSummary +
     '<nav class="row links"><a href="monkey.json">任务记录</a>' +
     (state.steps && !state.sourceRunId && !state.segments ? '<a href="trace.jsonl">操作轨迹</a>' : '') +
@@ -1908,7 +2217,7 @@ export async function monkeyEvidence(
     return {
       total: all.length,
       issues: summary
-        ? page.map(({ id, kind, severity, segment, firstStep, lastStep, count }) => ({
+        ? page.map(({ id, kind, severity, segment, firstStep, lastStep, count, lastOccurrence }) => ({
             id,
             kind,
             severity,
@@ -1916,31 +2225,41 @@ export async function monkeyEvidence(
             firstStep,
             lastStep,
             count,
+            ...(lastOccurrence?.exploration ? { exploration: lastOccurrence.exploration } : {}),
           }))
         : page,
     };
   }
-  const graph = await file<{ nodes: unknown[]; edges: unknown[]; truncated: boolean }>(
-    join(dir, 'graph.json'),
-    64 * 1024 * 1024,
-  ).catch(() =>
-    file<{ nodes: unknown[]; edges: unknown[]; truncated: boolean }>(join(dir, 'preview-graph.json')).catch(
-      () => ({ nodes: [], edges: [], truncated: false }),
-    ),
+  type GraphPage = {
+    nodes: (GraphNode & { uncoveredActions?: string[] })[];
+    edges: GraphEdge[];
+    truncated: boolean;
+  };
+  const graph = await file<GraphPage>(join(dir, 'graph.json'), 64 * 1024 * 1024).catch(() =>
+    file<GraphPage>(join(dir, 'preview-graph.json')).catch(() => ({
+      nodes: [],
+      edges: [],
+      truncated: false,
+    })),
   );
   return {
     totalNodes: graph.nodes.length,
     totalEdges: graph.edges.length,
     truncated: graph.truncated,
     nodes: graph.nodes.slice(offset, offset + limit).map((node) => {
-      if (!summary) return node;
-      const { id, page, segment, visits } = node as {
-        id: string;
-        page?: string;
-        segment?: number;
-        visits: number;
+      const uncovered = node.uncoveredActions ?? uncoveredActions(node);
+      if (!summary) return { ...node, uncoveredActions: uncovered };
+      const { id, page, segment, visits, module, exploration, uncertainIdentity } = node;
+      return {
+        id,
+        page,
+        segment,
+        visits,
+        module,
+        exploration,
+        uncertainIdentity,
+        uncoveredActions: uncovered.slice(0, 30),
       };
-      return { id, page, segment, visits };
     }),
     edges: graph.edges.slice(offset, offset + limit),
   };

@@ -152,6 +152,8 @@ class _MonkeyFixturePageState extends State<MonkeyFixturePage>
     with WidgetsBindingObserver {
   static const fault = String.fromEnvironment('MONKEY_CANARY_FAULT');
   static const lifecycle = bool.fromEnvironment('MONKEY_CANARY_LIFECYCLE');
+  static const unexpectedBackground =
+      bool.fromEnvironment('MONKEY_CANARY_UNEXPECTED_BACKGROUND');
   int count = 0;
   bool faultVisible = false;
   bool awaitingFixture = false;
@@ -281,6 +283,8 @@ class _MonkeyFixturePageState extends State<MonkeyFixturePage>
   bool rotated = false;
   bool details = false;
   bool restored = false;
+  bool inRecoveryDeadEnd = false;
+  int recoveryTaps = 0;
   bool deleted = false;
   int temporaryGeneration = 0;
   bool occludedTapped = false;
@@ -289,12 +293,22 @@ class _MonkeyFixturePageState extends State<MonkeyFixturePage>
   Widget lifecycleFixture(BuildContext context) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextButton(
-            key: const ValueKey('monkey.home'),
-            onPressed: () =>
-                Navigator.of(context).pushNamed('/monkey-device-detail'),
-            child: const Text('Open a named fixture route'),
-          ),
+          if (unexpectedBackground)
+            TextButton(
+              key: const ValueKey('monkey.home'),
+              onPressed: () async {
+                await const MethodChannel('dev.flutterpilot.example/monkey')
+                    .invokeMethod<bool>('backgroundFixture');
+              },
+              child: const Text('Check the fixture task'),
+            )
+          else
+            TextButton(
+              key: const ValueKey('monkey.home'),
+              onPressed: () =>
+                  Navigator.of(context).pushNamed('/monkey-device-detail'),
+              child: const Text('Open a named fixture route'),
+            ),
           if (returnedFromBackground)
             OutlinedButton(
               key: const ValueKey('monkey.device-resumed'),
@@ -347,6 +361,41 @@ class _MonkeyFixturePageState extends State<MonkeyFixturePage>
           ],
         ],
       );
+
+  Widget recoveryFixture() => inRecoveryDeadEnd
+      ? TextButton(
+          key: const ValueKey('monkey.restore'),
+          onPressed: () {
+            if (++recoveryTaps >= 3) {
+              setState(() {
+                restored = true;
+                inRecoveryDeadEnd = false;
+              });
+            }
+          },
+          child: const Text('Restore fixture'),
+        )
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(
+              key: const ValueKey('monkey.home'),
+              onPressed: () {
+                if (!restored) setState(() => inRecoveryDeadEnd = true);
+              },
+              child: const Text('Open fixture branch'),
+            ),
+            TextButton(
+              key: const ValueKey('monkey.recovery-marker'),
+              onPressed: () {},
+              child: const Text('Other fixture control'),
+            ),
+            Text(
+              restored ? 'Reset observed' : 'Waiting for reset',
+              key: const ValueKey('monkey.restored'),
+            ),
+          ],
+        );
 
   Widget businessFixture() => Column(
         mainAxisSize: MainAxisSize.min,
@@ -558,45 +607,47 @@ class _MonkeyFixturePageState extends State<MonkeyFixturePage>
               )
             : lifecycle
                 ? lifecycleFixture(context)
-                : const bool.fromEnvironment('MONKEY_CANARY_REDUCE') ||
-                        const bool.fromEnvironment('MONKEY_CANARY_RECOVER')
-                    ? maintenanceFixture()
-                    : const bool.fromEnvironment('MONKEY_CANARY_BUSINESS')
-                        ? businessFixture()
-                        : const bool.fromEnvironment('MONKEY_CANARY_GESTURES')
-                            ? gestureFixture()
-                            : awaitingFixture
-                                ? const CircularProgressIndicator()
-                                : fixtureResult != null
-                                    ? OutlinedButton(
-                                        key: ValueKey(
-                                            'monkey.result-$fixtureResult'),
-                                        onPressed: () =>
-                                            setState(() => count++),
-                                        child: Text(
-                                            'Fixture result: $fixtureResult'),
-                                      )
-                                    : TextButton(
-                                        key: const ValueKey('monkey.home'),
-                                        onPressed: () {
-                                          setState(() => count++);
-                                          if (fault.isNotEmpty) {
-                                            unawaited(triggerFault());
-                                            return;
-                                          }
-                                          if (const bool.fromEnvironment(
-                                              'MONKEY_CANARY_ERROR')) {
-                                            FlutterError.reportError(
-                                                FlutterErrorDetails(
-                                              exception: StateError(
-                                                  'Monkey example runtime failure'),
-                                              library: 'Monkey example',
-                                            ));
-                                          }
-                                        },
-                                        child: Text(
-                                            'Submit synthetic order ($count)'),
-                                      ),
+                : const bool.fromEnvironment('MONKEY_CANARY_RECOVER')
+                    ? recoveryFixture()
+                    : const bool.fromEnvironment('MONKEY_CANARY_REDUCE')
+                        ? maintenanceFixture()
+                        : const bool.fromEnvironment('MONKEY_CANARY_BUSINESS')
+                            ? businessFixture()
+                            : const bool.fromEnvironment(
+                                    'MONKEY_CANARY_GESTURES')
+                                ? gestureFixture()
+                                : awaitingFixture
+                                    ? const CircularProgressIndicator()
+                                    : fixtureResult != null
+                                        ? OutlinedButton(
+                                            key: ValueKey(
+                                                'monkey.result-$fixtureResult'),
+                                            onPressed: () =>
+                                                setState(() => count++),
+                                            child: Text(
+                                                'Fixture result: $fixtureResult'),
+                                          )
+                                        : TextButton(
+                                            key: const ValueKey('monkey.home'),
+                                            onPressed: () {
+                                              setState(() => count++);
+                                              if (fault.isNotEmpty) {
+                                                unawaited(triggerFault());
+                                                return;
+                                              }
+                                              if (const bool.fromEnvironment(
+                                                  'MONKEY_CANARY_ERROR')) {
+                                                FlutterError.reportError(
+                                                    FlutterErrorDetails(
+                                                  exception: StateError(
+                                                      'Monkey example runtime failure'),
+                                                  library: 'Monkey example',
+                                                ));
+                                              }
+                                            },
+                                            child: Text(
+                                                'Submit synthetic order ($count)'),
+                                          ),
       ),
     );
   }

@@ -70,6 +70,48 @@ export function combineMonkeyIgnoreTargets(
   return widgetKeys.length || testIds.length ? { widgetKeys, testIds } : undefined;
 }
 
+export const monkeyMode = z.enum(['random', 'smart', 'scenario', 'stress', 'hybrid', 'planned']);
+const widgetKey = z.union([marker, z.number().int().safe()]);
+const focusEntry = z.union([
+  z.object({ widgetKey }).strict(),
+  z.object({ testId: marker }).strict(),
+  z.object({ route: marker.regex(/^\/(?!\/)[^?#]*$/) }).strict(),
+  z.object({ action: actionRef, verify: actionRef, start: actionRef.optional() }).strict(),
+]);
+export const monkeyPlanning = z
+  .object({
+    scanPercent: z.number().int().min(0).max(99).optional(),
+    stressPercent: z.number().int().min(0).max(99).optional(),
+    focus: z
+      .array(
+        z
+          .object({
+            name: z.string().trim().min(1).max(128),
+            entry: focusEntry,
+            weight: z.number().int().min(1).max(100).optional(),
+            targetSeconds: count(14400).optional(),
+          })
+          .strict()
+          .refine(
+            ({ weight, targetSeconds }) => weight === undefined || targetSeconds === undefined,
+            '重点模块只能选择权重或目标时长。',
+          ),
+      )
+      .max(50)
+      .refine(
+        (focus) => new Set(focus.map(({ name }) => name)).size === focus.length,
+        '重点模块名称不能重复。',
+      )
+      .optional(),
+  })
+  .strict()
+  .refine(
+    ({ scanPercent, stressPercent }) => (scanPercent ?? 0) + (stressPercent ?? 0) < 100,
+    '扫描和压力比例之和必须小于 100。',
+  );
+
+export const defaultPlanning = { scanPercent: 10, stressPercent: 10 };
+
 const profileShape = {
   ...sessionOptions,
   ignoreTargets: monkeyIgnoreTargets.optional(),
@@ -77,7 +119,9 @@ const profileShape = {
   live: z.boolean().optional(),
   commonScenes: z.array(id).max(20).optional(),
   runtime: z.enum(['flutter', 'web']),
-  mode: z.enum(['random', 'smart', 'scenario', 'stress', 'hybrid']).default('hybrid'),
+  mode: monkeyMode.default('planned'),
+  planning: monkeyPlanning.optional(),
+  deferTargets: monkeyIgnoreTargets.optional(),
   mockSceneId: id.optional(),
   mockDelayMsByScene: z
     .record(id, z.number().int().min(0).max(5000))
@@ -129,12 +173,29 @@ const profileShape = {
   crashRestarts: z.number().int().min(0).max(2).default(0),
   runnerTimeoutSeconds: count(defaultRunnerTimeoutSeconds).optional(),
 };
-export const monkeyProfile = z
-  .object({ id, name: z.string().min(1).max(128), ...profileShape })
-  .strict()
-  .refine(({ verify, start }) => !!verify !== !!start, '请指定起点验证动作或运行时起点观察。');
+const savedProfile = z
+  .object({ id, name: z.string().min(1).max(128), ...profileShape, mode: monkeyMode.optional() })
+  .strict();
+
+const startRequired = ({ verify, start }: { verify?: unknown; start?: unknown }) => !!verify !== !!start;
+
+export const monkeyProfile = savedProfile
+  .extend({ mode: profileShape.mode })
+  .refine(startRequired, '请指定起点验证动作或运行时起点观察。')
+  .superRefine(({ mode, planning, limits }, ctx) => {
+    if (mode !== 'planned') return;
+    const scan = planning?.scanPercent ?? defaultPlanning.scanPercent;
+    const stress = planning?.stressPercent ?? defaultPlanning.stressPercent;
+    const target = planning?.focus?.reduce((total, focus) => total + (focus.targetSeconds ?? 0), 0) ?? 0;
+    const duration = limits.durationSeconds ?? (limits.maxSteps === undefined ? 1800 : undefined);
+    const issue = (message: string) => ctx.addIssue({ code: 'custom', path: ['planning'], message });
+    if (scan + stress >= 100) issue('合并默认值后，扫描和压力比例之和必须小于 100。');
+    if (target && duration === undefined) issue('仅步数任务请使用重点权重，不能指定目标时长。');
+    if (duration !== undefined && target > (duration * (100 - scan - stress)) / 100)
+      issue('重点模块目标时长合计超过深度探索预算。');
+  });
 export const monkeyProfiles = z
-  .array(monkeyProfile)
+  .array(savedProfile.refine(startRequired, '请指定起点验证动作或运行时起点观察。'))
   .max(50)
   .default([])
   .superRefine((profiles, ctx) => {
@@ -177,6 +238,9 @@ export const monkeyRequest = z
 export const monkeyDefaults = z
   .object({
     ...sessionOptions,
+    mode: monkeyMode,
+    planning: profileShape.planning,
+    deferTargets: profileShape.deferTargets,
     commonScenes: profileShape.commonScenes,
     mockSceneId: id,
     setup: actionRef,
@@ -204,6 +268,8 @@ export const quickMonkeyRequest = monkeyRequest
     maxSteps: true,
     seed: true,
     mode: true,
+    planning: true,
+    deferTargets: true,
     ignoreTargets: true,
     runnerTimeoutSeconds: true,
     webAssets: true,
@@ -217,7 +283,8 @@ export type StartReceipt = { fingerprint: string; samples: number; controls: num
 export function resolveMonkeyProfile(
   runtime: Source,
   input: MonkeyRequest,
-  selected?: MonkeyConfig,
+  selected?: z.infer<typeof savedProfile>,
+  defaults?: z.infer<typeof monkeyDefaults>,
 ): MonkeyConfig {
   const { profileId, durationSeconds, maxSteps, deviceId, seed, mockSceneIds, ...overrides } = input;
   // One-shot nested and top-level budgets both replace the saved profile's
@@ -230,12 +297,14 @@ export function resolveMonkeyProfile(
   // A live session waits for the user by default. An explicit value or a login action turns that off.
   const manualLogin =
     overrides.manualLogin ?? selected?.manualLogin ?? (live && !(overrides.setup ?? selected?.setup));
+  const planning = { ...defaults?.planning, ...selected?.planning, ...overrides.planning };
   const profile = monkeyProfile.parse({
     id: 'monkey',
     name: 'Monkey 探索',
     runtime,
     ...selected,
     ...overrides,
+    mode: overrides.mode ?? selected?.mode ?? defaults?.mode,
     ...(manualLogin ? { setup: undefined, ...(live ? {} : { reset: undefined }) } : {}),
     // The user's App always stays open, so there is nothing to hold.
     ...(live ? { manualLogin, holdAfterRun: undefined } : {}),
@@ -243,6 +312,16 @@ export function resolveMonkeyProfile(
     start: overrides.verify ? undefined : (overrides.start ?? selected?.start),
     limits: budget.durationSeconds !== undefined || budget.maxSteps !== undefined ? budget : selected?.limits,
     mockDelayMsByScene: { ...selected?.mockDelayMsByScene, ...overrides.mockDelayMsByScene },
+    ...(Object.keys(planning).length ? { planning } : {}),
+    ...(defaults?.deferTargets || selected?.deferTargets || overrides.deferTargets
+      ? {
+          deferTargets: combineMonkeyIgnoreTargets(
+            defaults?.deferTargets,
+            selected?.deferTargets,
+            overrides.deferTargets,
+          ),
+        }
+      : {}),
     detectors: { ...selected?.detectors, ...overrides.detectors },
     evidence: { ...selected?.evidence, ...overrides.evidence },
   });
@@ -279,6 +358,8 @@ export interface Element {
   checked?: boolean;
   selected?: boolean;
   context?: string;
+  navigation?: boolean;
+  leavesApp?: boolean;
   inputKind?: string;
 }
 export interface Observation {
@@ -288,6 +369,7 @@ export interface Observation {
   truncated?: boolean;
   elements: Element[];
   canGoBack?: boolean;
+  lifecycle?: string;
   viewport?: { width: number; height: number };
   orientation?: 'PORTRAIT' | 'LANDSCAPE';
 }
@@ -342,6 +424,7 @@ export interface IssueOccurrence {
   state: string;
   action?: string;
   path: string;
+  exploration?: { phase: ExplorationPhase; module?: string; event?: string };
 }
 export interface Action {
   tool: string;
@@ -352,6 +435,7 @@ export interface Action {
   keyName?: 'Enter' | 'Tab' | 'Escape';
   viewport?: NonNullable<Observation['viewport']>;
   orientation?: NonNullable<Observation['orientation']>;
+  reproducible?: false;
 }
 export interface Trace {
   step: number;
@@ -362,6 +446,7 @@ export interface Trace {
   action: Action;
   status: 'dispatched' | 'executed' | 'skipped' | 'uncertain';
   code?: string;
+  reproducible?: false;
   durationMs?: number;
 }
 export interface GraphNode {
@@ -370,6 +455,10 @@ export interface GraphNode {
   segment?: number;
   visits: number;
   firstSeenAt: number;
+  module?: string;
+  exploration?: PageExploration;
+  uncertainIdentity?: boolean;
+  inputCategories?: Record<string, number>;
   discovered: Record<string, number>;
   executed: Record<string, number>;
 }
@@ -385,7 +474,52 @@ export interface MonkeyTrend {
   states: number;
   requests?: number;
   heapBytes?: number;
+  covered?: number;
+  lowYield?: number;
+  steps?: number;
 }
+export type ExplorationPhase = 'scan' | 'explore' | 'stress' | 'external';
+export type PageExploration = 'unvisited' | 'exploring' | 'partial' | 'exhausted' | 'blocked' | 'deferred';
+export type ExplorationEnd =
+  | 'COVERAGE_EXHAUSTED'
+  | 'NO_REACHABLE_FRONTIER'
+  | 'LOOP_ESCAPE_EXHAUSTED'
+  | 'BUDGET_EXHAUSTED'
+  | 'APP_FOREGROUND_LOST';
+
+export interface ExplorationModule {
+  id: string;
+  name: string;
+  state: PageExploration;
+  pages: number;
+  discovered: number;
+  covered: number;
+  budgetMs?: number;
+  budgetSteps?: number;
+  usedMs: number;
+  usedSteps: number;
+  issues: number;
+}
+
+export interface ExplorationPlan {
+  phase: ExplorationPhase;
+  module?: string;
+  target?: string;
+  end?: ExplorationEnd;
+  pages: number;
+  states: number;
+  discovered: number;
+  covered: number;
+  frontier: number;
+  repetitions: { navigation: number; pressure: number; lowYield: number };
+  escape: { attempts: number; successes: number };
+  external: { confirmed: number; recovered: number; deferred: number; executed: number };
+  phases: Partial<Record<ExplorationPhase, { steps: number; elapsedMs: number }>>;
+  modules: ExplorationModule[];
+  events: { step: number; kind: string; module?: string }[];
+  paths: { signature: string; count: number }[];
+}
+
 export type Status =
   | 'queued'
   | 'preparing'
@@ -437,6 +571,7 @@ export interface MonkeyState {
   cleanup: 'pending' | 'confirmed' | 'unconfirmed';
   reason?: string;
   configHash?: string;
+  explorationPlan?: ExplorationPlan;
   plan?: {
     actions: readonly string[];
     device?: string;
@@ -449,6 +584,8 @@ export interface MonkeyState {
       manualLogin?: boolean;
       holdAfterRun?: boolean;
       strategy: MonkeyConfig['strategy'];
+      planning?: MonkeyConfig['planning'];
+      deferredTargetCount?: number;
       detectors: MonkeyConfig['detectors'];
       evidence: MonkeyConfig['evidence'] & { trace: true };
       setup?: MonkeyConfig['setup'];
@@ -473,6 +610,7 @@ export interface MonkeyState {
   segments?: {
     number: number;
     mockSceneId?: string;
+    explorationPlan?: ExplorationPlan;
     steps: number;
     status: string;
     cleanup?: string;

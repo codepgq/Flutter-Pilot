@@ -42,6 +42,7 @@ const tools = new Set([
   'get_interactive_elements',
   'monkey_runtime_monitor',
   'monkey_target_input',
+  'monkey_app_lifecycle',
   'get_ui_snapshot',
   'find_widget',
   'tap',
@@ -140,7 +141,9 @@ export class VmUiController {
     const generation = this.generation;
     const cancelled = () => failure('CANCELLED', 'UI 读取已取消或超过时限。');
     const captureSignal =
-      tool === 'take_screenshot' || (tool === 'get_interactive_elements' && args.monkey === true)
+      tool === 'take_screenshot' ||
+      tool === 'monkey_app_lifecycle' ||
+      (tool === 'get_interactive_elements' && args.monkey === true)
         ? signal
         : undefined;
     const operation = this.queue.then(async () => {
@@ -153,6 +156,7 @@ export class VmUiController {
       const readOnly =
         tool === 'get_interactive_elements' ||
         tool === 'get_ui_snapshot' ||
+        tool === 'monkey_app_lifecycle' ||
         (tool === 'take_screenshot' && args.mode === 'screen');
       const invalidated = () => failure('SESSION_INVALIDATED', 'UI 会话已失效，请重新定位后再操作。');
       let current = generation;

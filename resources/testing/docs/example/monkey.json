@@ -1,6 +1,15 @@
 {
   "monkeyDefaults": {
-    "webAssets": ["/", "/app.js"]
+    "webAssets": ["/", "/app.js"],
+    "mode": "planned",
+    "planning": {
+      "scanPercent": 10,
+      "stressPercent": 10,
+      "focus": [{ "name": "首页", "entry": { "route": "/" }, "weight": 2 }]
+    },
+    "deferTargets": {
+      "testIds": ["external-help"]
+    }
   },
   "monkeyProfiles": [
     {

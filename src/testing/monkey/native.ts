@@ -31,6 +31,21 @@ export function deviceLifecycle(
     get orientation() {
       return orientation;
     },
+    async foregroundStatus(signal: AbortSignal) {
+      if (!(await ownsProcess(signal))) return 'lost' as const;
+      return (await session.foreground(signal, pid)) ? ('active' as const) : ('background' as const);
+    },
+    async restoreForeground(signal: AbortSignal) {
+      if (!(await ownsProcess(signal))) return false;
+      const app = session.binding.appId;
+      await session.execute(
+        'mobile: activateApp',
+        session.binding.platform === 'android' ? { appId: app } : { bundleId: app },
+        signal,
+      );
+      await observe(() => foreground(signal), signal);
+      return foreground(signal);
+    },
     async perform(tool: string, requested: unknown, signal: AbortSignal): Promise<UiResult> {
       signal.throwIfAborted();
       if (!(await foreground(signal)))

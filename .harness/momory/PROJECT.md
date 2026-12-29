@@ -33,6 +33,8 @@
 
 ## Monkey 智能探索（2026-12-25）
 
+- Monkey 未指定模式使用 planned。预探索在 Runner 内计入总预算，规划状态经 explorationPlan 持久化。显式 random 正常均匀随机，低收益循环通过已验证导航和恢复脱困。已知外跳只允许在最终阶段派发，无法验证原 App 前台时停止。
+
 - 独立进程使用项目报告目录管理任务。工作台「Monkey 配置」可编辑项目默认值、Profile、接入限制和忽略名单，并提交单次预检或运行。任务和报告由测试中心管理，CLI 和 MCP 共用任务服务。以 Scene v2 作为唯一持久 Mock 和动作来源。配置读取、离线 Prompt、预检不会启动探索。
 - `.flutter-pilot/monkey.json` 保存 `monkeyDefaults`、`monkeyProfiles` 和 `monkeyLive`。首次保存或打开文件沿用旧测试启动配置中的对应值，文件存在后这三项以它为准。项目的 `.flutter-pilot/monkey-ignore.json` 继续与旧项目名单、Profile 和单次名单合并。单次参数只用于当前请求。
 - 全量探索不按业务按钮语义过滤。Flutter 自启动使用严格 Mock 测试入口，已注册通道握手及 Dart 出网状态不满足时停止。Web 使用独立 Chromium 与默认阻断出网的 Context，仅精确登记的本地静态资源和静态 Mock 履约，无业务 WS 上游。

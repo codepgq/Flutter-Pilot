@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SceneStore } from '../src/scenes';
+import { validateSceneDocument } from '../src/scene-model';
 import * as client from '../src/testing/debug-client';
 import * as runner from '../src/testing/debug-runner';
 import { candidates, explore, pageState, type Adapter, type Recorder } from '../src/testing/monkey/engine';
@@ -13,7 +14,7 @@ import {
   type Observation,
   type Trace,
 } from '../src/testing/monkey/model';
-import { adapt } from '../src/testing/monkey/runtime';
+import { adapt, focusScene } from '../src/testing/monkey/runtime';
 import {
   controlMonkey,
   exportMonkeyCase,
@@ -42,6 +43,7 @@ const profile = monkeyProfile.parse({
   id: 'fixture',
   name: 'Fixture',
   runtime: 'web',
+  mode: 'stress',
   verify,
   webAssets: ['/'],
   limits: { maxSteps: 2 },
@@ -62,6 +64,62 @@ const recorder = (): Recorder => ({
 });
 
 describe('Monkey step boundaries', () => {
+  it.each(['unavailable', 'entered', 'blocked', 'uncertain'] as const)(
+    'journals a Scene focus only after its precondition, outcome %s',
+    async (outcome) => {
+      const target = { source: 'web' as const, testId: 'submit' };
+      const entry = { action: { sceneId: 'ui', actionId: 'enter' }, verify };
+      const scene = validateSceneDocument({
+        version: 1,
+        activeSceneId: null,
+        scenes: [
+          {
+            id: 'ui',
+            name: 'Fixture',
+            httpRules: [],
+            wsRules: [],
+            targets: { submit: target },
+            actions: [
+              {
+                id: 'enter',
+                name: 'Enter',
+                steps: [
+                  { id: 'start', type: 'wait_for_widget', target: 'submit', state: 'visible' },
+                  { id: 'go', type: 'tap', target: 'submit' },
+                  { id: 'later', type: 'tap', target: 'submit' },
+                ],
+              },
+              {
+                id: 'verify',
+                name: 'Verify',
+                steps: [{ id: 'end', type: 'wait_for_widget', target: 'submit', state: 'visible' }],
+              },
+            ],
+          },
+        ],
+      });
+      const execute = vi.fn(async (tool: string) => {
+        if (outcome === 'unavailable' || (outcome === 'blocked' && execute.mock.calls.length === 5))
+          return { ok: false, code: 'WAIT_TIMEOUT' };
+        if (outcome === 'uncertain' && tool === 'tap')
+          return { ok: false, dispatched: true, code: 'NOT_FOUND' };
+        return { ok: true };
+      });
+      const journal = { dispatch: vi.fn(async () => {}), confirm: vi.fn(async () => {}) };
+      const action = focusScene(
+        { ...profile, mode: 'planned', planning: { focus: [{ name: 'Detail', entry }] } },
+        scene,
+        execute,
+      )!;
+      const result = action(0, AbortSignal.timeout(5000), 2, journal);
+      if (outcome === 'uncertain') await expect(result).rejects.toMatchObject({ uncertain: true });
+      else
+        await expect(result).resolves.toEqual({ result: outcome, steps: outcome === 'unavailable' ? 0 : 2 });
+      const dispatched = outcome === 'unavailable' ? 0 : outcome === 'uncertain' ? 1 : 2;
+      expect(journal.dispatch).toHaveBeenCalledTimes(dispatched);
+      expect(journal.confirm).toHaveBeenCalledTimes(dispatched);
+    },
+  );
   it('keeps a nested steps-only override independent of saved duration', () => {
     const resolved = resolveMonkeyProfile(
       'web',

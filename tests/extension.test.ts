@@ -1,3 +1,4 @@
+import { version as extensionVersion } from '../package.json';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm, mkdir, writeFile, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1461,7 +1462,7 @@ async function activateCurrent() {
     globalStorageUri: { fsPath: fake.storage },
     extensionPath: process.cwd(),
     extensionUri: { fsPath: process.cwd() },
-    extension: { packageJSON: { version: '9.8.7' } },
+    extension: { packageJSON: { version: extensionVersion } },
   } as any);
 }
 beforeEach(async () => {
@@ -1780,7 +1781,7 @@ describe('扩展与工作台整合', () => {
     expect(view.webview.html).toContain('启动项目');
     view.receive?.({ action: 'ready' });
     const initial = messages.at(-1);
-    expect(initial.extensionVersion).toBe('9.8.7');
+    expect(initial.extensionVersion).toBe(extensionVersion);
     expect(initial.sessions[0]).toMatchObject({
       name: 'project',
       recording: true,
@@ -2079,6 +2080,7 @@ describe('扩展与工作台整合', () => {
       globalStorageUri: { fsPath: fake.storage },
       extensionPath: process.cwd(),
       extensionUri: { fsPath: process.cwd() },
+      extension: { packageJSON: { version: extensionVersion } },
     } as any);
     const panel = await open();
     panel.receive({ action: 'install', payload: {} });
@@ -3923,6 +3925,7 @@ describe('Web proxy project entry', () => {
       globalStorageUri: { fsPath: fake.storage },
       extensionPath: process.cwd(),
       extensionUri: { fsPath: process.cwd() },
+      extension: { packageJSON: { version: extensionVersion } },
     } as any);
   }
   it.each(['react', 'vue', 'vite'])(

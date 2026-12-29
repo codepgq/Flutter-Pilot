@@ -1853,6 +1853,7 @@ setInterval(refresh, 1500);
 
 const monkeyPanel = el('monkey-panel');
 let monkeyProfiles;
+let monkeyDefaults;
 let monkeyReadProfiles = true;
 let monkeyRuntime;
 let monkeyId;
@@ -1911,11 +1912,105 @@ function drawMonkeyProfile() {
   // A live session never closes the App and uses whatever Mock state the App already has.
   for (const name of ['hold', 'mocks']) el('monkey-' + name).disabled = monkeyLive();
   el('monkey-web').hidden = monkeyRuntime !== 'web';
+  updateMonkeyPlanning();
   el('monkey-ignore-targets-field').hidden = monkeyExisting();
   el('monkey-ignore-integer-field').hidden = monkeyRuntime !== 'flutter' || monkeyExisting();
   el('monkey-ignore-label').textContent =
     monkeyRuntime === 'flutter' ? '忽略字符串 ValueKey（每行一个）' : '忽略 Web test-id（每行一个）';
 }
+const explorationPhases = { scan: '预探索', explore: '深度探索', stress: '压力与边界', external: '最终外跳' };
+const explorationStates = {
+  unvisited: '待探索',
+  exploring: '探索中',
+  partial: '部分覆盖',
+  exhausted: '已完成',
+  blocked: '受阻',
+  deferred: '延后执行',
+};
+function updateMonkeyPlanning() {
+  const profile = monkeyProfiles?.find(({ id }) => id === el('monkey-profile').value);
+  const mode = el('monkey-mode').value || profile?.mode || monkeyDefaults?.mode;
+  const group = el('monkey-planning');
+  group.hidden = monkeyExisting() || (!!mode && mode !== 'planned');
+  el('monkey-defer-field').hidden = monkeyExisting();
+  const planning = { ...monkeyDefaults?.planning, ...profile?.planning };
+  const scan = Number(el('monkey-scan-percent').value || (planning.scanPercent ?? 10));
+  const stress = Number(el('monkey-stress-percent').value || (planning.stressPercent ?? 10));
+  const duration = el('monkey-duration').valueAsNumber;
+  const steps = el('monkey-steps').valueAsNumber;
+  const explicit = Number.isFinite(duration) || Number.isFinite(steps);
+  const time = explicit
+    ? duration
+    : (profile?.limits?.durationSeconds ?? (profile?.limits?.maxSteps ? NaN : 1800));
+  const count = explicit ? steps : profile?.limits?.maxSteps;
+  const split = (percent) => (Number.isFinite(count) ? Math.floor((count * percent) / 100) : undefined);
+  const preview = (name, percent, stepBudget) =>
+    [
+      name,
+      percent + '%',
+      Number.isFinite(time) ? (time * percent) / 100 + ' 秒' : '',
+      stepBudget === undefined ? '' : stepBudget + ' 步',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  el('monkey-budget-preview').textContent =
+    scan + stress >= 100
+      ? '预探索与压力比例之和须小于 100%。'
+      : [
+          preview('预探索', scan, split(scan)),
+          preview(
+            '深度探索',
+            100 - scan - stress,
+            Number.isFinite(count) ? count - split(scan) - split(stress) : undefined,
+          ),
+          preview('压力', stress, split(stress)),
+        ].join(' · ');
+}
+function renderExploration(plan, steps) {
+  el('monkey-exploration').hidden = !plan;
+  if (!plan) return;
+  const module = plan.modules.find(({ id }) => id === plan.module)?.name;
+  el('monkey-exploration-summary').textContent = [
+    explorationPhases[plan.phase],
+    module,
+    plan.target,
+    plan.end,
+    '页面 ' + plan.pages,
+    '状态 ' + plan.states,
+    '覆盖动作 ' + plan.covered + '/' + plan.discovered,
+    '脱困 ' + plan.escape.attempts,
+    '低收益重复 ' + (steps ? ((100 * plan.repetitions.lowYield) / steps).toFixed(1) + '%' : '—'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const usage = (item) =>
+    item.budgetMs !== undefined
+      ? Math.round(item.budgetMs / 1000) + ' / ' + Math.round(item.usedMs / 1000) + ' 秒'
+      : (item.budgetSteps ?? '—') + ' / ' + item.usedSteps + ' 步';
+  el('monkey-exploration-modules').replaceChildren(
+    ...plan.modules.map((item) => {
+      const row = document.createElement('tr');
+      for (const value of [
+        item.name,
+        explorationStates[item.state],
+        item.covered + '/' + item.discovered,
+        usage(item),
+      ]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      return row;
+    }),
+  );
+  const change = plan.events.at(-1);
+  el('monkey-exploration-change').textContent = change
+    ? '最近调整 · 第 ' + change.step + ' 步 · ' + change.kind
+    : '';
+}
+for (const name of ['mode', 'profile', 'scan-percent', 'stress-percent', 'duration', 'steps'])
+  el('monkey-' + name).addEventListener('input', updateMonkeyPlanning);
+
 function monkeyPayload() {
   const value = (name) => el('monkey-' + name).value.trim();
   const list = (name) =>
@@ -1946,9 +2041,28 @@ function monkeyPayload() {
         ? { widgetKeys: [...markers, ...intKeys] }
         : { testIds: markers }
       : undefined;
+  const json = (name) => {
+    if (!value(name)) return undefined;
+    try {
+      return JSON.parse(value(name));
+    } catch {
+      throw new Error(name === 'focus' ? '重点模块须为有效的 JSON 数组。' : '延后控件须为有效的 JSON 对象。');
+    }
+  };
+  const planning =
+    el('monkey-planning').hidden || !['scan-percent', 'stress-percent', 'focus'].some(value)
+      ? undefined
+      : {
+          scanPercent: number('scan-percent'),
+          stressPercent: number('stress-percent'),
+          focus: json('focus'),
+        };
+  const deferTargets = json('defer');
   if (monkeyLive())
     return {
       live: true,
+      planning,
+      deferTargets,
       ignoreTargets,
       deviceId: value('device') || undefined,
       vmUri: value('vm') || undefined,
@@ -1961,6 +2075,8 @@ function monkeyPayload() {
     };
   const scenes = list('mocks');
   const common = {
+    planning,
+    deferTargets,
     ignoreTargets,
     mockSceneId: scenes.length === 1 ? scenes[0] : undefined,
     mockSceneIds: scenes.length > 1 ? scenes : undefined,
@@ -2033,6 +2149,7 @@ function selectMonkeyRun(id) {
   for (const name of ['controls', 'current', 'trends', 'timeline', 'issues', 'coverage-note'])
     el('monkey-' + name).replaceChildren();
   el('monkey-budget').hidden = el('monkey-graph').hidden = true;
+  renderExploration();
   el('monkey-progress').textContent = id ? '正在读取任务…' : '暂无任务';
   el('monkey-runs').value = id ?? '';
 }
@@ -2136,6 +2253,7 @@ async function refreshMonkey() {
       monkeyReadProfiles = false;
       const result = await monkeyApi('profiles');
       monkeyRuntime = result.runtime;
+      monkeyDefaults = result.defaults;
       monkeyProfiles = result.profiles.filter((profile) => profile.runtime === monkeyRuntime);
       const selector = el('monkey-profile');
       const manual = selector.options.length && selector.value === '';
@@ -2199,6 +2317,7 @@ async function refreshMonkey() {
     ]
       .filter(Boolean)
       .join(' · ');
+    renderExploration(run.explorationPlan, run.steps);
     const budget = el('monkey-budget');
     const stepLimit = run.plan?.limits?.maxSteps;
     const elapsed = run.elapsedMs ?? 0;

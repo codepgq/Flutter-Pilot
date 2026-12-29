@@ -117,13 +117,18 @@ export async function installMonkeyTargetGuard(context: BrowserContext, ids: str
   );
 }
 
-async function assertMonkeyTarget(handle: ElementHandle, ids: string[], inspectHit = false) {
+async function assertMonkeyTarget(
+  handle: ElementHandle,
+  ids: string[],
+  inspectHit = false,
+  deferExternal = false,
+) {
   let target: ElementHandle | null = handle;
   try {
     while (target) {
-      const ignored = await target.evaluate(
-        (element, { ids, attributes, inspectHit }) => {
-          if (!(element instanceof Element)) return false;
+      const code = await target.evaluate(
+        (element, { ids, attributes, inspectHit, deferExternal }) => {
+          if (!(element instanceof Element)) return;
           const ignored = new Set(ids);
           function marked(start: Element | null, checkLabels: boolean): boolean {
             for (let node = start; node;) {
@@ -134,17 +139,32 @@ async function assertMonkeyTarget(handle: ElementHandle, ids: string[], inspectH
             }
             return false;
           }
-          if (marked(element, true)) return true;
-          if (!inspectHit) return false;
+          const check = (value: Element | null) => {
+            if (marked(value, true)) return 'MONKEY_TARGET_IGNORED';
+            const anchor = deferExternal && value?.closest('a[href]');
+            if (
+              anchor instanceof HTMLAnchorElement &&
+              (anchor.origin !== location.origin || !['http:', 'https:'].includes(anchor.protocol))
+            )
+              return 'MONKEY_TARGET_DEFERRED';
+          };
+          const direct = check(element);
+          if (direct || !inspectHit) return direct;
           const rect = element.getBoundingClientRect();
           const x = (Math.max(rect.left, 0) + Math.min(rect.right, innerWidth)) / 2;
           const y = (Math.max(rect.top, 0) + Math.min(rect.bottom, innerHeight)) / 2;
           const hit = element.ownerDocument.elementFromPoint(x, y);
-          return marked(hit, true);
+          return check(hit);
         },
-        { ids, attributes: testIdAttributes, inspectHit },
+        { ids, attributes: testIdAttributes, inspectHit, deferExternal },
       );
-      if (ignored) throw new BrowserError('MONKEY_TARGET_IGNORED', '目标命中 Monkey 忽略名单，已跳过输入。');
+      if (code)
+        throw new BrowserError(
+          code,
+          code === 'MONKEY_TARGET_DEFERRED'
+            ? '外部链接仅在最终阶段执行，已跳过场景输入。'
+            : '目标命中 Monkey 控件排除名单，已跳过输入。',
+        );
       const frame = await target.ownerFrame();
       if (target !== handle) await target.dispose();
       target = null;
@@ -277,16 +297,18 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
   if (tool === 'find_widget')
     return result({ selector: args.selector, ...(await observation(await unique(page, args.selector))) });
   const ignored = args.ignoreTestIds as string[] | undefined;
+  const guarded = !!ignored?.length || args.deferExternal === true;
   let handle: ElementHandle | undefined = args.selector?.ref
     ? await webReference(page, args.selector.ref)
     : undefined;
   try {
-    if (!handle && ignored?.length) {
+    if (!handle && guarded) {
       const selected = await unique(page, args.selector);
       handle = await selected.elementHandle({ timeout });
     }
     const value = handle ?? (await unique(page, args.selector));
-    if (handle && ignored?.length) await assertMonkeyTarget(handle, ignored);
+    if (handle && guarded)
+      await assertMonkeyTarget(handle, ignored ?? [], false, args.deferExternal === true);
     const inspect = <R>(fn: (el: Element, left: boolean) => R, left: boolean) =>
       handle ? handle.evaluate(fn, left) : (value as Locator).evaluate(fn, left);
     const position =
@@ -309,7 +331,8 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
       } catch {
         throw new BrowserError('NOT_ACTIONABLE', 'DOM target is disabled, covered or not actionable.');
       }
-      if (handle && ignored?.length) await assertMonkeyTarget(handle, ignored, true);
+      if (handle && guarded)
+        await assertMonkeyTarget(handle, ignored ?? [], true, args.deferExternal === true);
       signal.throwIfAborted();
     }
     const frame = handle && ignored?.length ? await handle.ownerFrame() : undefined;

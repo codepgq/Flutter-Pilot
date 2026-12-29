@@ -172,12 +172,12 @@ describe('Monkey engine', () => {
       const { adapter, recorder, journal } = fixture();
       await explore(
         adapter,
-        { ...profile, limits: { maxSteps: 48 } },
+        { ...profile, mode: 'planned', limits: { maxSteps: 48 } },
         seed,
         recorder,
         new AbortController().signal,
       );
-      expect(journal).toHaveLength(96);
+      expect(journal.length).toBeLessThan(96);
       return journal.filter(({ status }) => status === 'executed').map(({ action }) => action.stable?.key);
     };
     const first = await run(77);
@@ -369,7 +369,13 @@ describe('Monkey engine', () => {
     recorder.checkpoint = async (_graph, issues) => {
       latest = issues;
     };
-    await explore(adapter, { ...profile, limits: { maxSteps: 128 } }, 7, recorder, AbortSignal.timeout(5000));
+    await explore(
+      adapter,
+      { ...profile, mode: 'stress', limits: { maxSteps: 128 } },
+      7,
+      recorder,
+      AbortSignal.timeout(5000),
+    );
     expect(latest).toHaveLength(1);
     expect(latest[0]).toMatchObject({ firstStep: 0, lastStep: 128, lastOccurrence: { step: 128 } });
     expect(latest[0].count).toBeGreaterThan(128);

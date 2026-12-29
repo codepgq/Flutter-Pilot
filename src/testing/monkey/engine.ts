@@ -1,10 +1,14 @@
-import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TestError } from '../model';
+import { actionId, identityHash as hash, type Candidate } from './exploration-map';
+import { ExplorationPlanner } from './planner';
+import { confirmForeground, type BoundaryAdapter } from './app-boundary';
 import type {
   Action,
   Diagnostic,
   Element,
+  ExplorationEnd,
+  ExplorationPlan,
   GraphEdge,
   GraphNode,
   Issue,
@@ -18,7 +22,7 @@ import type {
   Trace,
 } from './model';
 
-export interface Adapter {
+export interface Adapter extends BoundaryAdapter {
   observe(signal: AbortSignal): Promise<Observation>;
   healthCheck?(signal: AbortSignal): Promise<void>;
   perform(
@@ -26,7 +30,17 @@ export interface Adapter {
     selector: Selector,
     text: string | undefined,
     signal: AbortSignal,
+    deferExternal?: boolean,
   ): Promise<{ ok: boolean; code?: string; uncertain?: boolean }>;
+  focus?(
+    index: number,
+    signal: AbortSignal,
+    maxSteps: number,
+    journal: {
+      dispatch(tool: string): Promise<void>;
+      confirm(result: { ok: boolean; code?: string; uncertain?: boolean }): Promise<void>;
+    },
+  ): Promise<{ result: 'unavailable' | 'entered' | 'blocked'; steps: number }>;
   recover?(signal: AbortSignal): Promise<void>;
   diagnostics(): Diagnostic[];
   flushDiagnostics?(signal: AbortSignal): Promise<void>;
@@ -57,12 +71,11 @@ export interface Recorder {
       recoveryAttempts: number;
       blockedCount: number;
       trends: MonkeyTrend[];
+      explorationPlan?: ExplorationPlan;
     },
   ): Promise<void>;
   control(): Promise<'run' | 'pause' | 'cancel'>;
 }
-const hash = (value: unknown) =>
-  createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 export function seeded(seed: number) {
   let state = seed >>> 0;
   return (max: number) => {
@@ -137,7 +150,7 @@ export function candidates(observation: Observation, supported: ReadonlySet<stri
     const id = JSON.stringify(locator(item));
     keys.set(id, (keys.get(id) ?? 0) + 1);
   }
-  const actions: { action: Action; selector: Selector; inputKind?: string }[] = observation.elements
+  const actions: Candidate[] = observation.elements
     .filter((item) => item.actionable && item.enabled && !!item.selector)
     .flatMap((item) => {
       const candidate = locator(item);
@@ -166,6 +179,8 @@ export function candidates(observation: Observation, supported: ReadonlySet<stri
               action: { tool, identity, stable: unique, direction, keyName } satisfies Action,
               selector: item.selector,
               inputKind: item.inputKind,
+              element: item,
+              navigation: item.navigation || ['link', 'tab', 'BackButton', 'CloseButton'].includes(item.type),
             })),
           );
         });
@@ -181,6 +196,7 @@ export function candidates(observation: Observation, supported: ReadonlySet<stri
       },
       selector: { source: observation.orientation ? 'flutter' : 'web' },
       inputKind: undefined,
+      navigation: true,
     });
   }
   const viewport = observation.viewport;
@@ -254,13 +270,6 @@ function nextInput(kind: string | undefined, config: MonkeyConfig, choose: Retur
   const pool = choose(4) ? typical : all;
   return pool[choose(pool.length)];
 }
-const actionId = (action: Action) =>
-  hash(
-    action.keyName
-      ? [action.identity, action.tool, action.direction, action.keyName]
-      : [action.identity, action.tool, action.direction],
-  );
-
 export class Graph {
   readonly nodes = new Map<string, GraphNode>();
   readonly edges = new Map<string, GraphEdge>();
@@ -339,6 +348,7 @@ export function outcome(error: unknown, fallback: string) {
 
 const safeSkip = new Set([
   'MONKEY_TARGET_IGNORED',
+  'MONKEY_TARGET_DEFERRED',
   'STALE_REFERENCE',
   'NOT_ACTIONABLE',
   'NOT_ENABLED',
@@ -355,6 +365,8 @@ const safeSkip = new Set([
   'HISTORY_BOUNDARY',
 ]);
 
+export const safelySkippedInput = (code: string) => safeSkip.has(code);
+
 export async function explore(
   adapter: Adapter,
   config: MonkeyConfig,
@@ -366,7 +378,7 @@ export async function explore(
   const graph = new Graph(),
     issues = new Map<string, Issue>();
   const choose = seeded(seed);
-  const recent: string[] = [];
+  const planner = replay ? undefined : new ExplorationPlanner(config, graph.nodes, graph.edges, choose);
   const timeline: Trace[] = [];
   const network: NetworkReceipt[] = [];
   const heaps: number[] = [];
@@ -374,12 +386,12 @@ export async function explore(
   let requests = 0;
   let sampledAt = -Infinity;
   const attempts = new Map<string, number>();
+  const recentActionTimes = new Map<string, number[]>();
   let steps = 0,
     repeated = 0,
     recoveries = 0,
     recoveryAttempts = 0,
     blockedCount = 0,
-    stale = 0,
     omitted = 0,
     state = '',
     blankSince = 0,
@@ -391,9 +403,23 @@ export async function explore(
   let verifiedStart: string | undefined;
   let pausedDuration = 0;
   let pausedAt: number | undefined;
-  const save = (paused = false) =>
-    log.checkpoint(graph, [...issues.values()], steps, recoveries, paused, omitted, {
-      elapsedMs: Math.round((pausedAt ?? performance.now()) - started - pausedDuration),
+  const save = (paused = false, final = false) => {
+    if (!log.start || verifiedStart)
+      planner?.tick(Math.round((pausedAt ?? performance.now()) - started - pausedDuration));
+    const elapsedMs = Math.round((pausedAt ?? performance.now()) - started - pausedDuration);
+    const plan = planner?.snapshot(state, [...issues.values()]);
+    if (final && plan && graph.nodes.size && trends.at(-1)?.steps !== steps) {
+      if (trends.length >= 180) trends.splice(1, 1);
+      trends.push({
+        elapsedMs,
+        states: graph.nodes.size,
+        covered: plan.covered,
+        lowYield: plan.repetitions.lowYield,
+        steps,
+      });
+    }
+    return log.checkpoint(graph, [...issues.values()], steps, recoveries, paused, omitted, {
+      elapsedMs,
       remainingMs: Math.max(0, Math.round(expires - (pausedAt ?? performance.now()))),
       remainingSteps: config.limits.maxSteps === undefined ? undefined : config.limits.maxSteps - steps,
       currentState: state,
@@ -402,7 +428,9 @@ export async function explore(
       recoveryAttempts,
       blockedCount,
       trends: trends.slice(),
+      explorationPlan: plan,
     });
+  };
   const trace = async (entry: Trace) => {
     if (timeline.at(-1)?.step === entry.step) timeline.pop();
     timeline.push({ ...entry });
@@ -432,6 +460,7 @@ export async function explore(
         state,
         action: timeline.at(-1)?.action.tool,
         path: hash(timeline.slice(-8).map((row) => [row.before, actionId(row.action)])),
+        ...(planner ? { exploration: planner.context(state) } : {}),
       };
       const prior = issues.get(id);
       if (prior) {
@@ -511,10 +540,10 @@ export async function explore(
     if (findings.length) await diagnose(findings);
   }
   let lastCheckpoint = performance.now();
-  let lastAction: string | undefined;
   let snapshot: { observation: Observation; actions: ReturnType<typeof candidates> } | undefined;
   async function recover(snapshot: string) {
     if (!adapter.recover) throw new TestError('RECOVERY_UNAVAILABLE', '当前任务没有恢复动作。');
+    const recoveryStarted = performance.now();
     const entry: Trace = {
       step: ++steps,
       at: Date.now(),
@@ -524,16 +553,23 @@ export async function explore(
     };
     await trace(entry);
     recoveryAttempts++;
-    const until = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+    const until = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(Math.max(1, Math.floor(Math.min(60000, expires - performance.now())))),
+    ]);
     try {
       until.throwIfAborted();
       await adapter.recover(until);
       until.throwIfAborted();
       entry.status = 'executed';
+      await boundary();
       const current = log.start ? await verifyStart(verifiedStart) : await observe();
       recoveries++;
       entry.after = pageState(current);
-      graph.visit(entry.after, candidates(current, adapter.capabilities), pageIdentity(current));
+      const actions = available(current);
+      graph.visit(entry.after, actions, pageIdentity(current));
+      planner?.see(entry.after, current, actions);
+      planner?.resetResult(snapshot, entry.after, Math.round(performance.now() - recoveryStarted));
       graph.record(snapshot, entry.after, entry.action);
     } catch (error) {
       if (entry.status !== 'executed') {
@@ -548,6 +584,88 @@ export async function explore(
       await trace(entry);
     }
   }
+  const available = (observed: Observation) => {
+    const raw = candidates(observed, adapter.capabilities);
+    if (!planner) return raw;
+    return planner.candidates(raw).map((candidate) => {
+      if (candidate.action.tool !== 'enter_text' || config.mode !== 'planned') return candidate;
+      const kind = candidate.inputKind ?? '';
+      const variants = /number|decimal|digit/i.test(kind)
+        ? [0, 5, 7, 8]
+        : /email/i.test(kind)
+          ? [0, 4, 10, 12]
+          : /phone|tel/i.test(kind)
+            ? [0, 5, 7, 13]
+            : [0, 2, 9, 11];
+      return { ...candidate, inputOptions: variants };
+    });
+  };
+
+  async function boundary(picked?: Candidate, allowRestore = true) {
+    if (!adapter.foreground) return false;
+    const result = await confirmForeground(adapter, signal, !!planner && allowRestore);
+    if (result.external) planner?.foregroundLost(picked, result.ready);
+    if (!result.ready) {
+      planner?.finish('APP_FOREGROUND_LOST');
+      await diagnose([
+        {
+          kind: result.external ? 'APP_FOREGROUND_LOST' : 'APP_FOREGROUND_UNAVAILABLE',
+          severity: 'blocked',
+          fingerprint: state,
+        },
+      ]);
+      throw new TestError('APP_FOREGROUND_LOST', '无法确认原 App 在前台。');
+    }
+    return result.external;
+  }
+
+  async function focus(index: number) {
+    if (!adapter.focus || !planner) return;
+    const until = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(Math.max(1, Math.floor(Math.min(60000, expires - performance.now())))),
+    ]);
+    const start = performance.now();
+    let pending: Trace | undefined;
+    let last: Trace | undefined;
+    const result = await adapter.focus(index, until, (config.limits.maxSteps ?? Infinity) - steps, {
+      dispatch: async (tool) => {
+        until.throwIfAborted();
+        pending = {
+          step: ++steps,
+          at: Date.now(),
+          before: state,
+          action: { tool: 'scene_focus', identity: 'focus-' + (index + 1) + ':' + tool, reproducible: false },
+          status: 'dispatched',
+        };
+        await trace(pending);
+      },
+      confirm: async (result) => {
+        if (!pending) throw new TestError('MONKEY_TRACE_UNCONFIRMED', '重点动作没有对应的派发记录。', true);
+        last = {
+          ...pending,
+          code: result.code,
+          status: result.uncertain ? 'uncertain' : result.ok ? 'executed' : 'skipped',
+          durationMs: Math.max(0, Date.now() - pending.at),
+        };
+        await trace(last);
+        pending = undefined;
+      },
+    });
+    if (!last) {
+      planner.focusResult(index, result.result, state, 0, 0);
+      return;
+    }
+    await boundary();
+    const observation = await observe();
+    const actions = available(observation);
+    const after = pageState(observation);
+    graph.visit(after, actions, pageIdentity(observation));
+    planner.see(after, observation, actions);
+    planner.focusResult(index, result.result, after, Math.round(performance.now() - start), result.steps);
+    snapshot = { observation, actions };
+  }
+
   async function observe() {
     let failures = 0;
     while (true) {
@@ -575,6 +693,7 @@ export async function explore(
     do {
       signal.throwIfAborted();
       if ((await log.control()) === 'cancel') throw new TestError('CANCELLED', '用户停止 Monkey 探索。');
+      await boundary();
       const screen = await observe();
       if (adapter.healthCheck) {
         try {
@@ -674,10 +793,13 @@ export async function explore(
   }
 
   try {
+    let end: ExplorationEnd = 'BUDGET_EXHAUSTED';
+    let waiting = 0;
     if (log.start) {
       const observed = await verifyStart(log.start.expected);
-      const actions = candidates(observed, adapter.capabilities);
+      const actions = available(observed);
       graph.visit(pageState(observed), actions, pageIdentity(observed));
+      planner?.see(pageState(observed), observed, actions);
       snapshot = { observation: observed, actions };
       const elapsed = performance.now() - started;
       started += elapsed;
@@ -689,6 +811,7 @@ export async function explore(
       await waitAtBoundary();
       await diagnose();
       if (replay && (issues.has(replay.issue) || steps >= replay.steps.length)) break;
+      if (await boundary()) snapshot = undefined;
       const cached = snapshot;
       const observed =
         cached?.observation ??
@@ -701,12 +824,14 @@ export async function explore(
       if (replay && issues.has(replay.issue)) break;
       if (now - sampledAt >= 10000) {
         sampledAt = now;
+        const plan = planner?.snapshot(state, []);
         const bytes = await adapter
           .heap?.(AbortSignal.any([signal, AbortSignal.timeout(1000)]))
           .catch(() => undefined);
         trends.push({
           elapsedMs: Math.round(now - started - pausedDuration),
           states: graph.nodes.size,
+          ...(plan ? { covered: plan.covered, lowYield: plan.repetitions.lowYield, steps } : {}),
           ...(config.evidence.network && adapter.network ? { requests } : {}),
           ...(typeof bytes === 'number' && Number.isFinite(bytes) ? { heapBytes: bytes } : {}),
         });
@@ -724,21 +849,21 @@ export async function explore(
             await diagnose([{ kind: 'SUSPECTED_HEAP_GROWTH', severity: 'warning' }]);
         }
       }
-      const actions = cached?.actions ?? candidates(observed, adapter.capabilities);
-      const node = cached ? graph.nodes.get(state) : graph.visit(state, actions, pageIdentity(observed));
-      if (node?.visits === 1) stale = 0;
-      recent.push(state);
-      if (recent.length > 20) recent.shift();
-      const cycling = [1, 2, 3, 4, 5].some(
-        (period) =>
-          recent.length >= period * 4 &&
-          recent.slice(-period * 4).every((value, index, list) => value === list[index % period]),
-      );
+      const actions = cached?.actions ?? available(observed);
+      if (!cached) {
+        graph.visit(state, actions, pageIdentity(observed));
+        planner?.see(state, observed, actions);
+      }
       let picked = actions[0];
       let action: Action | undefined;
+      let decision: ReturnType<ExplorationPlanner['select']> | undefined;
       if (replay) {
         const expected = replay.steps[steps];
-        if (expected.status !== 'executed')
+        if (
+          expected.status !== 'executed' ||
+          expected.action.reproducible === false ||
+          expected.reproducible === false
+        )
           throw new TestError('MONKEY_TRACE_UNCONFIRMED', '拒绝回放未确认操作。');
         let matches = actions.filter(({ action }) => actionId(action) === actionId(expected.action));
         const reset = expected.action.tool === 'scene_reset';
@@ -782,86 +907,80 @@ export async function explore(
         )
           return 'path_invalid';
         action = { ...picked.action, input: expected.action.input };
-      } else if (actions.length) {
-        let mode = config.mode;
-        if (mode === 'hybrid') {
-          const { smart, random, stress } = config.strategy;
-          const roll = choose(smart + random + stress);
-          mode = roll < smart ? 'smart' : roll < smart + random ? 'random' : 'stress';
+      } else {
+        decision = planner!.select(state, actions, {
+          elapsedMs: Math.round(performance.now() - started - pausedDuration),
+          step: steps,
+          recover: !!adapter.recover && recoveryAttempts < 3,
+          recovering: recoveryAttempts > 0,
+          focus: !!adapter.focus,
+        });
+        if ('candidate' in decision) {
+          picked = decision.candidate;
+          action = {
+            ...picked.action,
+            ...(picked.action.tool === 'enter_text'
+              ? { input: decision.input ?? nextInput(picked.inputKind, config, choose) }
+              : {}),
+          };
         }
-        const baseline = actions.filter(
-          ({ action }) =>
-            ![
-              'double_tap',
-              'long_press',
-              'pinch',
-              'rotate_gesture',
-              'rotate_viewport',
-              'rotate_device',
-              'cycle_background',
-              'cycle_page_visibility',
-            ].includes(action.tool),
-        );
-        const choices = mode === 'stress' || !baseline.length ? actions : baseline;
-        const weight = ({ action }: (typeof actions)[number]) => {
-          const visits = attempts.get(state + actionId(action)) ?? 0;
-          if (mode === 'random') return 10;
-          if (mode === 'stress')
-            return actionId(action) === lastAction
-              ? 120
-              : action.tool === 'tap' || action.tool === 'enter_text'
-                ? 40
-                : 10;
-          return visits
-            ? Math.max(1, Math.floor((cycling ? 5 : 20) / visits)) + graph.novelty(state, action)
-            : 100;
-        };
-        let roll = choose(choices.reduce((total, item) => total + weight(item), 0));
-        picked = choices.find((item) => (roll -= weight(item)) < 0)!;
-        action = {
-          ...picked.action,
-          ...(picked.action.tool === 'enter_text'
-            ? { input: nextInput(picked.inputKind, config, choose) }
-            : {}),
-        };
       }
       if (performance.now() >= expires) break;
       const beforeDispatch = await log.control();
       signal.throwIfAborted();
       if (beforeDispatch === 'cancel') throw new TestError('CANCELLED', '用户停止 Monkey 探索。');
       if (beforeDispatch === 'pause') continue;
-      if (!action || (!replay && cycling && stale > 40 && adapter.recover && recoveries < 3)) {
+      if (!action) {
+        if (replay) return 'path_invalid';
         if (
-          !action &&
-          ((blankSince && now - blankSince <= config.detectors.blankMs + 1000) ||
-            (loadingSince && now - loadingSince <= config.detectors.loadingMs + 1000))
+          (blankSince && now - blankSince <= config.detectors.blankMs + 1000) ||
+          (loadingSince && now - loadingSince <= config.detectors.loadingMs + 1000) ||
+          (decision && 'wait' in decision && waiting++ < 5)
         ) {
           await delay(250, undefined, { signal });
-          if (performance.now() - lastCheckpoint > 2000) {
-            await save();
-            lastCheckpoint = performance.now();
-          }
           continue;
         }
-        if (replay) return 'path_invalid';
-        if (!adapter.recover || recoveries >= 3) {
-          blockedCount++;
-          await diagnose([{ kind: 'EXPLORATION_BLOCKED', severity: 'blocked', fingerprint: state }]);
-          throw new TestError('EXPLORATION_BLOCKED', '没有可用操作或恢复路径。');
+        if (decision && 'reset' in decision) {
+          await recover(state);
+          await save();
+          continue;
         }
-        await recover(state);
-        recent.length = 0;
-        stale = 0;
-        await save();
-        continue;
+        if (decision && 'focus' in decision) {
+          await focus(decision.focus);
+          await save();
+          continue;
+        }
+        end = decision && 'finish' in decision ? decision.finish : 'NO_REACHABLE_FRONTIER';
+        if (end === 'NO_REACHABLE_FRONTIER' || end === 'LOOP_ESCAPE_EXHAUSTED') {
+          planner?.finish(end);
+          blockedCount++;
+          await diagnose([{ kind: end, severity: 'blocked', fingerprint: state }]);
+          throw new TestError(end, '当前没有可验证的探索路径。');
+        }
+        break;
       }
+      waiting = 0;
+      if (await boundary()) continue;
+      if (performance.now() >= expires) break;
+      if (!replay && config.limits.durationSeconds !== undefined && steps > 0) {
+        const recent = recentActionTimes.get(action.tool) ?? [];
+        const settleMs = Math.max(40, ...recent) * 1.5 + 40;
+        const remaining = expires - performance.now();
+        if (remaining < settleMs) {
+          if (remaining > 0) await delay(Math.ceil(remaining), undefined, { signal });
+          break;
+        }
+      }
+      planner?.dispatch(picked);
 
       const { selector } = picked;
       const start = performance.now();
       const row: Trace = { step: ++steps, at: Date.now(), before: state, action, status: 'dispatched' };
       await trace(row);
       const finished = new AbortController();
-      const actionDeadline = AbortSignal.timeout(config.detectors.actionMs);
+      const actionDeadline = AbortSignal.timeout(
+        Math.max(1, Math.floor(Math.min(config.detectors.actionMs, expires - performance.now()))),
+      );
       let unresponsive = false;
       // Flutter can intentionally stop scheduling frames while in the background.
       // This transition has its own PID/foreground checks and the same action deadline.
@@ -879,6 +998,7 @@ export async function explore(
           selector,
           action.input === undefined ? undefined : inputValue(action.input, config),
           AbortSignal.any([signal, actionDeadline]),
+          !!planner && config.runtime === 'web' && !planner.inExternalStage(),
         );
         if (actionDeadline.aborted) result = { ok: false, code: 'TIMEOUT', uncertain: true };
         else if (signal.aborted && !result.ok) result = { ...result, uncertain: true };
@@ -897,14 +1017,51 @@ export async function explore(
       row.durationMs = Math.round(performance.now() - start);
       row.code = result.code;
       row.status = result.uncertain ? 'uncertain' : result.ok ? 'executed' : 'skipped';
+      let gain = false;
       if (!result.uncertain && result.ok) {
         try {
-          const current = await observe();
-          snapshot = { observation: current, actions: candidates(current, adapter.capabilities) };
+          const external = await boundary(picked);
+          let current = await observe();
+          if (
+            planner &&
+            !external &&
+            ((current.loading && !observed.loading) || (current.blank && !observed.blank))
+          ) {
+            const settle = Math.min(expires, performance.now() + 500);
+            while ((current.loading || current.blank) && performance.now() + 100 < settle) {
+              await delay(100, undefined, { signal });
+              await boundary(picked);
+              current = await observe();
+            }
+          }
+          snapshot = { observation: current, actions: available(current) };
           row.after = pageState(current);
           if (current.truncated) graph.truncated = true;
+          const before = graph.nodes.get(state);
+          const destination = graph.nodes.get(row.after);
+          const edgeId = hash([state, row.after, actionId(action)]);
+          gain =
+            !destination ||
+            snapshot.actions.some(({ action }) => !destination.discovered[actionId(action)]) ||
+            (!external && (!before?.executed[actionId(action)] || !graph.edges.has(edgeId)));
           graph.visit(row.after, snapshot.actions, pageIdentity(current));
-          graph.record(state, row.after, action);
+          planner?.see(
+            row.after,
+            current,
+            snapshot.actions,
+            external ? undefined : state,
+            external ? undefined : picked,
+          );
+          if (external) {
+            row.reproducible = false;
+            row.code = 'APP_FOREGROUND_RECOVERED';
+          } else graph.record(state, row.after, action);
+        } catch (error) {
+          if (outcome(error, '').code === 'APP_FOREGROUND_LOST') {
+            row.reproducible = false;
+            row.code = 'APP_FOREGROUND_LOST';
+          }
+          throw error;
         } finally {
           await trace(row);
         }
@@ -918,13 +1075,21 @@ export async function explore(
       if (!result.ok && !safeSkip.has(result.code ?? ''))
         throw new TestError(result.code ?? 'ACTION_FAILED', '探索操作失败。');
       if (replay && !result.ok) return 'path_invalid';
-      lastAction = actionId(action);
       const key = state + actionId(action);
       const previous = attempts.get(key) ?? 0;
       if (previous) repeated++;
       attempts.set(key, previous + 1);
       if (attempts.size >= 100000) attempts.clear();
-      stale++;
+      if (decision && 'candidate' in decision)
+        planner?.record(state, row.after ?? state, decision, action, Math.round(performance.now() - start), {
+          ok: result.ok && row.code !== 'APP_FOREGROUND_RECOVERED',
+          repeated: !!previous,
+          gain,
+        });
+      const recent = recentActionTimes.get(action.tool) ?? [];
+      recent.push(Math.round(performance.now() - start));
+      if (recent.length > 8) recent.shift();
+      recentActionTimes.set(action.tool, recent);
       if (performance.now() - lastCheckpoint > 1000) {
         await save();
         lastCheckpoint = performance.now();
@@ -955,6 +1120,7 @@ export async function explore(
     await flush();
     await diagnose();
     if ((await log.control()) === 'cancel') throw new TestError('CANCELLED', '用户停止 Monkey 探索。');
+    planner?.finish(end);
     return replay ? (issues.has(replay.issue) ? 'reproduced' : 'not_reproduced') : undefined;
   } catch (error) {
     // Renderer/Worker loss can abort the controller while the explorer is
@@ -963,6 +1129,6 @@ export async function explore(
     if (signal.aborted && !outcome(error, '').uncertain) await diagnose();
     throw error;
   } finally {
-    await save();
+    await save(false, true);
   }
 }

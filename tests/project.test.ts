@@ -393,7 +393,17 @@ describe('project-local identity and configuration', () => {
       testIds: ['delete', 'confirm-delete'],
     });
     expect(monkeySettingsSchema.parse(await json(join(directory, 'docs/example/monkey.json')))).toMatchObject(
-      { monkeyProfiles: [{ id: 'web_smoke', runtime: 'web' }] },
+      {
+        monkeyDefaults: {
+          mode: 'planned',
+          planning: { focus: [{ entry: { route: '/' }, weight: 2 }] },
+          deferTargets: { testIds: ['external-help'] },
+        },
+        monkeyProfiles: [{ id: 'web_smoke', runtime: 'web' }],
+      },
+    );
+    expect(await readFile(join(directory, 'docs/example/monkey.json'), 'utf8')).toBe(
+      await readFile('resources/testing/docs/example/monkey.json', 'utf8'),
     );
     for (const { tool, arguments: args } of await json(join(directory, 'docs/example/monkey-quick.json')))
       expect(parseTool(tool, args)).toMatchObject(args);

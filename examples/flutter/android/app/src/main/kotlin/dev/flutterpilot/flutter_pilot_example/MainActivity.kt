@@ -25,6 +25,10 @@ class MainActivity : FlutterActivity() {
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.flutterpilot.example/monkey")
             .setMethodCallHandler { call, result ->
+                if (call.method == "backgroundFixture") {
+                    result.success(moveTaskToBack(true))
+                    return@setMethodCallHandler
+                }
                 if (call.method != "probe" && call.method != "probeWebView") {
                     result.notImplemented()
                     return@setMethodCallHandler

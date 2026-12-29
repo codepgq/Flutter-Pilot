@@ -28,7 +28,8 @@ await writeFile(
 const server = createServer((_req, res) => {
   res.setHeader('content-type', 'text/html');
   res.end(
-    '<!doctype html><button data-testid="fixture" onclick="this.dataset.count=+(this.dataset.count||0)+1">Fixture</button>',
+    '<!doctype html><button data-testid="fixture" onclick="this.dataset.count=+(this.dataset.count||0)+1">Fixture</button>' +
+      '<button data-testid="fault" onclick="throw new Error(\'Synthetic boundary fault\')">Boundary fixture</button>',
   );
 });
 const port = await listen(server);

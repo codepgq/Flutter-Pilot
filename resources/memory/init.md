@@ -68,3 +68,5 @@ HTTP / WS 接入方式、采集前提、Mock 生效的验证依据。
 Flutter 需要人工登录时用 `manualLogin: true`，探索完成后等人关闭用 `holdAfterRun: true`。`list_sessions.monkeySessions` 可按设备选择原 runId；`existingOnly: true` 不启动新 App。仅在用户确认对应阶段后传 deviceId 和 phase 给 `resume_monkey_run`。需要真实人机验证、真机或接入已运行的 App 时用 `live: true`。插件和 MCP 只提供能力与配置，环境、账号和业务操作由本项目管理，默认不限制。`monkeyLive`（排除控件、限定域名和写接口）可选，由项目手动填写。
 
 Monkey 自启动使用已有 Scene 和 `strict_mock` 启动项，通道状态从 `network.channels` 推导，无需额外声明。多 Mock 每段独立启动、验证和清理。运行器保护上限与探索预算分别配置；Web 确需真实页面可见性切换时仅在独立有界面 Chromium 启用。
+
+Monkey 默认 `planned`。用 `plan_quick_monkey` 只读检查预算，用 `quick_run_monkey` 启动预探索和深度测试。定向测试可用 `planning.focus`，已知外跳用 `deferTargets`。运行时计划和覆盖经 `get_monkey_run.explorationPlan` 查阅。

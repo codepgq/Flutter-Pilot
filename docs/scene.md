@@ -70,6 +70,8 @@ Mock 使用假 token 时，登录后的账号详情、地址、组合、通知�
 
 Monkey 专用的起始与恢复动作会检查项目或本轮的控件忽略名单。配置和失败处理见 [Monkey 忽略指定控件](monkey.md#忽略指定控件)。
 
+规划模式可以引用现有 Scene action 进入重点模块。在 `planning.focus[].entry` 填 `action` 与只读 `verify`，用 `start` 或入口首个输入前的正向 `wait_for_widget` 校验起点。入口无需额外必填输入，在同一 Mock 运行段最多自动派发一次。只有终点验证通过才进入重点模块。起始、恢复及重点入口均保留忽略和最终阶段延后规则。详见 [规划式探索](monkey.md#规划式探索与应用边界)。
+
 ## 目录存储
 
 Mock、targets 与 actions 的持久来源是 `.flutter-pilot/scenes/`。旧 `scenes.json` 只由显式迁移工具读取；运行器不回退到旧文件。用例使用独立的 tests/index.json 目录库或旧 `tests.json`；既有 v2 兼容，独立 runner 另支持 v3，见 [测试指南](testing.md#v3-如何等待与判断成功)。

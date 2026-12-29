@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { z } from 'zod';
 import type { WorkbenchState } from '../src/model';
-import { monkeyRequest, quickMonkeyRequest } from '../src/testing/monkey/model';
+import { explorationBudget } from '../src/testing/monkey/budget';
+import { defaultPlanning, monkeyRequest, quickMonkeyRequest } from '../src/testing/monkey/model';
 import { monkeySettingsSchema, type MonkeySettingsDraft } from '../src/testing/monkey/settings';
 
 type Schema = {
@@ -31,6 +32,18 @@ const labels: Record<string, string> = {
   runtime: '运行平台',
   live: '接入已运行的 App',
   mode: '探索模式',
+  planning: '规划参数',
+  scanPercent: '预探索比例（%）',
+  stressPercent: '压力测试比例（%）',
+  focus: '重点模块',
+  entry: '入口',
+  widgetKey: 'Flutter ValueKey',
+  testId: 'Web test-id',
+  route: '页面路由',
+  action: 'Scene 入口动作',
+  weight: '模块权重',
+  targetSeconds: '目标时长（秒）',
+  deferTargets: '最终阶段执行的控件',
   manualLogin: '等待人工登录',
   holdAfterRun: '结束后保留现场',
   mockSceneId: 'Mock Scene ID',
@@ -98,6 +111,7 @@ const options: Record<string, string> = {
   stress: '压力',
   scenario: '场景',
   hybrid: '混合',
+  planned: '规划式探索',
   flutter: 'Flutter',
   web: 'Web',
   disabled: '禁用',
@@ -178,24 +192,78 @@ function MonkeyDelayFields({ value, onChange }: { value: Dict; onChange: (value:
   );
 }
 
-function Fields({ node, value, onChange }: { node: Schema; value: Dict; onChange: (value: Dict) => void }) {
+function PlanningPreview({ effective }: { effective: Dict }) {
+  const planning = (effective.planning ?? {}) as { scanPercent?: number; stressPercent?: number };
+  const scan = planning.scanPercent ?? defaultPlanning.scanPercent;
+  const stress = planning.stressPercent ?? defaultPlanning.stressPercent;
+  if (scan + stress >= 100) return <p role="alert">预探索与压力比例之和须小于 100%。</p>;
+  const configured = (effective.limits ?? {}) as { durationSeconds?: number; maxSteps?: number };
+  const explicit = effective.durationSeconds !== undefined || effective.maxSteps !== undefined;
+  const limits = {
+    durationSeconds: explicit
+      ? (effective.durationSeconds as number | undefined)
+      : configured.durationSeconds,
+    maxSteps: explicit ? (effective.maxSteps as number | undefined) : configured.maxSteps,
+  };
+  const defer = effective.deferTargets as { widgetKeys?: unknown[]; testIds?: unknown[] } | undefined;
+  const deferred =
+    (defer?.widgetKeys?.length ?? 0) +
+    (defer?.testIds?.length ?? 0) +
+    Number(!!effective.flutterDeviceLifecycle || !!effective.webCycleVisibility);
+  const budget = explorationBudget({ mode: 'planned', limits, planning }, deferred);
+  const phases = { scan: '预探索', explore: '深度探索', stress: '压力', external: '最终外跳' } as const;
+  const parts = (Object.keys(phases) as (keyof typeof phases)[]).filter((phase) => budget.percentages[phase]);
+  return (
+    <p aria-label="预算预览">
+      {parts
+        .map((phase) => {
+          const time = budget.time ? ` ${budget.time[phase] / 1000} 秒` : '';
+          const steps = budget.steps ? ` ${budget.steps[phase]} 步` : '';
+          return `${phases[phase]} ${budget.percentages[phase]}%${time}${steps}`;
+        })
+        .join(' · ')}
+    </p>
+  );
+}
+
+function Fields({
+  node,
+  value,
+  effective = value,
+  onChange,
+}: {
+  node: Schema;
+  value: Dict;
+  effective?: Dict;
+  onChange: (value: Dict) => void;
+}) {
+  const focusModule = !!node.properties?.entry;
   return (
     <div className="monkey-fields">
-      {Object.entries(node.properties ?? {}).map(([name, child]) => (
-        <Field
-          key={name}
-          node={child}
-          title={labels[name] ?? name}
-          value={value[name]}
-          onChange={(next) => {
-            if (next === undefined) {
-              const updated = { ...value };
-              delete updated[name];
-              onChange(updated);
-            } else onChange({ ...value, [name]: next });
-          }}
-        />
-      ))}
+      {Object.entries(node.properties ?? {})
+        .filter(([name]) => name !== 'planning' || !effective.mode || effective.mode === 'planned')
+        .map(([name, child]) => (
+          <React.Fragment key={name}>
+            {name === 'planning' && <PlanningPreview effective={effective} />}
+            <Field
+              node={child}
+              title={focusModule && name === 'name' ? '模块名称' : (labels[name] ?? name)}
+              value={value[name]}
+              onChange={(next) => {
+                if (next === undefined) {
+                  const updated = { ...value };
+                  delete updated[name];
+                  onChange(updated);
+                } else {
+                  const updated = { ...value, [name]: next };
+                  if (focusModule && name === 'weight') delete updated.targetSeconds;
+                  if (focusModule && name === 'targetSeconds') delete updated.weight;
+                  onChange(updated);
+                }
+              }}
+            />
+          </React.Fragment>
+        ))}
     </div>
   );
 }
@@ -208,7 +276,7 @@ const fieldGroups = [
   ['Mock 与起点', 'mockSceneId mockSceneIds commonScenes mockDelayMsByScene setup verify start reset'],
   [
     '策略与证据',
-    'strategy evidence detectors expectedPolling syntheticInputs maxInputLength ignoreTargets openReport',
+    'planning deferTargets strategy evidence detectors expectedPolling syntheticInputs maxInputLength ignoreTargets openReport',
   ],
   [
     'Flutter 与 Web',
@@ -216,8 +284,23 @@ const fieldGroups = [
   ],
 ] as const;
 
-function RunFields({ node, value, onChange }: { node: Schema; value: Dict; onChange: (next: Dict) => void }) {
+function RunFields({
+  node,
+  value,
+  inherited,
+  onChange,
+}: {
+  node: Schema;
+  value: Dict;
+  inherited?: Dict;
+  onChange: (next: Dict) => void;
+}) {
   const remaining = { ...node.properties };
+  const effective = {
+    ...inherited,
+    ...value,
+    planning: { ...(inherited?.planning as Dict), ...(value.planning as Dict) },
+  };
   const sections = fieldGroups.map(([name, keys]) => {
     const fields: Record<string, Schema> = {};
     for (const key of keys.split(' ')) {
@@ -233,11 +316,53 @@ function RunFields({ node, value, onChange }: { node: Schema; value: Dict; onCha
         Object.keys(fields).length ? (
           <details className="monkey-field-group" key={name} open={!index}>
             <summary>{name}</summary>
-            <Fields node={{ properties: fields }} value={value} onChange={onChange} />
+            <Fields node={{ properties: fields }} value={value} effective={effective} onChange={onChange} />
           </details>
         ) : null,
       )}
     </div>
+  );
+}
+
+const entries = {
+  widgetKey: 'Flutter ValueKey',
+  testId: 'Web test-id',
+  route: '页面路由',
+  action: 'Scene 动作',
+};
+
+function FocusEntry({
+  node,
+  value,
+  onChange,
+}: {
+  node: Schema;
+  value: Dict;
+  onChange: (value: Dict) => void;
+}) {
+  const selected = Object.keys(entries).find((key) => Object.hasOwn(value, key)) ?? 'widgetKey';
+  const schema = node.anyOf?.find((item) => Object.hasOwn(item.properties ?? {}, selected));
+  return (
+    <fieldset className="monkey-field-group">
+      <legend>入口</legend>
+      <label>
+        入口类型
+        <select
+          value={selected}
+          onChange={(event) => {
+            const key = event.target.value;
+            onChange(key === 'action' ? { action: {}, verify: {} } : { [key]: '' });
+          }}
+        >
+          {Object.entries(entries).map(([key, name]) => (
+            <option key={key} value={key}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {schema && <Fields node={schema} value={value} onChange={onChange} />}
+    </fieldset>
   );
 }
 
@@ -252,6 +377,8 @@ function Field({
   value: unknown;
   onChange: (value: unknown) => void;
 }) {
+  if (node.anyOf && title === labels.entry)
+    return <FocusEntry node={node} value={(value ?? {}) as Dict} onChange={onChange} />;
   if (node.anyOf) {
     const types = node.anyOf;
     const selected = types.findIndex(
@@ -403,9 +530,11 @@ type Section = (typeof sections)[number][0];
 
 function ProfileEditor({
   profiles,
+  defaults,
   onChange,
 }: {
   profiles: NonNullable<MonkeySettingsDraft['monkeyProfiles']>;
+  defaults?: MonkeySettingsDraft['monkeyDefaults'];
   onChange: (profiles: MonkeySettingsDraft['monkeyProfiles']) => void;
 }) {
   const [selected, setSelected] = useState(0);
@@ -452,6 +581,7 @@ function ProfileEditor({
           key={index}
           node={profileSchema}
           value={active}
+          inherited={defaults}
           onChange={(next) => {
             if (next.verify && !active.verify) delete next.start;
             if (next.start && !active.start) delete next.verify;
@@ -468,6 +598,10 @@ function RunSettings({ state, send }: { state: WorkbenchState; send: Send }) {
   const [quick, setQuick] = useState<Dict>({});
   const [advanced, setAdvanced] = useState<Dict>({});
   const request = kind === 'quick' ? quick : advanced;
+  const settings = state.monkeySettings?.settings;
+  const defaults = settings?.monkeyDefaults;
+  const profile = settings?.monkeyProfiles?.find(({ id }) => id === request.profileId);
+  const inherited = { ...defaults, ...profile, planning: { ...defaults?.planning, ...profile?.planning } };
   const validation = (kind === 'quick' ? quickMonkeyRequest : monkeyRequest).safeParse(request);
   return (
     <section className="card monkey-settings-card" aria-label="单次运行">
@@ -484,6 +618,7 @@ function RunSettings({ state, send }: { state: WorkbenchState; send: Send }) {
           key={kind}
           node={requestSchemas[kind]}
           value={request}
+          inherited={inherited}
           onChange={kind === 'quick' ? setQuick : setAdvanced}
         />
       </fieldset>
@@ -607,6 +742,7 @@ export function MonkeySettings({
                 {section === 'profiles' && (
                   <ProfileEditor
                     profiles={draft.monkeyProfiles ?? []}
+                    defaults={draft.monkeyDefaults}
                     onChange={(monkeyProfiles) => setChanges({ ...draft, monkeyProfiles })}
                   />
                 )}

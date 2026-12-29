@@ -60,7 +60,13 @@ exports.run = async () => {
     // The production Workbench route attaches its IDE Webview to the same local test center.
     await workbench.handle({ action: 'tests.monkey', payload: {} });
     if (process.env.PILOT_MONKEY_PHASE === 'dispatch') {
-      const request = { profileId: 'fixture', durationSeconds: 90, seed: 17 };
+      const request = {
+        profileId: 'fixture',
+        mode: 'stress',
+        durationSeconds: 90,
+        seed: 17,
+        ignoreTargets: { testIds: ['fault'] },
+      };
       if (process.env.PILOT_MONKEY_QUICK === '1') {
         const prompt = await client.getPrompt({
           name: 'monkey_testing',
@@ -70,7 +76,14 @@ exports.run = async () => {
         const plan = await call('plan_quick_monkey', {});
         assert.equal(plan.start, 'observe');
         assert.equal(plan.runtime, 'web');
-        ({ runId } = await call('quick_run_monkey', { durationSeconds: 90, openReport: false }));
+        assert.equal(plan.mode, 'planned');
+        assert.equal(plan.strategy.budget.percentages.scan, 10);
+        ({ runId } = await call('quick_run_monkey', {
+          mode: 'stress',
+          durationSeconds: 90,
+          ignoreTargets: request.ignoreTargets,
+          openReport: false,
+        }));
       } else {
         assert.equal((await call('preflight_monkey', request)).profile.runtime, 'web');
         ({ runId } = await call('run_monkey', request));
@@ -78,6 +91,19 @@ exports.run = async () => {
       const state = await poll((run) => run.status === 'running' && run.steps >= 2);
       const centerRun = await (await fetch(center + 'monkey/' + runId)).json();
       assert.equal(centerRun.runId, runId);
+      assert.equal(centerRun.explorationPlan.phase, 'explore');
+      assert.deepEqual(
+        state.explorationPlan.modules.map(({ id }) => id),
+        ['auto'],
+      );
+      const graph = await call('get_monkey_graph', { runId, limit: 1 });
+      assert.equal(graph.nodes[0].module, 'auto');
+      assert.ok(['partial', 'exhausted'].includes(graph.nodes[0].exploration));
+      const { discovered, executed, uncoveredActions } = graph.nodes[0];
+      assert.deepEqual(
+        uncoveredActions,
+        Object.keys(discovered).filter((id) => !executed[id]),
+      );
       assert.equal((await cli('status', '--run-id', runId)).runId, runId);
       await writeFile(marker, JSON.stringify({ runId, steps: state.steps }));
       handoff = true;
@@ -105,6 +131,28 @@ exports.run = async () => {
       assert.match(html, /Monkey 探索/);
       assert.match(html, /cancelled/);
       console.log('MONKEY_IDE_REOPEN_PASS', runId, cancelled.steps, cancelled.report);
+      if (process.env.PILOT_MONKEY_QUICK === '1') {
+        ({ runId } = await call('quick_run_monkey', {
+          mode: 'planned',
+          maxSteps: 100,
+          deferTargets: { testIds: ['fault'] },
+          openReport: false,
+        }));
+        const finished = await poll((run) => ['completed', 'failed'].includes(run.status));
+        assert.equal(finished.cleanup, 'confirmed');
+        assert.equal(finished.explorationPlan.external.executed, 1);
+        const page = await call('get_monkey_issues', { runId, limit: 1 });
+        assert.equal(page.total, 1);
+        const [issue] = page.issues;
+        assert.equal(issue.kind, 'WEB_PAGE_ERROR');
+        assert.equal(issue.lastOccurrence.exploration.phase, 'external');
+        assert.equal(issue.lastOccurrence.exploration.event, 'external-dispatched');
+        assert.deepEqual(await call('get_monkey_issues', { runId, offset: 1, limit: 1 }), {
+          total: 1,
+          issues: [],
+        });
+        console.log('MONKEY_IDE_EXPLORATION_EVIDENCE_PASS', runId);
+      }
     }
   } finally {
     if (runId && !handoff && call) await call('cancel_monkey_run', { runId }).catch(() => {});

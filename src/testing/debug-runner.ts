@@ -4,10 +4,13 @@ import { monkeyLivePolicy } from './monkey/live-policy';
 import {
   adapt,
   httpReceipt,
-  monkeyIgnoreArgs,
+  monkeySceneArgs,
   networkBuffer,
   networkMonitor,
   sceneRecovery,
+  focusScene,
+  flutterBoundary,
+  guardScene,
   wsReceipt,
   type MonkeyRuntime,
 } from './monkey/runtime';
@@ -2541,6 +2544,14 @@ export async function runDebugSuite(options: {
           for (const row of http.ws.records()) receipts.offer(wsReceipt(row));
           http.rollingEvidence(consumeHttp);
           http.ws.rollingEvidence((row) => receipts.offer(wsReceipt(row)));
+          const boundary = flutterBoundary(
+            (until) => ui.execute('monkey_app_lifecycle', {}, until),
+            monkeyLifecycle && {
+              foreground: monkeyLifecycle.foregroundStatus,
+              restoreForeground: monkeyLifecycle.restoreForeground,
+            },
+          );
+          const checkedScene = guardScene(execute, boundary);
           const adapter = adapt(monkey.config, {
             healthCheck: (signal) => ui.heartbeat(signal),
             execute: async (tool, args, until) => {
@@ -2564,7 +2575,9 @@ export async function runDebugSuite(options: {
               signal.throwIfAborted();
               return usage.heapUsage;
             },
-            recover: sceneRecovery(monkey.config, snapshot, execute),
+            boundary,
+            recover: sceneRecovery(monkey.config, snapshot, checkedScene),
+            focus: focusScene(monkey.config, snapshot, checkedScene),
             network: receipts.rows,
             networkOmitted: receipts.omitted,
             flushDiagnostics: async (until) => {
@@ -2629,7 +2642,7 @@ export async function runDebugSuite(options: {
       const start = performance.now();
       const result = await automation.execute(
         tool,
-        { ...args, ...(options.monkey && monkeyIgnoreArgs(options.monkey.config)), backend: 'flutter' },
+        { ...args, ...(options.monkey && monkeySceneArgs(options.monkey.config)), backend: 'flutter' },
         actionSignal,
       );
       const duration = Math.round(performance.now() - start);
@@ -3066,16 +3079,17 @@ export async function runDebugSuite(options: {
           monkeyLifecycle = deviceLifecycle(
             permissionSession,
             pid,
-            async (until) =>
-              !!(
-                simulatorOwner && (await simulatorPid(simulatorOwner.device, simulatorOwner.appId)) === pid
-              ) ||
-              !!(
-                androidOwner &&
-                (
-                  await automationRuntime.androidAppProcess(androidOwner.device, androidOwner.appId, until)
-                ).includes(pid!)
-              ),
+            async (until) => {
+              if (simulatorOwner)
+                return (await simulatorPid(simulatorOwner.device, simulatorOwner.appId)) === pid;
+              if (!androidOwner) return false;
+              const running = await automationRuntime.androidAppProcess(
+                androidOwner.device,
+                androidOwner.appId,
+                until,
+              );
+              return running.length === 1 && running[0] === pid;
+            },
             async (until) => {
               const state = await ui.execute('get_interactive_elements', { monkey: true }, until);
               return {
