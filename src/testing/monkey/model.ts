@@ -49,7 +49,33 @@ const flutterChannels = z
     webView: flutterChannelMode,
   })
   .strict();
+const sessionOptions = {
+  manualLogin: z.boolean().optional(),
+  holdAfterRun: z.boolean().optional(),
+};
+const marker = z.string().min(1).max(512);
+export const monkeyIgnoreTargets = z
+  .object({
+    widgetKeys: z.array(z.union([marker, z.number().int().safe()])).optional(),
+    testIds: z.array(marker).optional(),
+  })
+  .strict();
+export type MonkeyIgnoreTargets = z.infer<typeof monkeyIgnoreTargets>;
+
+export function combineMonkeyIgnoreTargets(
+  ...lists: (MonkeyIgnoreTargets | undefined)[]
+): MonkeyIgnoreTargets | undefined {
+  const widgetKeys = [...new Set(lists.flatMap((list) => list?.widgetKeys ?? []))];
+  const testIds = [...new Set(lists.flatMap((list) => list?.testIds ?? []))];
+  return widgetKeys.length || testIds.length ? { widgetKeys, testIds } : undefined;
+}
+
 const profileShape = {
+  ...sessionOptions,
+  ignoreTargets: monkeyIgnoreTargets.optional(),
+  /** Attach to an App the user already runs, optionally limited by the host's monkeyLive settings. */
+  live: z.boolean().optional(),
+  commonScenes: z.array(id).max(20).optional(),
   runtime: z.enum(['flutter', 'web']),
   mode: z.enum(['random', 'smart', 'scenario', 'stress', 'hybrid']).default('hybrid'),
   mockSceneId: id.optional(),
@@ -58,7 +84,8 @@ const profileShape = {
     .refine((entries) => Object.keys(entries).length <= 16)
     .default({}),
   setup: actionRef.optional(),
-  verify: actionRef,
+  verify: actionRef.optional(),
+  start: z.literal('observe').optional(),
   reset: actionRef.optional(),
   limits: limits.default({}),
   strategy: weights.default({ smart: 60, random: 25, stress: 15 }),
@@ -102,7 +129,10 @@ const profileShape = {
   crashRestarts: z.number().int().min(0).max(2).default(0),
   runnerTimeoutSeconds: count(defaultRunnerTimeoutSeconds).optional(),
 };
-export const monkeyProfile = z.object({ id, name: z.string().min(1).max(128), ...profileShape }).strict();
+export const monkeyProfile = z
+  .object({ id, name: z.string().min(1).max(128), ...profileShape })
+  .strict()
+  .refine(({ verify, start }) => !!verify !== !!start, '请指定起点验证动作或运行时起点观察。');
 export const monkeyProfiles = z
   .array(monkeyProfile)
   .max(50)
@@ -144,6 +174,46 @@ export const monkeyRequest = z
     seed: z.number().int().min(0).max(0xffffffff).optional(),
   })
   .strict();
+export const monkeyDefaults = z
+  .object({
+    ...sessionOptions,
+    commonScenes: profileShape.commonScenes,
+    mockSceneId: id,
+    setup: actionRef,
+    verify: actionRef,
+    reset: actionRef,
+    flutterIsolation: profileShape.flutterIsolation,
+    flutterChannels: profileShape.flutterChannels,
+    webAssets: profileShape.webAssets.unwrap(),
+  })
+  .partial()
+  .strict();
+
+export const quickMonkeyRequest = monkeyRequest
+  .pick({
+    live: true,
+    manualLogin: true,
+    holdAfterRun: true,
+    profileId: true,
+    mockSceneId: true,
+    mockSceneIds: true,
+    setup: true,
+    verify: true,
+    deviceId: true,
+    durationSeconds: true,
+    maxSteps: true,
+    seed: true,
+    mode: true,
+    ignoreTargets: true,
+    runnerTimeoutSeconds: true,
+    webAssets: true,
+  })
+  .extend({ openReport: z.boolean().optional(), existingOnly: z.boolean().optional() })
+  .strict();
+
+export type QuickMonkeyRequest = z.input<typeof quickMonkeyRequest>;
+export type StartReceipt = { fingerprint: string; samples: number; controls: number };
+
 export function resolveMonkeyProfile(
   runtime: Source,
   input: MonkeyRequest,
@@ -156,17 +226,28 @@ export function resolveMonkeyProfile(
     durationSeconds: durationSeconds ?? overrides.limits?.durationSeconds,
     maxSteps: maxSteps ?? overrides.limits?.maxSteps,
   };
-  return monkeyProfile.parse({
+  const live = overrides.live ?? selected?.live;
+  // A live session waits for the user by default. An explicit value or a login action turns that off.
+  const manualLogin =
+    overrides.manualLogin ?? selected?.manualLogin ?? (live && !(overrides.setup ?? selected?.setup));
+  const profile = monkeyProfile.parse({
     id: 'monkey',
     name: 'Monkey 探索',
     runtime,
     ...selected,
     ...overrides,
+    ...(manualLogin ? { setup: undefined, ...(live ? {} : { reset: undefined }) } : {}),
+    // The user's App always stays open, so there is nothing to hold.
+    ...(live ? { manualLogin, holdAfterRun: undefined } : {}),
+    verify: overrides.start ? undefined : (overrides.verify ?? selected?.verify),
+    start: overrides.verify ? undefined : (overrides.start ?? selected?.start),
     limits: budget.durationSeconds !== undefined || budget.maxSteps !== undefined ? budget : selected?.limits,
     mockDelayMsByScene: { ...selected?.mockDelayMsByScene, ...overrides.mockDelayMsByScene },
     detectors: { ...selected?.detectors, ...overrides.detectors },
     evidence: { ...selected?.evidence, ...overrides.evidence },
   });
+  const ignoreTargets = combineMonkeyIgnoreTargets(selected?.ignoreTargets, overrides.ignoreTargets);
+  return ignoreTargets ? { ...profile, ignoreTargets } : profile;
 }
 export const runIdSchema = z.string().uuid();
 export const issueIdSchema = z.string().regex(/^[a-f0-9]{24}$/);
@@ -309,6 +390,8 @@ export type Status =
   | 'queued'
   | 'preparing'
   | 'running'
+  | 'waiting_login'
+  | 'waiting_release'
   | 'paused'
   | 'stopping'
   | 'finalizing'
@@ -323,6 +406,15 @@ export interface MonkeyState {
   runtime: Source;
   mode: MonkeyConfig['mode'];
   status: Status;
+  handoff?: { phase: 'login' | 'release'; deviceId: string; platform: string; since: number };
+  loginConfirmedAt?: number;
+  live?: {
+    blockedRequests: number;
+    excludedControls: number;
+    allowedHosts?: string[];
+    denyActions?: string[];
+  };
+  releasedAt?: number;
   startedAt: number;
   finishedAt?: number;
   heartbeat: number;
@@ -353,13 +445,18 @@ export interface MonkeyState {
     mockSceneIds?: string[];
     limits: MonkeyConfig['limits'];
     effective?: {
+      live?: boolean;
+      manualLogin?: boolean;
+      holdAfterRun?: boolean;
       strategy: MonkeyConfig['strategy'];
       detectors: MonkeyConfig['detectors'];
       evidence: MonkeyConfig['evidence'] & { trace: true };
       setup?: MonkeyConfig['setup'];
-      verify: MonkeyConfig['verify'];
+      verify?: MonkeyConfig['verify'];
+      start?: MonkeyConfig['start'];
       reset?: MonkeyConfig['reset'];
       maxInputLength: number;
+      ignoredTargetCount?: number;
       runnerTimeoutSeconds?: number;
       syntheticInputCount: number;
       expectedPollingCount: number;
@@ -383,6 +480,7 @@ export interface MonkeyState {
     report?: string;
     restartAfterCrash?: boolean;
   }[];
+  startObservations?: Record<number, StartReceipt>;
   report?: string;
   result?: 'issues_found' | 'no_issues_observed';
   elapsedMs?: number;

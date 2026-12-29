@@ -70,6 +70,36 @@ describe('Monkey step boundaries', () => {
     );
     expect(resolved.limits).toEqual({ maxSteps: 10 });
   });
+  it('verifies the observed entry before any input and preserves startup isolation failures', async () => {
+    const perform = vi.fn(async () => ({ ok: true }));
+    const adapter = fixture({ perform });
+    const log = recorder();
+    let fingerprint: string | undefined;
+    log.start = {
+      verified: async (receipt) => {
+        expect(receipt.samples).toBe(3);
+        expect(receipt.controls).toBe(1);
+        expect(perform).not.toHaveBeenCalled();
+        fingerprint = receipt.fingerprint;
+      },
+    };
+    const auto = { ...profile, verify: undefined, start: 'observe' as const, limits: { maxSteps: 1 } };
+    await explore(adapter, auto, 1, log, AbortSignal.timeout(5000));
+    expect(perform).toHaveBeenCalledTimes(1);
+    expect(fingerprint).toMatch(/^[a-f0-9]{24}$/);
+    perform.mockClear();
+    await expect(
+      explore(
+        fixture({ perform, diagnostics: () => [{ kind: 'EGRESS_BLOCKED', severity: 'environment' }] }),
+        auto,
+        1,
+        log,
+        AbortSignal.timeout(5000),
+      ),
+    ).rejects.toMatchObject({ code: 'EGRESS_BLOCKED' });
+    expect(perform).not.toHaveBeenCalled();
+  });
+
   it('stops on a dispatched edit even if its error would normally be safe to skip', async () => {
     const execute = vi.fn(async () => ({ ok: false, code: 'NOT_FOUND', dispatched: true }));
     const adapter = adapt(profile, {

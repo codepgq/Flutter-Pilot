@@ -20,14 +20,55 @@ const networkOnly = process.argv.includes('--network-diagnostics');
 const heapOnly = process.argv.includes('--heap');
 const headed = process.argv.includes('--headed');
 const reportUI = process.argv.includes('--report-ui');
+const quickOnly = process.argv.includes('--quick');
+const ignoredOnly = process.argv.includes('--ignore-targets');
+const opener = { darwin: 'open', linux: 'xdg-open' }[process.platform];
 const ownedServer = process.argv.includes('--owned-server');
 const root = await mkdtemp(join(tmpdir(), 'pilot-monkey-web-'));
 const project = join(root, '.flutter-pilot');
 await mkdir(project);
+const openReceipt = join(root, 'opened-reports');
+if (quickOnly && opener) {
+  const bin = join(root, 'test-bin');
+  await mkdir(bin);
+  await writeFile(join(bin, opener), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$PILOT_MONKEY_OPEN_RECEIPT"\n', {
+    mode: 0o700,
+  });
+  process.env.PILOT_MONKEY_OPEN_RECEIPT = openReceipt;
+  process.env.PATH = bin + ':' + process.env.PATH;
+}
+async function expectOpened(report) {
+  if (!opener) return;
+  const deadline = Date.now() + 5000;
+  do {
+    const paths = await readFile(openReceipt, 'utf8').catch(() => '');
+    if (paths.split('\n').includes(report)) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  throw new Error('Report was not opened: ' + report);
+}
 const routes = [],
   upgrades = [];
 let browserApp = 'issue';
 const startHTML = () => {
+  if (browserApp === 'entry-busy')
+    return '<!doctype html><title>Fixture</title><div role="progressbar" aria-label="Fixture startup"></div>';
+  if (browserApp === 'quick')
+    return '<!doctype html><button onclick="this.dataset.clicked=1">Fixture control without a test ID</button>';
+  if (browserApp === 'ignore-targets')
+    return `<!doctype html><p data-testid="submit">Ready</p>
+      <button data-testid="skip" onclick="throw new Error('protected direct click')">Direct</button>
+      <button data-testid="skip" onclick="throw new Error('protected duplicate click')">Duplicate</button>
+      <div data-test-id="wrapper"><button data-testid="descendant" onclick="throw new Error('protected ancestor click')">Nested</button></div>
+      <button test-id="inline" onclick="throw new Error('protected alternate attribute')">Inline</button>
+      <button data-testid="mixed-case">Allowed</button>
+      <button data-testid="skip-extra" onclick="throw new Error('protected after pointerdown')">Changes during input</button>
+      <iframe data-testid="frame-skip" src="/embedded"></iframe>
+      <script>
+        document.querySelector('[data-testid=skip-extra]').addEventListener('pointerdown', (event) => {
+          if (event.button === 0) event.currentTarget.setAttribute('test-id','dynamic');
+        });
+      </script>`;
   if (browserApp.startsWith('visibility'))
     return `<!doctype html><link rel="icon" href="data:,"><p data-testid="submit">Verified fixture home</p>
       <button data-testid="visibility-observed" hidden>Observed both visibility transitions</button>
@@ -224,6 +265,7 @@ await scenes.importPackage(
         targets: {
           submit: { source: 'web', testId: 'submit' },
           signIn: { source: 'web', testId: 'sign-in' },
+          ...(ignoredOnly ? { nested: { source: 'web', role: 'button', name: 'Nested' } } : {}),
           ...(roleOnly
             ? { roleFixture: { source: 'web', role: 'button', name: 'Fixture critical action' } }
             : {}),
@@ -239,6 +281,15 @@ await scenes.importPackage(
             name: 'Open synthetic home',
             steps: [{ id: 'submit', type: 'tap', target: 'signIn' }],
           },
+          ...(ignoredOnly
+            ? [
+                {
+                  id: 'protected-setup',
+                  name: 'Attempt protected control by role',
+                  steps: [{ id: 'nested', type: 'tap', target: 'nested' }],
+                },
+              ]
+            : []),
         ],
         httpRules: [
           {
@@ -422,7 +473,14 @@ async function verifyReportPages(runs) {
   const indexPath = join(project, 'tests', 'index.json');
   const prior = await readFile(indexPath, 'utf8');
   const index = JSON.parse(prior);
-  const noProfiles = JSON.stringify({ ...index, launch: { ...index.launch, monkeyProfiles: [] } });
+  const noProfiles = JSON.stringify({
+    ...index,
+    launch: {
+      ...index.launch,
+      monkeyProfiles: [],
+      ...(quickOnly ? { monkeyDefaults: { mockSceneId: 'ui' } } : {}),
+    },
+  });
   await writeFile(indexPath, noProfiles);
   const center = spawn(process.execPath, [host.entry, 'center', '--project', root], {
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -438,13 +496,45 @@ async function verifyReportPages(runs) {
     centerPage.on('pageerror', (error) => pageErrors.push(error.message));
     await centerPage.goto(url);
     await centerPage.getByRole('link', { name: 'Monkey 测试' }).click();
+    if (quickOnly) {
+      const check = centerPage.getByRole('button', { name: '检查环境' });
+      await check.click();
+      await centerPage.getByText('请登记或传入 webAssets', { exact: false }).waitFor();
+      const advanced = centerPage.getByText('高级选项', { exact: true });
+      await advanced.click();
+      // This synthetic host serves the entire fixture as the static entry.
+      await centerPage.locator('#monkey-assets').fill('/');
+      await centerPage.getByLabel('忽略 Web test-id（每行一个）').fill('danger-one\ndanger-two');
+      await check.click();
+      await centerPage.getByText('运行时观察起点', { exact: false }).waitFor();
+      assert.equal(await centerPage.locator('#monkey-profile').inputValue(), '@auto');
+      assert.equal(await centerPage.locator('#monkey-verify').isVisible(), false);
+      await centerPage.locator('#monkey-steps').fill('2');
+      const pending = centerPage.waitForResponse(
+        (response) => response.url().endsWith('/monkey/quick-run') && response.request().method() === 'POST',
+      );
+      await centerPage.getByRole('button', { name: '开始探索' }).click();
+      const response = await pending;
+      assert.deepEqual(response.request().postDataJSON().ignoreTargets, {
+        testIds: ['danger-one', 'danger-two'],
+      });
+      assert.ok(response.ok(), await response.text());
+      const { runId } = await response.json();
+      const automatic = await waitUntil(runId, (state) => state.status === 'completed');
+      assert.equal(automatic.steps, 2);
+      assert.ok(automatic.startObservations[1].samples >= 3);
+      await expectOpened(automatic.report);
+      runs.push({ ...automatic, severity: 'passed' });
+      await advanced.click();
+    }
+    await centerPage.locator('#monkey-profile').selectOption('');
     await centerPage.locator('#monkey-verify').fill('ui/verify');
     await centerPage.locator('#monkey-mocks').fill('ui');
     await centerPage.locator('#monkey-steps').fill('3');
     await centerPage.getByText('高级选项', { exact: true }).click();
     await centerPage.locator('#monkey-runner-timeout').fill('60');
     await centerPage.getByRole('button', { name: '检查环境' }).click();
-    await centerPage.getByText('配置通过，隔离通道将在启动时验证。').waitFor();
+    await centerPage.getByText('隔离与起点将在启动时验证。').waitFor();
     const dispatched = centerPage.waitForResponse(
       (response) => response.url().endsWith('/monkey/run') && response.request().method() === 'POST',
     );
@@ -528,7 +618,128 @@ try {
   assert.equal(preflight.profile.runtime, 'web');
   assert.equal(preflight.environment.browser, 'chromium');
   assert.equal(preflight.environment.localServer, 'existing_required');
-  if (headed) {
+  if (ignoredOnly) {
+    browserApp = 'ignore-targets';
+    const launchFile = join(project, 'suites.json');
+    const current = JSON.parse(await readFile(launchFile, 'utf8'));
+    const monkeyProfiles = current.monkeyProfiles.map((profile) => ({
+      ...profile,
+      ignoreTargets: { testIds: ['inline'] },
+      webAssets: ['/', '/embedded'],
+    }));
+    current.monkeyIgnoreTargets = { testIds: ['skip'] };
+    delete current.monkeyProfiles;
+    await writeFile(launchFile, JSON.stringify(current));
+    await writeFile(join(project, 'monkey.json'), JSON.stringify({ monkeyProfiles }));
+    await writeFile(
+      join(project, 'monkey-ignore.json'),
+      JSON.stringify({ testIds: ['wrapper', 'frame-skip'] }),
+    );
+    const request = { profileId: 'smoke', ignoreTargets: { testIds: ['dynamic', 'MIXED-CASE'] } };
+    const planned = await api.planQuickMonkey(root, request);
+    assert.deepEqual(planned.ignoreTargets.testIds, [
+      'skip',
+      'wrapper',
+      'frame-skip',
+      'inline',
+      'dynamic',
+      'MIXED-CASE',
+    ]);
+    const state = await run({ ...request, mode: 'smart', maxSteps: 20, seed: 7 });
+    assert.equal(state.status, 'completed', JSON.stringify(state));
+    assert.equal(state.issues, 0);
+    assert.equal(state.plan.effective.ignoredTargetCount, 6);
+    const trace = (await readFile(join(project, 'reports', state.runId, 'trace.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+      .filter(({ status }) => status !== 'dispatched');
+    assert.ok(
+      trace.some(({ action, status }) => action.stable?.testId === 'mixed-case' && status === 'executed'),
+    );
+    assert.ok(
+      trace.some(
+        ({ action, code }) => action.stable?.testId === 'skip-extra' && code === 'MONKEY_TARGET_IGNORED',
+      ),
+    );
+    assert.ok(trace.every(({ action }) => ['mixed-case', 'skip-extra'].includes(action.stable?.testId)));
+    const beforeSetup = await run({ ...request, setup: { sceneId: 'ui', actionId: 'protected-setup' } });
+    assert.equal(beforeSetup.steps, 0);
+    assert.match(beforeSetup.status, /^(failed|blocked)$/);
+    assert.match(await readFile(beforeSetup.report, 'utf8'), /MONKEY_TARGET_IGNORED/);
+    console.log(
+      'Protected Web targets were excluded, blocked in setup by role, and blocked when marked during input.',
+    );
+  } else if (quickOnly) {
+    const launchFile = join(project, 'suites.json');
+    const current = JSON.parse(await readFile(launchFile, 'utf8'));
+    const launch = JSON.stringify({
+      ...current,
+      monkeyProfiles: [],
+      monkeyDefaults: { mockSceneId: 'ui', webAssets: ['/'] },
+    });
+    await writeFile(launchFile, launch);
+    const before = await readFile(join(project, 'scenes', 'index.json'), 'utf8');
+    const plan = cli('plan', '--steps', '2');
+    assert.equal(plan.runtime, 'web');
+    assert.equal(plan.start, 'observe');
+    assert.equal(plan.mockSceneId, 'ui');
+    assert.equal(plan.limits.maxSteps, 2);
+    assert.deepEqual((await api.listMonkeyRuns(root)).runs, []);
+    const request = join(root, 'quick.json');
+    await writeFile(request, JSON.stringify(opener ? {} : { openReport: false }));
+    browserApp = 'quick';
+    const launched = cli('quick', '--steps', '2', '--file', request);
+    const passed = await waitUntil(launched.runId, ({ finishedAt }) => finishedAt);
+    assert.equal(passed.status, 'completed', JSON.stringify(passed));
+    await expectOpened(passed.report);
+    assert.equal(passed.steps, 2);
+    assert.ok(passed.startObservations[1].samples >= 3);
+    assert.equal(passed.analysis.findings.length, 0);
+    assert.equal(passed.analysis.coverage.states, passed.states);
+    assert.equal((await traceOf(passed)).length, 2);
+    assert.equal(await readFile(launchFile, 'utf8'), launch);
+    assert.equal(await readFile(join(project, 'scenes', 'index.json'), 'utf8'), before);
+
+    browserApp = 'blocked';
+    const blocked = await api.quickRunMonkey(host, { maxSteps: 2, openReport: Boolean(opener) });
+    const failure = await waitUntil(blocked.runId, ({ finishedAt }) => finishedAt);
+    assert.equal(failure.status, 'failed', JSON.stringify(failure));
+    await expectOpened(failure.report);
+    assert.ok(failure.analysis.findings.some(({ kind }) => kind === 'MISSING_MOCK'));
+    assert.ok(routes.every((path) => path === '/'));
+
+    browserApp = 'entry-busy';
+    const idle = await api.quickRunMonkey(host, { maxSteps: 2, openReport: Boolean(opener) });
+    const empty = await waitUntil(idle.runId, ({ finishedAt }) => finishedAt, 25000);
+    assert.equal(empty.reason, 'MONKEY_START_UNVERIFIED', JSON.stringify(empty));
+    assert.equal(empty.steps, 0);
+    assert.equal(empty.cleanup, 'confirmed');
+    await expectOpened(empty.report);
+
+    browserApp = 'issue';
+    const original = await api.quickRunMonkey(host, { maxSteps: 2, openReport: false });
+    const issueRun = await waitUntil(original.runId, ({ finishedAt }) => finishedAt);
+    const [issue] = (await api.monkeyEvidence(root, issueRun.runId, 'issues')).issues;
+    assert.equal(issue.kind, 'WEB_PAGE_ERROR', JSON.stringify(issueRun));
+    const replay = await run({}, { sourceRunId: issueRun.runId, issueId: issue.id });
+    assert.equal(replay.replay, 'reproduced', JSON.stringify(replay));
+    assert.equal(replay.startObservations[1].fingerprint, issueRun.startObservations[1].fingerprint);
+    browserApp = 'quick';
+    const changed = await run({}, { sourceRunId: issueRun.runId, issueId: issue.id });
+    assert.equal(changed.reason, 'MONKEY_START_CHANGED', JSON.stringify(changed));
+    assert.equal(changed.steps, 0);
+    assert.equal(changed.cleanup, 'confirmed');
+
+    browserApp = 'soak';
+    if (reportUI)
+      await verifyReportPages([
+        { ...passed, severity: 'passed' },
+        { ...failure, severity: 'failed' },
+        { ...empty, severity: 'failed' },
+      ]);
+    console.log('One-Prompt Web reports:', passed.report, failure.report, empty.report);
+  } else if (headed) {
     const cache = join(root, 'unprepared-browser');
     const missingBrowser = JSON.parse(
       execFileSync(

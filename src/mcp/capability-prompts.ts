@@ -18,6 +18,7 @@ export const capabilityPromptTemplates = {
     referenceOnly: true,
     steps: [
       '本 Prompt 用于查阅能力，不执行 UI、不启动 App、不修改 Mock，无需 list_sessions、sessionId 或在线 IDE。下方工具清单由实际注册表生成，每个工具均可通过同名 prompts/get 查阅步骤与生产参数 schema。',
+      '项目和全局适配共用本机桥接。安装脚本、受信任的本地插件激活及 MCP 开启、检查或适配时会校验并同步随包版本，不改客户端配置。已有进程需重连；如 list_sessions 返回 versionMismatchCount，请更新并重载对应 IDE 窗口，再重连 MCP。',
       '接入客户端可在工作台 MCP → Agent 适配中选择 Claude Code CLI、Codex CLI、Codex App 或 Cursor，再选择项目 / 全局并一键适配。Cursor 使用独立的 .cursor/mcp.json，在 Cursor MCP 设置中确认 flutter-pilot 已启用；详细路径见 overview.agentAdapters。配置成功和桥接自检不代表目标客户端已连接，实际握手单独显示；读取本 Prompt 不会写入配置。',
       `用户任务 → 功能 → 工具与前提：\n${describeCapabilityRoutes()}`,
       '截图、截屏、screenshot、长截图或布局验收的目标是当前 Flutter App 时，优先读取 app_screenshot 并使用 take_screenshot；普通截图不需要 Key、Scene、Mock 或 Appium。',
@@ -67,7 +68,7 @@ export const capabilityPromptTemplates = {
       '把复用步骤放在 scenes/ 目录中的纯操作 Scene，按不同起始页保留稳定业务入口 ID，各入口 call 公共核心。目录只索引 sceneId/actionId、前提、参数、终点和验证状态，不复制步骤或另建运行 catalogue；可复用模板按项目约定归档。配置不写真实凭据、临时 sessionId 或认证 VM 地址。',
       '目录配置由 scenes/index.json version:2 映射到 Scene 目录，scene.json 映射 http/、ws/、actions/ 独立文件，targets.json 为选择器字典，非空正文默认 bodyFile/textFile 指向所属 bodies/；不可越界或用符号链接。list_scenes(offset,limit,search) 默认50、最多200。旧 scenes.json 使用显式迁移工具 --check / --apply，保留旧文件、拒绝覆盖已有目录；v2 自包含交换包正文内联，导出包含 call 依赖，追加导入不改变激活。overview.sceneStorage 与 workflow.reusable.storage 提供完整结构及冲突恢复说明。托管 Chromium 的 loopback HTTP 场景支持 dynamic JSONata，以 request 和 Context 内 state 生成响应，详见 http.fields.dynamic。',
       '保存后 reload_rules 加载快照，再 list_scene_actions 复核。无效 target、缺参数、坏引用、调用循环和展开限额必须在 UI 动作前预检拒绝；整理旧动作要比较展开后的原子工具、选择器、输入及 secret 传播。按 scene_action_quick_run 实际验证最终 UI 和本轮网络，分别记录 schema 校验、设备实测与未验证范围。',
-      '宿主使用手册 .flutter-pilot/docs/README.md 介绍 Scene、API Mock、UI 操作与测试，配套模板在 .flutter-pilot/docs/example/。环境和断言按 files.tests 定位到 tests/index.json 目录库或旧 tests.json，支持 v2/v3：mock_scene 下外层 sceneId 选择 Mock，real_api 只复用操作。action:{sceneId,actionId} 指定操作来源，setup 用同样 action 引用及显式输入映射。list_tests / run_test / get_test_run / resume_test_run / cancel_test_run 负责执行、证据及临时环境清理；工作台迁移旧 workflowId 时要求唯一匹配健康 Scene action。',
+      '宿主使用手册 .flutter-pilot/docs/README.md 介绍 Scene、API Mock、UI 操作与测试，配套模板在 .flutter-pilot/docs/example/。手册和模板由随包版本直接覆盖，并由 Git 忽略。环境和断言按 files.tests 定位到 tests/index.json 目录库或旧 tests.json，支持 v2/v3：mock_scene 下外层 sceneId 选择 Mock，real_api 只复用操作。action:{sceneId,actionId} 指定操作来源，setup 用同样 action 引用及显式输入映射。list_tests / run_test / get_test_run / resume_test_run / cancel_test_run 负责执行、证据及临时环境清理；工作台迁移旧 workflowId 时要求唯一匹配健康 Scene action。',
     ],
   },
 } as const satisfies Record<string, PromptTemplate>;

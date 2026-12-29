@@ -1,6 +1,7 @@
 import {
   adapt,
   httpReceipt,
+  monkeyIgnoreArgs,
   networkBuffer,
   networkMonitor,
   sceneRecovery,
@@ -57,6 +58,7 @@ export interface BrowserControllerOptions {
   batchUrl?: string;
   monkey?: {
     config: MonkeyRuntime['config'];
+    runtimeEntry?: import('../testing/model').TestCase;
     snapshot: SceneDocument;
     run: (adapter: import('../testing/monkey/engine').Adapter, signal: AbortSignal) => Promise<void>;
     screenshot?: (id: string, data: Buffer) => Promise<string>;
@@ -256,6 +258,7 @@ export class BrowserController extends EventEmitter {
             ? {
                 entry: this.options.batchUrl,
                 assets: this.options.monkey.config.webAssets,
+                ignoreTestIds: this.options.monkey.config.ignoreTargets?.testIds,
                 locale: this.options.monkey.config.webLocale,
                 rotateViewport: this.options.monkey.config.webRotateViewport,
                 cycleVisibility: this.options.monkey.config.webCycleVisibility,
@@ -663,6 +666,7 @@ export class BrowserController extends EventEmitter {
       },
     });
     c.tests = new TestController(new TestStore(this.options.rulesDirectory), {
+      runtimeEntry: this.options.monkey?.runtimeEntry,
       uiSource: 'web',
       screenshotEvidence: this.options.batchScreenshot
         ? async (run, assertion, signal) => {
@@ -698,7 +702,12 @@ export class BrowserController extends EventEmitter {
         if (c.busy !== owner) throw new BrowserError('WORKFLOW_BUSY', 'Test ownership invalidated.');
         await verifyIsolation(signal);
         try {
-          return await this.worker.request('ui', { target: target(), tool, args }, signal);
+          const monkey = this.options.monkey;
+          return await this.worker.request(
+            'ui',
+            { target: target(), tool, args: { ...args, ...(monkey && monkeyIgnoreArgs(monkey.config)) } },
+            signal,
+          );
         } catch (error) {
           if (
             error instanceof BrowserError &&
@@ -829,7 +838,11 @@ export class BrowserController extends EventEmitter {
                     try {
                       const observation = await this.worker.request<Observation & { pageId: string }>(
                         'monkey.inspect',
-                        { target: current, ...(roles.length ? { roles } : {}) },
+                        {
+                          target: current,
+                          ...(roles.length ? { roles } : {}),
+                          ...monkeyIgnoreArgs(monkey.config),
+                        },
                         until,
                       );
                       current = { ...current, pageId: observation.pageId };

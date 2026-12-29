@@ -80,6 +80,9 @@ export interface TestHost extends WorkflowHost {
   cleanup(runId: string, status?: TestRun['status']): Promise<void>;
   runtimeErrors?(signal: AbortSignal): Promise<number>;
   visualState?(signal: AbortSignal): Promise<{ blank: boolean; loading: boolean }>;
+  /** In-memory case whose entry is verified by the independent Runner. */
+  runtimeEntry?: TestCase;
+  beforeSetup?(runId: string, signal: AbortSignal): Promise<void>;
   afterVerified?(runId: string, signal: AbortSignal): Promise<void>;
   aroundAction?(stepId: string, execute: () => Promise<void>, signal: AbortSignal): Promise<void>;
   baseline(): Promise<NetworkBaseline>;
@@ -471,7 +474,10 @@ export class TestController {
     backend: Backend,
     frozen?: { test: TestCase; scenes: SceneDocument },
   ): Promise<Prepared> {
-    const test = frozen?.test ?? (await this.store.read()).tests.find((item) => item.id === testId);
+    const runtimeEntry =
+      !frozen && this.host.runtimeEntry?.id === testId ? this.host.runtimeEntry : undefined;
+    const test =
+      frozen?.test ?? runtimeEntry ?? (await this.store.read()).tests.find((item) => item.id === testId);
     if (!test) throw new TestError('TEST_NOT_FOUND', '指定测试不存在，请先调用 list_tests。');
     if ((test.mode === 'real_api' || test.requiresLogin) && !this.host.connectedFlutter)
       throw new TestError('TEST_VM_REQUIRED', '真实请求和人工登录需要使用已连接的 Flutter App 运行。');
@@ -518,13 +524,13 @@ export class TestController {
     const scenes =
       frozen?.scenes ??
       (await this.host.loadScenes(test, (actions) =>
-        bindTemplates(test.sceneId, bindMain(actions).inputs, runId),
+        bindTemplates(test.sceneId, runtimeEntry ? {} : bindMain(actions).inputs, runId),
       ));
     validateSceneActions(scenes);
-    const main = bindMain(scenes);
-    this.host.preflight?.(main);
-    const inputs = main.inputs,
-      secrets = [...main.secrets];
+    const main = runtimeEntry ? undefined : bindMain(scenes);
+    if (main) this.host.preflight?.(main);
+    const inputs = main?.inputs ?? {},
+      secrets = [...(main?.secrets ?? [])];
     const actionSteps = (test.steps ?? []).filter(
       (step): step is Extract<TestStep, { action: ActionReference }> => 'action' in step,
     );
@@ -1622,6 +1628,14 @@ export class TestController {
             bindTemplates(prepared.test.sceneId, prepared.inputs, run.runId) ??
             null);
       check(active);
+      if (this.host.beforeSetup) {
+        clearTimeout(timeout);
+        const remaining = budget - (performance.now() - started);
+        if (remaining <= 0) throw new TestError('TEST_TIMEOUT', '测试准备超时。');
+        await this.host.beforeSetup(run.runId, active.controller.signal);
+        check(active);
+        timeout = arm(remaining);
+      }
       if (prepared.test.requiresLogin) {
         clearTimeout(timeout);
         const remaining = budget - (performance.now() - started);

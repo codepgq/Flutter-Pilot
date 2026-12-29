@@ -2,17 +2,12 @@
   "monkeyProfiles": [
     {
       "id": "flutter-monkey",
-      "name": "Flutter 合成业务探索",
+      "name": "Flutter 智能探索",
       "runtime": "flutter",
       "flutterDeviceLifecycle": false,
+      "ignoreTargets": { "widgetKeys": ["monkey.delete", "monkey.logout"] },
       "mode": "hybrid",
       "mockSceneId": "debug_boot",
-      "flutterIsolation": "verified_test_host",
-      "flutterChannels": {
-        "nativeSdk": "disabled",
-        "backgroundIsolate": "disabled",
-        "webView": "disabled"
-      },
       "setup": {
         "sceneId": "monkey-ui",
         "actionId": "sign-in"
@@ -40,6 +35,7 @@
         "maxSteps": 10000
       },
       "webAssets": ["/"],
+      "ignoreTargets": { "testIds": ["delete", "confirm-delete"] },
       "headless": true,
       "webLocale": "en-US",
       "webRotateViewport": false,

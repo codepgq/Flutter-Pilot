@@ -529,6 +529,138 @@ footer {
 .connection-page > details.card > .notice {
   margin: 8px 0;
 }
+.monkey-ignore-page,
+.monkey-ignore-settings {
+  display: grid;
+  gap: 12px;
+}
+.monkey-ignore-page {
+  padding: 14px 16px;
+}
+.monkey-ignore-page .page-title {
+  margin: 0;
+}
+.monkey-ignore-page .page-title p {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+.monkey-ignore-file,
+.monkey-target-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.monkey-ignore-file {
+  flex-wrap: wrap;
+}
+.monkey-ignore-file .card-actions,
+.monkey-ignore-actions {
+  margin: 0;
+}
+.monkey-settings-nav,
+.monkey-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.monkey-form-row,
+.monkey-profile-actions {
+  align-items: end;
+}
+.monkey-profile-actions {
+  margin-top: 0;
+}
+.monkey-settings-card {
+  min-width: 0;
+}
+.monkey-form-body {
+  border: 0;
+  margin: 10px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.monkey-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  align-items: start;
+  gap: 10px;
+}
+.monkey-field-sections {
+  display: grid;
+  gap: 8px;
+}
+.monkey-field-sections summary {
+  color: var(--fg);
+  font-weight: 600;
+  padding-block: 2px;
+}
+.monkey-field-sections details[open] > .monkey-fields {
+  margin-top: 10px;
+}
+.monkey-field-group {
+  grid-column: 1 / -1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 10px;
+  margin: 0;
+}
+.monkey-field-group legend,
+.monkey-settings-card legend {
+  padding: 0 5px;
+}
+.monkey-field-group > .monkey-form-row {
+  margin-bottom: 8px;
+}
+.monkey-form-row > label {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+.monkey-field-group button + button {
+  margin-left: 6px;
+}
+.monkey-checkbox {
+  flex-direction: row;
+  align-items: center;
+}
+.monkey-target-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.monkey-target-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin: 12px 0;
+}
+.monkey-target-form label:first-child {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.monkey-target-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.monkey-target-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.monkey-ignore-file code,
+.monkey-target-list code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 700px) {
+  .monkey-target-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .connection-page,
 .rules-page,
 .breakpoints-page {

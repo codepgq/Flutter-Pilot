@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -22,6 +22,8 @@ test('host project center copies and edits via production revision validation, a
   });
   await cp('examples/flutter/lib/pilot_debug_example.dart', join(workspace, 'lib/pilot_debug_example.dart'));
   await rm(join(project, 'docs'), { recursive: true, force: true });
+  await mkdir(join(project, 'docs'));
+  await writeFile(join(project, 'docs/README.md'), 'outdated host guide');
   const id = randomUUID();
   await mkdir(join(project, 'reports', id), { recursive: true });
   const report: DebugBatchReport = {
@@ -90,6 +92,9 @@ test('host project center copies and edits via production revision validation, a
     const url = String((await once(child.stdout, 'data'))[0]).trim();
     await page.goto(url);
     expect(await readFile(join(project, 'docs/README.md'), 'utf8')).toContain('help_visible');
+    await expect(lstat(join(project, 'docs/backups'))).rejects.toMatchObject({ code: 'ENOENT' });
+    const ignore = (await readFile(join(project, 'docs/.gitignore'), 'utf8')).split('\n');
+    expect(ignore).toEqual(expect.arrayContaining(['/README.md', '/example/', '/backups/', '/.gitignore']));
     expect(JSON.parse((await configText(project, 'tests.json'))!).tests).not.toContainEqual(
       expect.objectContaining({ id: 'help_visible' }),
     );
@@ -410,7 +415,8 @@ test('Monkey panel opens the unified report of an interrupted run without redisp
     const url = String((await once(center.stdout, 'data'))[0]).trim();
     await page.goto(url);
     await page.getByRole('link', { name: 'Monkey 测试' }).click();
-    await expect(page.locator('#monkey-profile')).toHaveValue('fixture');
+    await expect(page.locator('#monkey-profile')).toHaveValue('@auto');
+    await expect(page.locator('#monkey-profile option[value="fixture"]')).toHaveCount(1);
     await expect(page.locator('#monkey-progress')).toContainText('uncertain');
     await expect(page.locator('#monkey-controls')).not.toContainText('继续');
     const opened = context.waitForEvent('page');
@@ -424,5 +430,43 @@ test('Monkey panel opens the unified report of an interrupted run without redisp
     center.kill('SIGTERM');
     await closed;
     await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('Monkey panel attaches to a running App without host limits', async ({ page }) => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'pilot-center-live-')));
+  const project = join(workspace, '.flutter-pilot');
+  await mkdir(project, { recursive: true });
+  await mkdir(join(workspace, 'lib'));
+  await writeFile(join(workspace, 'lib/main.dart'), 'void main() {}');
+  await writeFile(
+    join(project, 'suites.json'),
+    JSON.stringify({ version: 1, runtime: 'vm_mock', startupPolicy: 'after_attach', suites: [] }),
+  );
+  await writeFile(join(project, 'tests.json'), JSON.stringify({ version: 2, tests: [] }));
+  const center = spawn(process.execPath, ['dist/pilot-debug.mjs', 'center', '--project', workspace], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  try {
+    await page.goto(String((await once(center.stdout, 'data'))[0]).trim());
+    await page.getByRole('link', { name: 'Monkey 测试' }).click();
+    await expect(page.locator('#monkey-check')).toBeEnabled();
+    await page.locator('#monkey-advanced > summary').click();
+    await expect(page.locator('#monkey-vm-field')).toBeHidden();
+    await page.locator('#monkey-existing').selectOption('live');
+    await expect(page.locator('#monkey-vm')).toBeVisible();
+    await expect(page.locator('#monkey-start')).toHaveText('开始探索');
+    await expect(page.locator('#monkey-vm')).toHaveAttribute('type', 'password');
+    await expect(page.locator('#monkey-login')).toBeEnabled();
+    await expect(page.locator('#monkey-hold')).toBeDisabled();
+    await page.locator('#monkey-device').fill('device-1');
+    await page.locator('#monkey-check').click();
+    await expect(page.locator('#monkey-check')).toBeEnabled();
+    await expect(page.locator('#monkey-message')).not.toContainText(/REQUIRED|monkeyLive/);
+    await page.locator('#monkey-existing').selectOption('');
+    await expect(page.locator('#monkey-vm-field')).toBeHidden();
+    await expect(page.locator('#monkey-login')).toBeEnabled();
+  } finally {
+    center.kill();
   }
 });

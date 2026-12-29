@@ -36,6 +36,12 @@ async function listSimulators(signal) {
 async function requireTestSimulator(device, signal) {
   checkSimulator(device, await listSimulators(signal));
 }
+async function inspectTestSimulator(device, signal) {
+  const target = selectSimulator(await listSimulators(signal), device);
+  if (!target.isAvailable || !['Booted', 'Shutdown', 'Booting'].includes(target.state))
+    throw new Error(`请检查「${name}」模拟器状态。`);
+  return { deviceId: target.udid, booted: target.state === 'Booted' };
+}
 async function findBootedTestSimulator(signal) {
   const inventory = await listSimulators(signal);
   const target = selectSimulator(inventory);
@@ -72,6 +78,7 @@ module.exports = {
   prepareTestSimulator,
   checkSimulator,
   requireTestSimulator,
+  inspectTestSimulator,
   findBootedTestSimulator,
   checkFlutterTestDevice,
   simulatorId,

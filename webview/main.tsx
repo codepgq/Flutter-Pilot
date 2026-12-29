@@ -30,6 +30,7 @@ import { WebSocketPanel } from './websocket';
 import { McpPanel } from './mcp';
 import { SceneActionsPanel, SceneActionRunPanel } from './scene-actions';
 import { TestPanel } from './tests';
+import { MonkeySettings } from './monkey-settings';
 import { CollapsibleSection } from './collapsible-section';
 import type { WsRule } from '../src/ws/model';
 import type { Scene } from '../src/scene-model';
@@ -62,7 +63,7 @@ const initial: WorkbenchState = {
   logs: [],
   busy: false,
 };
-type Tab = 'apis' | 'rules' | 'breakpoints' | 'connection' | 'websocket' | 'mcp' | 'tests';
+type Tab = 'apis' | 'rules' | 'breakpoints' | 'connection' | 'websocket' | 'mcp' | 'tests' | 'monkey-ignore';
 type Snapshot = RequestSnapshot | ResponseSnapshot;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
@@ -372,6 +373,7 @@ function WorkbenchNavigation({
       count: state.scenePage?.total ?? state.scenes?.scenes.length ?? 0,
     },
     { id: 'tests', label: '测试', icon: 'play', count: state.tests?.catalogue?.tests.length ?? 0 },
+    { id: 'monkey-ignore', label: 'Monkey 配置', icon: 'rules' },
     { id: 'breakpoints', label: '断点队列', icon: 'pause', count: state.pending.length },
     { id: 'mcp', label: 'MCP', icon: 'mcp' },
   ];
@@ -705,6 +707,14 @@ function App() {
         )}
         {tab === 'mcp' && <McpPanel state={state} send={send} />}
         {tab === 'tests' && <TestPanel state={state} send={send} />}
+        <div hidden={tab !== 'monkey-ignore'}>
+          <MonkeySettings
+            key={state.workspace}
+            state={state}
+            send={send}
+            ignores={<MonkeyIgnoreSettings state={state} />}
+          />
+        </div>
         <div className="http-workspace" hidden={tab !== 'apis'} key={state.mode ?? 'vm'}>
           <HttpRequests
             state={state}
@@ -1161,6 +1171,169 @@ function ProjectLaunch({ state }: { state: WorkbenchState }) {
       )}
       {launch?.output && <pre aria-label="项目启动日志">{launch.output}</pre>}
     </details>
+  );
+}
+function MonkeyTargetList({
+  flutter = false,
+  items,
+  disabled,
+  onAdd,
+  onRemove,
+}: {
+  flutter?: boolean;
+  items: (string | number)[];
+  disabled: boolean;
+  onAdd: (value: string | number) => void;
+  onRemove: (index: number) => void;
+}) {
+  const [input, setInput] = useState('');
+  const [integer, setInteger] = useState(false);
+  const label = flutter ? 'Flutter ValueKey' : 'Web test-id';
+  const value = integer ? Number(input) : input;
+  const valid = input.length > 0 && (!integer || (/^-?\d+$/.test(input) && Number.isSafeInteger(value)));
+  const duplicate = valid && items.includes(value);
+  return (
+    <section className="card monkey-target-card" aria-label={label}>
+      <h3>{label}</h3>
+      <form
+        className="monkey-target-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (disabled || !valid || duplicate) return;
+          onAdd(value);
+          setInput('');
+        }}
+      >
+        <label>
+          {label} 值
+          <input
+            value={input}
+            maxLength={512}
+            spellCheck={false}
+            placeholder={integer ? '42' : flutter ? 'order.submit' : 'confirm-order'}
+            onChange={(event) => setInput(event.target.value)}
+          />
+        </label>
+        {flutter && (
+          <label>
+            ValueKey 类型
+            <select
+              value={integer ? 'integer' : 'string'}
+              onChange={(e) => setInteger(e.target.value === 'integer')}
+            >
+              <option value="string">字符串</option>
+              <option value="integer">整数</option>
+            </select>
+          </label>
+        )}
+        <button type="submit" disabled={disabled || !valid || duplicate}>
+          添加
+        </button>
+      </form>
+      {input && !valid && <small role="status">请输入安全整数范围内的值。</small>}
+      {duplicate && <small role="status">这个标识已在名单中。</small>}
+      {items.length ? (
+        <ul className="monkey-target-list">
+          {items.map((item, index) => (
+            <li key={index}>
+              <code>{JSON.stringify(item)}</code>
+              <Button
+                disabled={disabled}
+                onClick={() => onRemove(index)}
+                title={'移除 ' + JSON.stringify(item)}
+              >
+                移除
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>暂无标识。</p>
+      )}
+    </section>
+  );
+}
+
+type MonkeyTargetsDraft = { widgetKeys: (string | number)[]; testIds: string[] };
+
+function MonkeyIgnoreSettings({ state }: { state: WorkbenchState }) {
+  const settings = state.monkeyIgnore;
+  const [changes, setChanges] = useState<MonkeyTargetsDraft>();
+  const saved = {
+    widgetKeys: settings?.targets?.widgetKeys ?? [],
+    testIds: settings?.targets?.testIds ?? [],
+  };
+  const savedSignature = JSON.stringify(saved);
+  useEffect(() => setChanges(undefined), [savedSignature]);
+  const draft = changes ?? saved;
+  const text = JSON.stringify(draft);
+  const dirty = text !== savedSignature;
+  return (
+    <section className="monkey-ignore-settings" aria-label="Monkey 忽略控件配置">
+      <header className="page-title">
+        <div>
+          <h2>Monkey 忽略控件</h2>
+          <p>Monkey 会跳过与名单精确匹配的控件及其后代。保存后，下一次运行自动使用新名单。</p>
+        </div>
+      </header>
+      <section className="card monkey-ignore-file" aria-label="项目配置文件">
+        <code>.flutter-pilot/monkey-ignore.json</code>
+        <div className="card-actions">
+          <Button action="monkey.ignore.open" disabled={state.busy || settings?.revision === undefined}>
+            打开配置文件
+          </Button>
+          <Button
+            disabled={state.busy || !settings}
+            onClick={() => {
+              setChanges(undefined);
+              send('monkey.ignore.reload');
+            }}
+          >
+            从文件重新读取
+          </Button>
+        </div>
+      </section>
+      {!settings && <p role="status">正在读取项目忽略名单…</p>}
+      {settings?.error && (
+        <p className="notice" role="alert">
+          {settings.error}
+        </p>
+      )}
+      {settings?.targets && (
+        <>
+          <div className="monkey-target-groups">
+            <MonkeyTargetList
+              flutter
+              items={draft.widgetKeys}
+              disabled={state.busy}
+              onAdd={(value) => setChanges({ ...draft, widgetKeys: [...draft.widgetKeys, value] })}
+              onRemove={(index) =>
+                setChanges({ ...draft, widgetKeys: draft.widgetKeys.filter((_, at) => at !== index) })
+              }
+            />
+            <MonkeyTargetList
+              items={draft.testIds}
+              disabled={state.busy}
+              onAdd={(value) => setChanges({ ...draft, testIds: [...draft.testIds, String(value)] })}
+              onRemove={(index) =>
+                setChanges({ ...draft, testIds: draft.testIds.filter((_, at) => at !== index) })
+              }
+            />
+          </div>
+          <div className="card-actions monkey-ignore-actions">
+            <Button
+              primary
+              disabled={state.busy || (!dirty && settings.revision !== null)}
+              onClick={() => send('monkey.ignore.save', { text, revision: settings.revision })}
+            >
+              保存忽略名单
+            </Button>
+            {dirty && <small role="status">有未保存的更改。</small>}
+            {!dirty && settings.saved && <small role="status">已保存忽略名单。</small>}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 function Connection({

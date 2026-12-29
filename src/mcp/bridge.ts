@@ -112,6 +112,7 @@ export function createMcpBridge(options: BridgeOptions): { server: Server; close
           'list_debug_tests',
           'get_debug_batch',
           'list_monkey_profiles',
+          'plan_quick_monkey',
           'preflight_monkey',
           'get_monkey_run',
           'list_monkey_runs',
@@ -166,10 +167,19 @@ export function createMcpBridge(options: BridgeOptions): { server: Server; close
           const sessions = results
             .filter((r): r is PromiseFulfilledResult<unknown> => r.status === 'fulfilled')
             .map((r) => r.value);
+          const mismatches = results.filter(
+            (r) => r.status === 'rejected' && r.reason?.code === 'MCP_VERSION_MISMATCH',
+          ).length;
           data = {
             sessions,
+            ...(mismatches
+              ? {
+                  versionMismatchCount: mismatches,
+                  message: '已跳过版本不一致的会话，请重载对应 IDE 窗口并重连 MCP 客户端。',
+                }
+              : {}),
             usageGuide: { tool: 'get_usage_guide', topics: guideTopics },
-            ...(!sessions.length
+            ...(!sessions.length && !mismatches
               ? { message: '没有可用的插件会话；请在 Cursor/VS Code 中打开项目并开启 MCP。' }
               : {}),
           };

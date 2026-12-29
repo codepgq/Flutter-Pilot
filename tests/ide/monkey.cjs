@@ -61,8 +61,20 @@ exports.run = async () => {
     await workbench.handle({ action: 'tests.monkey', payload: {} });
     if (process.env.PILOT_MONKEY_PHASE === 'dispatch') {
       const request = { profileId: 'fixture', durationSeconds: 90, seed: 17 };
-      assert.equal((await call('preflight_monkey', request)).profile.runtime, 'web');
-      ({ runId } = await call('run_monkey', request));
+      if (process.env.PILOT_MONKEY_QUICK === '1') {
+        const prompt = await client.getPrompt({
+          name: 'monkey_testing',
+          arguments: { task: '跑一下 Monkey 测试，90 秒。' },
+        });
+        assert.match(prompt.messages[0].content.text, /quick_run_monkey/);
+        const plan = await call('plan_quick_monkey', {});
+        assert.equal(plan.start, 'observe');
+        assert.equal(plan.runtime, 'web');
+        ({ runId } = await call('quick_run_monkey', { durationSeconds: 90, openReport: false }));
+      } else {
+        assert.equal((await call('preflight_monkey', request)).profile.runtime, 'web');
+        ({ runId } = await call('run_monkey', request));
+      }
       const state = await poll((run) => run.status === 'running' && run.steps >= 2);
       const centerRun = await (await fetch(center + 'monkey/' + runId)).json();
       assert.equal(centerRun.runId, runId);

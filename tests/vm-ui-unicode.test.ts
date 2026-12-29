@@ -54,6 +54,7 @@ import 'package:characters/characters.dart' show CharacterRange, StringCharacter
 import 'package:flutter/src/widgets/basic.dart';
 import 'package:flutter/src/widgets/binding.dart';
 import 'package:flutter/src/widgets/editable_text.dart';
+import 'package:flutter/src/widgets/focus_manager.dart';
 import 'package:flutter/src/widgets/framework.dart';
 import 'package:flutter/src/widgets/scrollable.dart';
 import 'package:flutter/src/widgets/text.dart';

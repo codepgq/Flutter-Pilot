@@ -14,7 +14,20 @@ export type Execute = (tool: string, args: Record<string, unknown>, signal: Abor
 export interface MonkeyRuntime {
   config: MonkeyConfig;
   expectedHash: string;
+  handoff?(
+    phase: 'login' | 'release',
+    signal: AbortSignal,
+    check: () => Promise<void>,
+    platform?: string,
+  ): Promise<void>;
+  startupErrors?(errors: Diagnostic[]): void;
   run(adapter: Adapter, snapshot: SceneDocument, batch: DebugBatchReport, signal: AbortSignal): Promise<void>;
+}
+
+export function monkeyIgnoreArgs(config: MonkeyConfig) {
+  return config.runtime === 'flutter'
+    ? { ignoreWidgetKeys: config.ignoreTargets?.widgetKeys }
+    : { ignoreTestIds: config.ignoreTargets?.testIds };
 }
 
 export function sceneRecovery(config: MonkeyConfig, snapshot: SceneDocument, execute: Execute) {
@@ -27,12 +40,17 @@ export function sceneRecovery(config: MonkeyConfig, snapshot: SceneDocument, exe
             acquire: async () => signal.throwIfAborted(),
             release: async () => {},
             execute: (_owner, tool, args, actionSignal) =>
-              execute(tool, args, AbortSignal.any([signal, actionSignal])),
+              execute(
+                tool,
+                { ...args, ...monkeyIgnoreArgs(config) },
+                AbortSignal.any([signal, actionSignal]),
+              ),
             changed: () => {},
           },
         );
         try {
-          for (const ref of [config.reset!, config.verify]) {
+          for (const ref of [config.reset, config.verify]) {
+            if (!ref) continue;
             const started = await controller.start(
               ref.sceneId,
               ref.actionId,
@@ -81,7 +99,7 @@ export const platformActions = {
     'back',
   ],
 } as const;
-export const actionsFor = (config: MonkeyConfig, device?: string) =>
+export const actionsFor = (config: MonkeyConfig, device?: string): string[] =>
   config.runtime === 'web'
     ? [
         ...platformActions.web,
@@ -95,7 +113,7 @@ export const actionsFor = (config: MonkeyConfig, device?: string) =>
           'cycle_background',
           ...(device?.startsWith('emulator-') ? ['back'] : []),
         ]
-      : platformActions[config.runtime];
+      : [...platformActions[config.runtime]];
 
 export function adapt(
   config: MonkeyConfig,
@@ -120,14 +138,19 @@ export function adapt(
       if (options.inspect) return options.inspect(signal);
       const result = await options.execute(
         'get_interactive_elements',
-        { source: config.runtime, maxNodes: 300, monkey: true },
+        { source: config.runtime, maxNodes: 300, monkey: true, ...monkeyIgnoreArgs(config) },
         signal,
       );
       if (!result.ok) throw new TestError(result.code ?? 'DISCOVERY_FAILED', '无法采集当前 Flutter 控件。');
       return result as unknown as Observation;
     },
     async perform(action, selector, text, signal) {
-      const target = { selector, monkey: true, timeoutMs: Math.min(8000, config.detectors.actionMs) };
+      const target = {
+        selector,
+        monkey: true,
+        timeoutMs: Math.min(8000, config.detectors.actionMs),
+        ...monkeyIgnoreArgs(config),
+      };
       if (action.tool === 'enter_text' || action.tool === 'clear_text') {
         const input = await options.execute(
           'enter_text',

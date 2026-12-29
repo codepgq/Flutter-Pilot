@@ -51,6 +51,11 @@ const { positionals, values } = parseArgs({
     suites: { type: 'string' },
     suite: { type: 'string' },
     test: { type: 'string' },
+    'existing-only': { type: 'boolean' },
+    live: { type: 'boolean' },
+    'manual-login': { type: 'boolean' },
+    'hold-after-run': { type: 'boolean' },
+    phase: { type: 'string' },
     device: { type: 'string' },
     flutter: { type: 'string' },
   },
@@ -141,7 +146,11 @@ const launch = (
     onControl,
   });
 
-const monkeyHost = () => ({
+// The VM address contains a token, so it is read from the environment and not from arguments.
+const environmentVmUri = process.env.PILOT_VM_URI;
+delete process.env.PILOT_VM_URI;
+const monkeyHost = (vmUri = environmentVmUri) => ({
+  vmUri,
   workspace,
   node: process.execPath,
   entry: join(here, 'dist', 'pilot-debug.mjs'),
@@ -150,11 +159,14 @@ const usage =
   '用法：npm run pilot-debug -- [monkey --help|list|save-test|quick|run|center|migrate-tests|status ID|cancel ID|report ID|next ID|verify-definition ID|prepare-permissions] --project DIR [--suite ID|--test ID] [--device DEVICE]';
 const monkeyUsage = `用法：pilot-debug monkey <命令> [--project DIR]
   profiles | list
+  quick | plan [--existing-only | --manual-login] [--hold-after-run] [--profile ID] [--mock-scene ID ...] [--steps N | --duration SEC] [--device ID] [--file JSON]
   preflight | run  [--profile ID] [--file JSON] [--runtime flutter|web] [--mode MODE]
                    [--mock-scene ID ...] [--duration SEC] [--steps N] [--seed N]
                    [--runner-timeout SEC] [--device ID] [--device-lifecycle]
                    [--headed | --headless] [--page-visibility]
+  quick | plan --live --device ID   接入已运行的 App；VM 地址通过环境变量 PILOT_VM_URI 传入
   status | report | pause | resume | cancel  --run-id ID
+  resume --run-id ID --device DEVICE --phase login|release
   issues | graph  --run-id ID [--offset N] [--limit 1..200]
   replay | minimize | export  --run-id 原任务ID --issue-id 异常ID`;
 class MonkeyUsageError extends Error {}
@@ -167,7 +179,8 @@ function monkeyNumber(flag, min, max) {
   return value;
 }
 async function monkeyCommand(subcommand) {
-  const launch = ['preflight', 'run'].includes(subcommand);
+  const quick = ['quick', 'plan'].includes(subcommand);
+  const launch = quick || ['preflight', 'run'].includes(subcommand);
   const evidence = ['issues', 'graph'].includes(subcommand);
   const issue = ['replay', 'minimize', 'export'].includes(subcommand);
   const byRun =
@@ -194,10 +207,16 @@ async function monkeyCommand(subcommand) {
           'seed',
         ]
       : []),
+    ...(quick ? ['existing-only'] : []),
+    ...(launch ? ['live', 'manual-login', 'hold-after-run'] : []),
+    ...(subcommand === 'resume' ? ['phase', 'device'] : []),
     ...(byRun ? ['run-id'] : []),
     ...(evidence ? ['offset', 'limit'] : []),
     ...(issue ? ['issue-id'] : []),
   ]);
+  if (quick)
+    for (const key of ['runtime', 'headed', 'headless', 'device-lifecycle', 'page-visibility'])
+      allowed.delete(key);
   for (const key of Object.keys(values)) {
     if (!allowed.has(key)) throw new MonkeyUsageError(`monkey ${subcommand} 不支持 --${key}。`);
     if (values[key] === '') throw new MonkeyUsageError(`--${key} 不能为空。`);
@@ -219,6 +238,10 @@ async function monkeyCommand(subcommand) {
       else request.mockSceneIds = values['mock-scene'];
     }
     for (const [key, value] of Object.entries({
+      existingOnly: values['existing-only'],
+      live: values.live,
+      manualLogin: values['manual-login'],
+      holdAfterRun: values['hold-after-run'],
       profileId: values.profile,
       runtime: values.runtime,
       mode: values.mode,
@@ -232,6 +255,10 @@ async function monkeyCommand(subcommand) {
       seed: monkeyNumber('seed', 0, 0xffffffff),
     }))
       if (value !== undefined) request[key] = value;
+    if (quick)
+      return subcommand === 'plan'
+        ? api().planQuickMonkey(workspace, request)
+        : api().quickRunMonkey(monkeyHost(), request);
     return subcommand === 'preflight'
       ? api().preflightMonkey(workspace, request)
       : api().startMonkey(monkeyHost(), request);
@@ -252,7 +279,10 @@ async function monkeyCommand(subcommand) {
   if (subcommand === 'status' || subcommand === 'report') return api().getMonkeyRun(workspace, runId);
   if (subcommand === 'list') return api().listMonkeyRuns(workspace);
   if (['pause', 'resume', 'cancel'].includes(subcommand))
-    return api().controlMonkey(workspace, runId, subcommand);
+    return api().controlMonkey(workspace, runId, subcommand, {
+      phase: values.phase,
+      deviceId: values.device,
+    });
   if (evidence) {
     const offset = monkeyNumber('offset', 0, 100000) ?? 0;
     const limit = monkeyNumber('limit', 1, 200) ?? 100;
@@ -801,10 +831,17 @@ async function main() {
             if (body.length > 65536) return json(res, 413, { error: 'Monkey 参数过大。' });
           }
           try {
-            const input = JSON.parse(body || '{}');
+            const { vmUri, ...input } = JSON.parse(body || '{}');
+            if (vmUri !== undefined && (typeof vmUri !== 'string' || vmUri.length > 2048))
+              return json(res, 400, { error: 'VM 地址无效。' });
+            if (route === 'monkey/quick-plan')
+              return json(res, 200, await api().planQuickMonkey(workspace, input));
+            if (route === 'monkey/quick-run')
+              return json(res, 202, await api().quickRunMonkey(monkeyHost(vmUri), input));
             if (route === 'monkey/preflight')
               return json(res, 200, await api().preflightMonkey(workspace, input));
-            if (route === 'monkey/run') return json(res, 202, await api().startMonkey(monkeyHost(), input));
+            if (route === 'monkey/run')
+              return json(res, 202, await api().startMonkey(monkeyHost(vmUri), input));
             const operation = /^monkey\/([a-f0-9-]{36})\/(pause|resume|cancel|replay|minimize|export)$/.exec(
               route,
             );
@@ -822,7 +859,7 @@ async function main() {
                   minimize: command === 'minimize',
                 }),
               );
-            return json(res, 200, await api().controlMonkey(workspace, runId, command));
+            return json(res, 200, await api().controlMonkey(workspace, runId, command, input));
           } catch (error) {
             return json(res, 400, {
               error: error.code ? error.message : '检查 Monkey 参数、场景和隔离配置。',
@@ -1017,7 +1054,14 @@ main().catch((error) => {
   else if (command === 'monkey' && error.name === 'ZodError') {
     const fields = error.issues.map(({ path }) => path.join('.')).filter(Boolean);
     console.error('Monkey 参数无效，请检查配置' + (fields.length ? '：' + fields.join('、') : '。'));
-  } else
+  } else if (
+    // Only TestError carries this flag. Its message is written for users, unlike raw system errors.
+    typeof error.uncertain === 'boolean' &&
+    (command === 'monkey' ||
+      ['EDIT_CONFLICT', 'INVALID_TEST', 'INVALID_SUITE', 'INVALID_CONFIG'].includes(error.code))
+  )
+    console.error(`操作失败（${error.code}）：${error.message}`);
+  else
     console.error(
       error.code ? `操作失败（${error.code}）。` : '操作失败。请检查命令、构建产物、项目配置和设备。',
     );

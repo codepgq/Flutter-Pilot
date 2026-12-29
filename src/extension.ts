@@ -1,5 +1,7 @@
 import { monkeyTools } from './testing/monkey/tools';
+import { planQuickMonkey, quickRunMonkey } from './testing/monkey/quick';
 import {
+  activeMonkeySessions,
   controlMonkey,
   exportMonkeyCase,
   getMonkeyRun,
@@ -9,7 +11,15 @@ import {
   preflightMonkey,
   startMonkey,
 } from './testing/monkey/service';
-import type { MonkeyRequest } from './testing/monkey/model';
+import type { MonkeyRequest, QuickMonkeyRequest } from './testing/monkey/model';
+import {
+  monkeyIgnoreFile,
+  readMonkeyIgnoreEditor,
+  saveMonkeyIgnoreFile,
+  type MonkeyIgnoreEditorState,
+} from './testing/monkey/ignore-file';
+import { monkeySettingsFile, type MonkeySettingsEditor } from './testing/monkey/settings';
+import { readMonkeySettingsEditor, saveMonkeySettings } from './testing/monkey/settings-file';
 import { matchingOutboundPeers } from './testing/ws-selector';
 import { quickMode, type QuickMode, type QuickPlans } from './testing/quick-modes';
 import {
@@ -49,7 +59,7 @@ import { readVmClock } from './testing/vm-clock';
 import { McpToolError, parseTool } from './mcp/tools';
 import * as vscode from 'vscode';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { readFile, mkdir, writeFile, rename, lstat } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { EngineManager } from './engine';
@@ -74,8 +84,7 @@ import { McpNetworkController } from './mcp/network';
 import { McpLifecycleController } from './mcp/lifecycle';
 import { appLaunchConfiguration, McpAppLaunchController } from './mcp/app-launch';
 import type { McpAgentId, McpScope, McpWorkbenchState } from './mcp/model';
-import { homedir } from 'node:os';
-import { copyFile, chmod } from 'node:fs/promises';
+import { syncBridge, bridgeRoot } from '../scripts/sync-mcp.cjs';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { VmDiscovery, createVscodeDiscoveryHost } from './vm/discovery';
@@ -125,6 +134,10 @@ function updateStatus() {
   launcherView?.refresh();
 }
 export async function activate(context: vscode.ExtensionContext) {
+  if (vscode.workspace.isTrusted && !vscode.env.remoteName)
+    await syncBridge(context.extensionPath, context.extension.packageJSON.version).catch((error) => {
+      void vscode.window.showWarningMessage(`MCP 同步失败：${messageOf(error)}`);
+    });
   context.subscriptions.push(
     vscode.commands.registerCommand('flutterPilot.copyViktorIntegration', async () => {
       const uri = vscode.Uri.joinPath(context.extensionUri, 'resources', 'memory', 'viktor-integration.md');
@@ -331,7 +344,7 @@ export async function activate(context: vscode.ExtensionContext) {
         );
       const write =
         method === 'POST' &&
-        /^(monkey\/(?:preflight|run|[a-f0-9-]{36}\/(?:pause|resume|cancel|replay|minimize|export))|flow|flow-run|definitions|(?:suite|test|cancel|next)\/[A-Za-z0-9_.-]{1,128}(?:\?suite=[A-Za-z0-9_.-]{1,128})?)$/.test(
+        /^(monkey\/(?:preflight|run|quick-plan|quick-run|[a-f0-9-]{36}\/(?:pause|resume|cancel|replay|minimize|export))|flow|flow-run|definitions|(?:suite|test|cancel|next)\/[A-Za-z0-9_.-]{1,128}(?:\?suite=[A-Za-z0-9_.-]{1,128})?)$/.test(
           path,
         ) &&
         (body === undefined ||
@@ -357,7 +370,7 @@ export async function activate(context: vscode.ExtensionContext) {
               : {}),
           },
           redirect: 'error',
-          signal: AbortSignal.timeout(7000),
+          signal: AbortSignal.timeout(path.startsWith('monkey/quick-') ? 55000 : 7000),
         });
         result = await response.text();
         status = response.status;
@@ -567,12 +580,14 @@ class Workbench {
   private readonly mcpLifecycle: McpLifecycleController;
   private readonly mcpAppLaunch: McpAppLaunchController;
   private readonly projectLaunch: ProjectLaunchController;
+  private monkeyIgnore?: MonkeyIgnoreEditorState;
+  private monkeySettings?: MonkeySettingsEditor;
+  private monkeyRunMessage?: string;
   private localBrowserMock?: Awaited<ReturnType<typeof startLocalMock>>;
   private localBrowserMockBusy = false;
   private mcpServer?: McpSessionServer;
   private readonly mcpSessionId = randomUUID();
-  private readonly bridgeRoot =
-    process.env.FLUTTER_PILOT_MCP_ROOT ?? join(homedir(), '.flutter-pilot', 'mcp');
+  private readonly bridgeRoot = bridgeRoot();
   private mcpGeneration = 0;
   private readonly mcpClients = new Map<
     string,
@@ -717,13 +732,7 @@ class Workbench {
         vmConnected: () => this.vm.state.status === 'connected',
         vmIdentity: () => ({
           generation: String(this.vmEpoch),
-          deviceId: vmDiscovery
-            ?.snapshot()
-            .candidates.find(
-              (item) =>
-                item.id === this.vmAuto?.snapshot.connectedSessionId &&
-                item.workspaceId === this.folder.uri.toString(),
-            )?.device,
+          deviceId: this.connectedVmDevice(),
         }),
         vmProcessId: async () => (await this.vm.client.call<{ pid?: number }>('getVM')).pid,
         projectSessionId: () => this.mcpSessionId,
@@ -1952,6 +1961,9 @@ class Workbench {
       },
       launch: this.projectLaunch.snapshot(),
       browser: this.browser.snapshot(),
+      monkeyIgnore: this.monkeyIgnore,
+      monkeySettings: this.monkeySettings,
+      monkeyRunMessage: this.monkeyRunMessage,
       logs: this.logs,
       busy: this.busy > 0 || this.mcpAppLaunch.status().busy,
       lastError: this.lastError,
@@ -2021,6 +2033,8 @@ class Workbench {
     if (!this.quick && (await hasDebugSuites(this.project.directory).catch(() => false)))
       this.quick = { running: false, message: '使用专用模拟器，完成后自动打开报告' };
     await this.projectLaunch.initialize();
+    this.monkeyIgnore = await readMonkeyIgnoreEditor(this.project.directory);
+    this.monkeySettings = await readMonkeySettingsEditor(this.project.directory);
     try {
       await this.sceneControllers[this.mode].initialize();
       await this.sceneControllers[this.mode === 'vm' ? 'proxy' : 'vm'].initialize();
@@ -2416,6 +2430,15 @@ class Workbench {
     }
     this.push();
   }
+  private connectedVmDevice() {
+    return vmDiscovery
+      ?.snapshot()
+      .candidates.find(
+        (item) =>
+          item.id === this.vmAuto?.snapshot.connectedSessionId &&
+          item.workspaceId === this.folder.uri.toString(),
+      )?.device;
+  }
   private assertRealNetwork() {
     if (
       this.vm.state.mockEnabled ||
@@ -2650,7 +2673,22 @@ class Workbench {
     const { sessionId: _session, runId, issueId, limit, offset, ...input } = args;
     const id = runId as string,
       issue = issueId as string;
+    // A live session attaches to the App connected in this window. Its device is known here.
+    const connected = this.vm.state.status === 'connected';
+    if (input.live === true && connected) {
+      const device = this.connectedVmDevice();
+      if (device && input.deviceId && input.deviceId !== device)
+        throw new McpToolError('DEVICE_MISMATCH', '当前窗口连接的 Debug App 不在所选设备上。');
+      input.deviceId ??= device;
+    }
     if (tool === 'list_monkey_profiles') return listMonkeyProfiles(workspace);
+    if (tool === 'plan_quick_monkey')
+      return planQuickMonkey(
+        workspace,
+        input as QuickMonkeyRequest,
+        signal,
+        join(this.context.extensionPath, 'resources'),
+      );
     if (tool === 'preflight_monkey')
       return preflightMonkey(
         workspace,
@@ -2673,6 +2711,7 @@ class Workbench {
         workspace,
         id,
         tool === 'pause_monkey_run' ? 'pause' : tool === 'resume_monkey_run' ? 'resume' : 'cancel',
+        { deviceId: args.deviceId, phase: args.phase },
       );
     if (tool === 'export_monkey_case') return exportMonkeyCase(workspace, id, issue);
     this.ensureAppLaunchIdle();
@@ -2680,8 +2719,21 @@ class Workbench {
       throw new McpToolError('PROJECT_BUSY', '先结束此项目已有的运行会话。');
     const node = await detectNodeRuntime(this.mcpState.nodePath);
     if (!node) throw new McpToolError('NODE_UNAVAILABLE', '找不到独立 Monkey 所需的 Node.js。');
+    const host = {
+      workspace,
+      node,
+      entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs'),
+      vmUri: connected ? this.vm.client.address : undefined,
+    };
+    if (tool === 'quick_run_monkey')
+      return quickRunMonkey(
+        host,
+        input as QuickMonkeyRequest,
+        signal,
+        join(this.context.extensionPath, 'resources'),
+      );
     return startMonkey(
-      { workspace, node, entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs') },
+      host,
       input as MonkeyRequest,
       signal,
       tool === 'run_monkey'
@@ -3173,6 +3225,7 @@ class Workbench {
     });
   }
   private async inspectMcp(scope: McpScope = 'project') {
+    await this.publishBridge();
     this.mcpState.nodePath = await detectNodeRuntime(this.mcpState.nodePath);
     const manager = this.adapters();
     const states = await manager.all(scope);
@@ -3196,14 +3249,7 @@ class Workbench {
     return /^codex[-_ ]cli$/i.test(name);
   }
   private async publishBridge() {
-    await mkdir(this.bridgeRoot, { recursive: true, mode: 0o700 });
-    const info = await lstat(this.bridgeRoot);
-    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('MCP 私有目录必须为普通目录');
-    await chmod(this.bridgeRoot, 0o700);
-    const temp = join(this.bridgeRoot, `bridge-${randomUUID()}.tmp`);
-    await copyFile(join(this.context.extensionPath, 'dist', 'mcp-bridge.cjs'), temp);
-    await chmod(temp, 0o600);
-    await rename(temp, join(this.bridgeRoot, 'bridge.cjs'));
+    await syncBridge(this.context.extensionPath, this.context.extension.packageJSON.version, this.bridgeRoot);
   }
   private async verifyBridge() {
     const node = await detectNodeRuntime(this.mcpState.nodePath);
@@ -3257,7 +3303,11 @@ class Workbench {
           workspace: this.folder.uri.fsPath,
           sessionId: this.mcpSessionId,
           name: this.project.config.name,
-          describe: () => ({
+          describe: async () => ({
+            monkeySessions:
+              vscode.workspace.isTrusted && !vscode.env.remoteName
+                ? await activeMonkeySessions(this.folder.uri.fsPath).catch(() => [])
+                : [],
             vmConnected: this.vm.state.status === 'connected',
             web: this.project.config.web,
             runtimeTargets: [
@@ -3823,6 +3873,7 @@ class Workbench {
           if (!['claude', 'codex-cli', 'codex-app', 'cursor'].includes(agent)) throw new Error('未知 Agent');
           const scope = payload.scope === 'global' ? 'global' : 'project';
           if (!this.mcpState.enabled) await this.setMcpEnabled(true);
+          else await this.publishBridge();
           const current = await this.adapters().inspect(agent, scope);
           if (current.status === 'conflict' && payload.repair !== true) {
             this.mcpState.notice = current.message;
@@ -3933,6 +3984,8 @@ class Workbench {
           await refresh('启动配置', async () => {
             await this.projectLaunch.reload();
           });
+          this.monkeyIgnore = await readMonkeyIgnoreEditor(this.project.directory);
+          this.monkeySettings = await readMonkeySettingsEditor(this.project.directory);
           await refresh('场景', async () => {
             const result = await this.mcpNetwork.reload();
             this.sentScenePage = undefined;
@@ -3945,8 +3998,84 @@ class Workbench {
           });
           this.projectNotice = errors.length
             ? errors.join('；')
-            : '已刷新项目、启动配置、场景、测试用例与套件。仅修改接入方式或启动时采集参数时，需重新加载窗口使这些设置生效。';
+            : '已刷新项目、启动配置、场景、测试用例、套件和 Monkey 配置。仅修改接入方式或启动时采集参数时，需重新加载窗口使这些设置生效。';
           if (errors.length) throw new Error(this.projectNotice);
+          break;
+        }
+        case 'monkey.settings.reload':
+          this.monkeySettings = await readMonkeySettingsEditor(this.project.directory);
+          break;
+        case 'monkey.settings.save': {
+          const { settings, revision } = payload;
+          if (typeof revision !== 'string') throw new Error('请先读取 Monkey 配置。');
+          const file = join(this.project.directory, monkeySettingsFile);
+          if (vscode.workspace.textDocuments.some((doc) => doc.uri.fsPath === file && doc.isDirty))
+            throw new Error('请先保存编辑器中的 Monkey 配置，再回到工作台重新读取。');
+          this.monkeySettings = await saveMonkeySettings(this.project.directory, settings, revision);
+          break;
+        }
+        case 'monkey.settings.open': {
+          const file = await safePath(this.project.directory, monkeySettingsFile);
+          this.monkeySettings = await readMonkeySettingsEditor(this.project.directory);
+          if (!this.monkeySettings.hasFile) {
+            const { settings, revision, error } = this.monkeySettings;
+            if (!settings || !revision) throw new Error(error ?? '无法读取 Monkey 配置。');
+            this.monkeySettings = await saveMonkeySettings(this.project.directory, settings, revision);
+          }
+          await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
+          break;
+        }
+        case 'monkey.plan':
+        case 'monkey.run': {
+          this.monkeyRunMessage = undefined;
+          const method =
+            action === 'monkey.plan'
+              ? payload.quick === true
+                ? 'plan_quick_monkey'
+                : 'preflight_monkey'
+              : payload.quick === true
+                ? 'quick_run_monkey'
+                : 'run_monkey';
+          const result = await this.executeMonkeyTool(
+            method,
+            parseTool(method, { ...(payload.request as object), sessionId: this.mcpSessionId }),
+            AbortSignal.timeout(55000),
+          );
+          if (result && typeof result === 'object') {
+            if ('runId' in result)
+              this.monkeyRunMessage = `任务 ${result.runId} · ${'status' in result ? result.status : '已找到'}`;
+            else {
+              const profile = 'profile' in result ? result.profile : result;
+              const runtime = 'runtime' in profile ? profile.runtime : '';
+              const mode = 'mode' in profile ? profile.mode : '';
+              const device = 'device' in result ? result.device : '';
+              this.monkeyRunMessage = ['检查完成', runtime, mode, device].filter(Boolean).join(' · ');
+            }
+          }
+          break;
+        }
+        case 'monkey.ignore.reload':
+          this.monkeyIgnore = await readMonkeyIgnoreEditor(this.project.directory);
+          break;
+        case 'monkey.ignore.save': {
+          const { text, revision } = payload;
+          if (typeof text !== 'string' || (revision !== null && typeof revision !== 'string'))
+            throw new Error('请先读取 Monkey 忽略配置。');
+          const file = join(this.project.directory, monkeyIgnoreFile);
+          if (vscode.workspace.textDocuments.some((doc) => doc.uri.fsPath === file && doc.isDirty))
+            throw new Error('请先保存编辑器中的 Monkey 忽略配置，再回到工作台重新读取。');
+          this.monkeyIgnore = await saveMonkeyIgnoreFile(this.project.directory, text, revision);
+          break;
+        }
+        case 'monkey.ignore.open': {
+          const file = await safePath(this.project.directory, monkeyIgnoreFile);
+          this.monkeyIgnore = await readMonkeyIgnoreEditor(this.project.directory);
+          if (this.monkeyIgnore.revision === null) {
+            const created = await saveMonkeyIgnoreFile(this.project.directory, '{}', null);
+            this.monkeyIgnore = { targets: created.targets, revision: created.revision };
+          }
+          if (this.monkeyIgnore.revision === undefined) throw new Error(this.monkeyIgnore.error);
+          await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
           break;
         }
         case 'web.register': {

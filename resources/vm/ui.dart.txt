@@ -230,6 +230,28 @@
     GestureBinding.instance.hitTestInView(result, point, viewFor(box));
     return result.path.any((entry) => identical(entry.target, box));
   }
+  bool ignoredWidget(Element element, Set<dynamic> keys) {
+    if (keys.contains(keyData(element.widget.key)?['value'])) return true;
+    var ignored = false;
+    element.visitAncestorElements((parent) {
+      ignored = keys.contains(keyData(parent.widget.key)?['value']);
+      return !ignored;
+    });
+    return ignored;
+  }
+  bool ignoredHit(Offset point, int viewId, Set<dynamic> keys) {
+    if (keys.isEmpty) return false;
+    final result = HitTestResult();
+    GestureBinding.instance.hitTestInView(result, point, viewId);
+    return result.path.any((entry) {
+      final target = entry.target;
+      if (target is! RenderObject) return false;
+      final creator = target.debugCreator;
+      return creator is DebugCreator && ignoredWidget(creator.element, keys);
+    });
+  }
+  Map<String, dynamic> ignoredTarget() =>
+      fail('MONKEY_TARGET_IGNORED', '目标命中 Monkey 忽略名单，已跳过输入。');
   bool acceptsHit(Element e, Element owner, dynamic point) =>
       (!ancestorOf(owner, e) && !pointerTap(owner)) || hit(owner, boxFor(owner), point);
   Map<String, dynamic> describe(Element e, {bool settleOnly = false}) {
@@ -305,10 +327,11 @@
     final view = views.single.flutterView;
     return {'ok': true, 'width': view.physicalSize.width / view.devicePixelRatio, 'height': view.physicalSize.height / view.devicePixelRatio, 'devicePixelRatio': view.devicePixelRatio, 'viewId': view.viewId};
   }
-  Future<Map<String, dynamic>> gesture(dynamic tracks) async {
+  Future<Map<String, dynamic>> gesture(dynamic tracks, [Set<dynamic> ignoredKeys = const {}]) async {
     final g = geometry(), viewId = g['viewId'] as int;
     final active = <int, Offset>{}, positions = <int, Offset>{};
     final ids = <int>[];
+    var dispatched = false;
     final clock = Stopwatch()..start();
     for (var i = 0; i < tracks.length; i++) ids.add(++state['pointer']);
     try {
@@ -340,7 +363,9 @@
             } else if (step == steps && kind == 'pointerDown') {
               final point = positions[i];
               if (point == null || active.containsKey(id)) return fail('INVALID_GESTURE', '触点序列无效。');
+              if (ignoredHit(point, viewId, ignoredKeys)) return {...ignoredTarget(), if (dispatched) 'dispatched': true};
               active[id] = point;
+              dispatched = true;
               GestureBinding.instance.handlePointerEvent(PointerDownEvent(pointer: id, position: point, viewId: viewId, timeStamp: clock.elapsed));
             } else if (step == steps && kind == 'pointerUp') {
               final point = active.remove(id);
@@ -385,7 +410,7 @@
       for (final pair in pressed.reversed) HardwareKeyboard.instance.handleKeyEvent(KeyUpEvent(physicalKey: pair[0], logicalKey: pair[1], timeStamp: clock.elapsed));
     }
   }
-  Future<Map<String, dynamic>> pointer(Element e, [dynamic scrollArgs]) async {
+  Future<Map<String, dynamic>> pointer(Element e, {dynamic scrollArgs, Set<dynamic> ignoredKeys = const {}}) async {
     final box = boxFor(e);
     if (!enabled(e)) return fail('NOT_ENABLED', '目标当前不可操作。');
     if (box == null) return fail('NOT_VISIBLE', '目标尚未布局或不可见。');
@@ -409,6 +434,7 @@
     var down = false;
     try {
       if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
+      if (ignoredKeys.isNotEmpty && (ignoredWidget(e, ignoredKeys) || ignoredHit(start, viewId, ignoredKeys))) return ignoredTarget();
       GestureBinding.instance.handlePointerEvent(PointerDownEvent(pointer: id, position: start, viewId: viewId));
       down = true;
       if (scrollArgs != null) {
@@ -563,6 +589,7 @@
       finally { timings['inputMs'] = (timings['inputMs'] ?? 0) + clock.elapsedMicroseconds / 1000; }
     }
     if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');
+    final ignoredKeys = (args['ignoreWidgetKeys'] as List?)?.toSet() ?? <dynamic>{};
     final waitForTap = tool == 'tap' && args['waitForActionable'] == true;
     if (binding.rootElement == null && !waitForTap) return fail('APP_NOT_READY', 'Flutter 尚未挂载根 Widget。');
     if (tool == 'monkey_runtime_monitor') {
@@ -610,12 +637,26 @@
     if (tool == 'probe') return {'ok': true, 'experimental': true, 'keyTypes': ['string', 'int']};
     if (tool == 'navigate' || tool == 'get_router_info' || tool == 'list_routes') return routing(tool,args);
     if (tool == 'get_ui_geometry') return geometry();
-    if (tool == 'perform_gesture') return gesture(args['tracks']);
-    if (tool == 'press_key') return keyInput(args['keys']);
+    if (tool == 'perform_gesture') {
+      if (ignoredKeys.isNotEmpty && args['selector'] != null) {
+        final targets = locate(args);
+        if (targets.length != 1) return fail(targets.isEmpty ? 'NOT_FOUND' : 'AMBIGUOUS_SELECTOR', '目标已变化。');
+        if (ignoredWidget(targets.single, ignoredKeys)) return ignoredTarget();
+      }
+      return gesture(args['tracks'], ignoredKeys);
+    }
+    if (tool == 'press_key') {
+      if (ignoredKeys.isNotEmpty) {
+        final focus = FocusManager.instance.primaryFocus?.context;
+        if (focus is Element && ignoredWidget(focus, ignoredKeys)) return ignoredTarget();
+      }
+      return keyInput(args['keys']);
+    }
     if (tool == 'monkey_target_input') {
       final targets = select(args);
       if (targets.length != 1) return fail(targets.isEmpty ? 'NOT_FOUND' : 'AMBIGUOUS_SELECTOR', '目标已变化。');
       final target = targets.single;
+      if (ignoredKeys.isNotEmpty && ignoredWidget(target, ignoredKeys)) return ignoredTarget();
       final box = boxFor(target);
       if (box == null || !enabled(target)) return fail('NOT_ACTIONABLE', '目标不可见或禁用。');
       final kind = args['action'];
@@ -657,7 +698,7 @@
         actions.add({'type': 'pointerUp'});
         tracks.add({'actions': actions});
       }
-      return gesture(tracks);
+      return gesture(tracks, ignoredKeys);
     }
     if (tool == 'get_keyboard_state') {
       final inputs = tree().where((e) => e.widget is EditableText && (e.widget as EditableText).focusNode.hasFocus).toList();
@@ -668,6 +709,7 @@
     if (tool == 'editor_action') {
       final inputs = tree().where((e) => e.widget is EditableText && (e.widget as EditableText).focusNode.hasFocus).toList();
       if (inputs.length != 1) return fail('NO_FOCUS', '当前没有唯一聚焦输入框。');
+      if (ignoredKeys.isNotEmpty && ignoredWidget(inputs.single, ignoredKeys)) return ignoredTarget();
       final actions = {'done': TextInputAction.done, 'search': TextInputAction.search, 'send': TextInputAction.send, 'go': TextInputAction.go, 'next': TextInputAction.next, 'previous': TextInputAction.previous, 'newline': TextInputAction.newline};
       final action = actions[args['action']];
       if (action == null) return fail('INVALID_ARGUMENT', '不支持此编辑器动作。');
@@ -726,6 +768,7 @@
           return !nested;
         });
         if (nested && !input && !scroll) continue;
+        if (ignoredKeys.isNotEmpty && (ignoredWidget(e, ignoredKeys) || (!scroll && ignoredHit(point, viewFor(box), ignoredKeys)))) continue;
         if (control) owners.add(e);
         if (total++ >= limit) continue;
         final info = describe(e, settleOnly: true);
@@ -929,6 +972,8 @@
       return {'ok': true, 'scrolling': scrollables.any((e) => ((e as StatefulElement).state as ScrollableState).position.isScrollingNotifier.value)};
     }
     if (tool == 'find_widget') return {'ok': true, 'count': 1, 'widget': describe(element, settleOnly: args['settle'] == true)};
+    if (ignoredKeys.isNotEmpty && const ['tap', 'scroll', 'enter_text', 'edit_text'].contains(tool) &&
+        ignoredWidget(element, ignoredKeys)) return ignoredTarget();
     if (tool == 'tap') {
       if (args['waitForActionable'] is bool) {
         // A settled sample and this dispatch run in the same Flutter frame.
@@ -943,11 +988,12 @@
           {'type': 'pointerDown'},
           {'type': 'pause', 'duration': 45},
           {'type': 'pointerUp'},
-        ]}]));
+        ]}], ignoredKeys));
       }
       final target = actionTarget(element);
       if (!actionEnabled(element, target)) return fail('NOT_ENABLED', '目标当前不可操作。');
       if (target == null) return fail('AMBIGUOUS_ACTION_TARGET', '指定 Key 必须对应唯一交互目标。');
+      if (ignoredKeys.isNotEmpty && ignoredWidget(target, ignoredKeys)) return ignoredTarget();
       // The owner only identifies who accepts the event. Keep the keyed
       // subregion's point; a shared navigation bar's center is a different tab.
       if (ancestorOf(target, element) || (pointerTap(target) && ancestorOf(element, target))) {
@@ -955,9 +1001,9 @@
         if (box == null) return fail('NOT_VISIBLE', '目标尚未布局或不可见。');
         final point = box.localToGlobal(box.size.center(Offset.zero));
         if (!hit(element, box, point) || !acceptsHit(element, target, point)) return fail('NOT_HIT_TESTABLE', '目标被遮挡或不接收输入事件。');
-        return measureInput(() => pointer(element));
+        return measureInput(() => pointer(element, ignoredKeys: ignoredKeys));
       }
-      return measureInput(() => pointer(target));
+      return measureInput(() => pointer(target, ignoredKeys: ignoredKeys));
     }
     if (tool == 'scroll' && (args['offset'] != null || args['pageIndex'] != null)) {
       final page = args['pageIndex'];
@@ -1023,7 +1069,7 @@
       final scrollables = element.widget is Scrollable ? [element] : tree(element).where((e) => e.widget is Scrollable).toList();
       if (scrollables.isEmpty) return fail('NOT_SCROLLABLE', '指定 Key 下没有滚动区域。');
       if (scrollables.length != 1) return fail('AMBIGUOUS_SCROLL_TARGET', '指定 Key 下必须只有一个滚动区域。');
-      if (args['targetKey'] == null && args['targetSelector'] == null) return measureInput(() => pointer(scrollables.single, args));
+      if (args['targetKey'] == null && args['targetSelector'] == null) return measureInput(() => pointer(scrollables.single, scrollArgs: args, ignoredKeys: ignoredKeys));
       final steps = args['maxSteps'] ?? 10;
       for (var step = 0; step <= steps; step++) {
         final current = locate(args);
@@ -1035,7 +1081,7 @@
         if (targets.length > 1) return fail('AMBIGUOUS_KEY', '滚动区域内存在多个目标 Key。');
         if (targets.length == 1 && describe(targets.single)['visible'] == true) return {'ok': true, 'steps': step, 'widget': describe(targets.single)};
         if (step == steps) return fail('SCROLL_LIMIT', '达到滚动步数上限，目标尚未可见。');
-        final moved = await measureInput(() => pointer(currentScrollables.single, args));
+        final moved = await measureInput(() => pointer(currentScrollables.single, scrollArgs: args, ignoredKeys: ignoredKeys));
         if (moved['ok'] != true) return moved;
       }
     }
@@ -1046,6 +1092,7 @@
       if (editable.length != 1) return fail('AMBIGUOUS_INPUT', '指定 Key 下必须只有一个文本输入框。');
       final input = editable.single;
       final widget = input.widget as EditableText;
+      if (ignoredKeys.isNotEmpty && ignoredWidget(input, ignoredKeys)) return ignoredTarget();
       if (widget.readOnly || !enabled(element)) return fail('NOT_ENABLED', '输入框为只读或已禁用。');
       final rangeActions = ['move_cursor', 'select_range', 'delete', 'copy', 'cut', 'paste'];
       if (tool == 'edit_text' && rangeActions.contains(args['action'])) {
@@ -1056,7 +1103,7 @@
       final inputClock = Stopwatch()..start();
       try {
         if (tool != 'edit_text' || !widget.focusNode.hasFocus) {
-          final tapped = await pointer(input);
+          final tapped = await pointer(input, ignoredKeys: ignoredKeys);
           if (tapped['ok'] != true) return tapped;
         }
         if (state['active'] != true) return fail('SESSION_INVALIDATED', 'UI 会话已失效。');

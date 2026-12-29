@@ -12,6 +12,7 @@ import type { Diagnostic } from '../testing/monkey/model';
 export interface MonkeyBrowserPolicy {
   entry: string;
   assets: string[];
+  ignoreTestIds?: string[];
   mockDelayMs?: number;
   locale?: string;
   rotateViewport?: boolean;

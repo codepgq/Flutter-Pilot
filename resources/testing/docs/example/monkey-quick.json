@@ -1,0 +1,42 @@
+[
+  {
+    "tool": "plan_quick_monkey",
+    "arguments": {
+      "sessionId": "current-project"
+    }
+  },
+  {
+    "tool": "quick_run_monkey",
+    "arguments": {
+      "sessionId": "current-project",
+      "maxSteps": 100,
+      "ignoreTargets": { "testIds": ["delete", "confirm-delete"] }
+    }
+  },
+  {
+    "tool": "quick_run_monkey",
+    "arguments": {
+      "sessionId": "current-project",
+      "manualLogin": true,
+      "holdAfterRun": true,
+      "maxSteps": 100
+    }
+  },
+  {
+    "tool": "plan_quick_monkey",
+    "arguments": {
+      "sessionId": "current-project",
+      "existingOnly": true,
+      "deviceId": "emulator-5580"
+    }
+  },
+  {
+    "tool": "quick_run_monkey",
+    "arguments": {
+      "sessionId": "current-project",
+      "live": true,
+      "deviceId": "00008110-000A1B2C3D4E5F60",
+      "maxSteps": 100
+    }
+  }
+]

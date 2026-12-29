@@ -16,7 +16,7 @@ import {
 import type { Diagnostic } from '../testing/monkey/model';
 import { DynamicHttp } from './dynamic-http';
 import { installHttp } from './interception';
-import { executeWebUi } from './ui';
+import { executeWebUi, installMonkeyTargetGuard } from './ui';
 import { monkeyWebElements, visualWebState } from './elements';
 import { BrowserSockets } from './websocket';
 import { validateWsRuleDocument } from '../ws/model';
@@ -283,6 +283,7 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
     };
     if (c.monkey) {
       try {
+        if (c.monkey.ignoreTestIds?.length) await installMonkeyTargetGuard(context, c.monkey.ignoreTestIds);
         await installMonkeyHttp(
           context,
           c.monkey,
@@ -509,7 +510,13 @@ async function dispatch(method: string, args: any, signal: AbortSignal) {
     if (!active) throw new BrowserError('PAGE_STALE', 'No remaining page in the isolated Context.');
     const activeId = [...c.pages].find(([, value]) => value === active)![0];
     const structure = await visualWebState(active);
-    const discovery = await monkeyWebElements(active, new URL(c.monkey.entry).origin, signal, args.roles);
+    const discovery = await monkeyWebElements(
+      active,
+      new URL(c.monkey.entry).origin,
+      signal,
+      args.roles,
+      args.ignoreTestIds,
+    );
     const { hasHistory, ...observed } = structure;
     const canGoBack = hasHistory && !!(await monkeyHistory(active, c.monkey)).previous;
     return {

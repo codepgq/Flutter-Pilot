@@ -1,5 +1,7 @@
 请直接在当前业务项目初始化或增量更新 Flutter Pilot 运行调试记忆。只写下面两个文件，不修改 Viktor、业务源码、Scene 或测试配置。多项目无法确定目标时先问我。
 
+项目和全局适配共用本机桥接。安装脚本、受信任的本地插件激活及 MCP 开启、检查或适配时会校验并同步随包版本，不改客户端配置。已有进程需重连；如 list_sessions 返回 versionMismatchCount，请更新并重载对应 IDE 窗口，再重连 MCP。
+
 先读项目规范、已有规则和记忆，检查启动配置、应用入口、网络客户端、稳定 Key 及 .flutter-pilot 下的场景和测试目录。已有 Viktor 时只引用相关知识，不复制架构和业务规范。MCP 可用时先用 get_usage_guide 查询 overview，再用 list_sessions 匹配项目，按需只读查询 list_scenes、list_scene_actions、list_tests、list_debug_tests。离线也要根据文件完成初始化。不要启动应用、切换 Mock、执行操作或测试。
 
 按以下模板写入，结合项目证据替换说明文字。保留人工内容和已有有效经验，按主题合并去重；无新证据不改写，相互冲突的内容标记待核实。区分源码确认、运行验证和待验证，注明相对路径或资源 ID。不要保存凭证、个人信息、请求正文和临时运行身份。
@@ -46,6 +48,8 @@ HTTP / WS 接入方式、采集前提、Mock 生效的验证依据。
 
 参考 .flutter-pilot/docs/README.md，分别列出日常 mock_scene 流程回归和上线前 real_api 真实链路的用例、套件与证据要求。两种方式分批运行。标明 requiresLogin 前提，登录后由用户点击继续或通知 Agent 对原运行调用 resume_test_run。
 
+`.flutter-pilot/docs/` 中随插件同步的手册和示例按随包版本直接覆盖，并由 Git 忽略。将宿主自己的操作和正式用例登记到相应目录库。
+
 按业务目的列 Scene / Action ID、起点、Mock 要求、测试或套件 ID 和验收标准。不复制步骤和响应。工作台批跑可在「选择业务套件」按批次和用例勾选，核对 quick-test.json 的 suites 和 caseFilters，未分组用例只做单条调试。
 
 ## 已验证经验与待验证项
@@ -57,6 +61,10 @@ HTTP / WS 接入方式、采集前提、Mock 生效的验证依据。
 
 ## Monkey 智能探索
 
-宿主需要 Monkey 时查阅 `.flutter-pilot/docs/monkey.md`。核对合成账号、隔离通道、Mock Scene 与只读起点验证；不得为业务测试绕过隔离检查。
+用户说「跑一下 Monkey 测试」时，定位本项目后调用 `quick_run_monkey`。只读检查用 `plan_quick_monkey`。复用已有启动项和 Scene，运行结束按 runId 汇报异常、覆盖与清理。详见 `.flutter-pilot/docs/monkey.md`。
 
-Monkey 使用已有 Scene 和专用隔离宿主。Flutter 配置中逐一说明 `flutterChannels` 的原生 SDK、后台 isolate 和 WebView 是禁用还是接入回环夹具；缺证据不运行。多 Mock 每段独立启动、验证和清理。运行器保护上限与探索预算分别配置；Web 确需真实页面可见性切换时仅在独立有界面 Chromium 启用。
+在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](.flutter-pilot/docs/monkey.md#忽略指定控件)。
+
+Flutter 需要人工登录时用 `manualLogin: true`，探索完成后等人关闭用 `holdAfterRun: true`。`list_sessions.monkeySessions` 可按设备选择原 runId；`existingOnly: true` 不启动新 App。仅在用户确认对应阶段后传 deviceId 和 phase 给 `resume_monkey_run`。需要真实人机验证、真机或接入已运行的 App 时用 `live: true`。插件和 MCP 只提供能力与配置，环境、账号和业务操作由本项目管理，默认不限制。`monkeyLive`（排除控件、限定域名和写接口）可选，由项目手动填写。
+
+Monkey 自启动使用已有 Scene 和 `strict_mock` 启动项，通道状态从 `network.channels` 推导，无需额外声明。多 Mock 每段独立启动、验证和清理。运行器保护上限与探索预算分别配置；Web 确需真实页面可见性切换时仅在独立有界面 Chromium 启用。

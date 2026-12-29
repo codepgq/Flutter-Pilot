@@ -2,6 +2,12 @@
 
 本仓库是 TypeScript 扩展、React 工作台和 Python 代理。使用 npm；验证命令见 `package.json`。
 
+## 项目边界（核心约束）
+
+- 插件和 MCP 只提供能力与配置。安全约束只管插件/MCP 自身的行为：设备锁、凭证与 VM 令牌保密、不擅自启停用户 App、结果未确认不重放、清理自己的注入。
+- 宿主 App 连什么环境、用什么账号、做什么业务操作（含下单、转账、删除），由宿主项目管理。不得内置业务词过滤、默认拦截写请求，或要求宿主声明“测试环境”“合成数据”后才运行。限制类能力做成可选配置，由宿主手动填写，不填即不限制。
+- 技术前提和功能限制照实报错和说明，不以业务安全为由。
+
 ## 测试报告统一模板（核心约束）
 
 - 所有新生成的 HTML 测试报告必须通过 `src/testing/debug-report.ts` 的 `renderReportPage` 使用已验收的新版模板。入口只适配数据；一键测试、工作台、测试中心、CLI、MCP、独立看板和 E2E 会话不得自建或回退旧模板。Flutter / Web、单例 / 批次、失败、取消、未执行和清理未确认均适用。
@@ -14,7 +20,7 @@
 - Scene、UI 操作和 MCP 任务先读 [Scene 说明](docs/scene.md)，再按需读 [MCP](docs/mcp.md) 和 [测试](docs/testing.md)。优先复用已有 Scene action。
 - 用户要求安装或更新本仓库插件到 Cursor 时，直接在仓库根目录运行 `npm run install:cursor`。指定 VS Code 或 vscode 时运行 `npm run install:vscode`。两个都指定时依次执行。以脚本校验结果为准，失败时排查具体错误。仅安装时沿用当前版本，不触发发布流程，不自动重载窗口。
 - 当前决策保存在 `.harness/momory/PROJECT.md`，实现与失败经验分别在同目录的 `IMPLEMENTATION.md`、`FAILURES.md`。保留现有目录名；历史章节的旧 Workflow 配置格式以最新 Scene 约束为准。
-- 用户说“发布一个新版本”时，按项目 memory 的“默认发布流程”完成提交、插件版本更新、新 tag、远端推送和 Cursor 安装，并记录验证结果。
+- 用户说“发布一个新版本”时，按项目 memory 的“默认发布流程”完成提交、插件版本更新、新 tag、远端推送、Cursor 安装和本地 MCP 同步（核验共享桥接与 VSIX 字节一致及 initialize 版本），并记录验证结果。
 - 保留工作区已有修改。修改业务调试项目时先读该仓库自己的规范，仅编辑用户任务需要的配置和源码。
 
 ## Scene 与操作

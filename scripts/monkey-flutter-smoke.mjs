@@ -16,6 +16,8 @@ const reports = join(root, '.flutter-pilot');
 const mode = process.argv.includes('--soak') ? 'soak' : process.argv.includes('--clean') ? 'clean' : 'issue';
 const deviceId = process.env.PILOT_E2E_DEVICE;
 if (!deviceId) throw new Error('Set PILOT_E2E_DEVICE to the dedicated simulator or emulator.');
+const handoff = process.argv.includes('--handoff');
+const quickOnly = process.argv.includes('--quick');
 const fault = process.argv.find((value) => value.startsWith('--fault='))?.slice(8);
 const visualRegression = process.argv.includes('--visual-regression');
 if (visualRegression && !['blank', 'loading'].includes(fault))
@@ -88,6 +90,7 @@ try {
       commonScenes: fault ? ['monkey-faults'] : existing.commonScenes,
       entry: 'lib/pilot_monkey_example.dart',
       dartDefines: {
+        ...(handoff ? { MONKEY_CANARY_HANDOFF: 'true' } : {}),
         ...(isolate ? { MONKEY_CANARY_ISOLATE: 'true' } : {}),
         ...(native ? { MONKEY_CANARY_NATIVE: 'true' } : {}),
         ...(webview ? { MONKEY_CANARY_WEBVIEW: 'true' } : {}),
@@ -248,7 +251,9 @@ try {
   );
   const host = { workspace: root, node: process.execPath, entry: resolve('dist/pilot-debug.mjs') };
   async function run(input, replay, afterDispatch) {
-    const { runId } = await api.startMonkey(host, input, undefined, replay);
+    const { runId } = quickOnly
+      ? await api.quickRunMonkey(host, input)
+      : await api.startMonkey(host, input, undefined, replay);
     console.log('Flutter Monkey', root, runId, mode);
     await afterDispatch?.(runId);
     const deadline = Date.now() + 45 * 60000;
@@ -340,6 +345,35 @@ try {
     assert.deepEqual(completedTaps(fixed), completedTaps(failing));
     console.log('Flutter regression:', failing.id, fixed.id, expectedCode);
   };
+  async function prepareQuickFixture() {
+    const file = join(reports, 'suites.json');
+    const settings = JSON.parse(await readFile(file, 'utf8'));
+    const [previous] = settings.monkeyProfiles;
+    const defaults = {
+      mockSceneId: previous.mockSceneId,
+      setup: previous.setup,
+      ...(handoff ? { verify: previous.verify } : {}),
+    };
+    delete settings.monkeyProfiles;
+    if (deviceId.startsWith('emulator-')) settings.device = deviceId;
+    await writeFile(file, JSON.stringify(settings));
+    assert.deepEqual((await api.listMonkeyRuns(root)).runs, []);
+    const saved = JSON.stringify({ ...settings, monkeyDefaults: defaults });
+    await writeFile(file, saved);
+    const input = {
+      maxSteps: 5,
+      seed: 7,
+      openReport: false,
+      ...(handoff ? { manualLogin: true, holdAfterRun: true } : {}),
+    };
+    const plan = await api.planQuickMonkey(root, input);
+    assert.equal(plan.device, deviceId);
+    if (handoff) assert.deepEqual(plan.verify, previous.verify);
+    else assert.equal(plan.start, 'observe');
+    assert.deepEqual(plan.setup, handoff ? undefined : defaults.setup);
+    const before = await readFile(join(reports, 'scenes/index.json'), 'utf8');
+    return { file, saved, before, input };
+  }
   const preflightArgs = [
     host.entry,
     'monkey',
@@ -358,9 +392,12 @@ try {
     console.log('Flutter Monkey rejected inconsistent channel declaration before launch.');
     process.exit(0);
   }
-  const checked = preflight(process.cwd());
-  assert.equal(checked.definitionHash, preflight(root).definitionHash);
-  assert.equal(checked.environment.deviceId, deviceId);
+  const quick = quickOnly ? await prepareQuickFixture() : undefined;
+  if (!quick) {
+    const checked = preflight(process.cwd());
+    assert.equal(checked.definitionHash, preflight(root).definitionHash);
+    assert.equal(checked.environment.deviceId, deviceId);
+  }
   let pausedSteps;
   const original = disconnect
     ? await run({ ...request, durationSeconds: 60, maxSteps: undefined }, undefined, async (runId) => {
@@ -379,14 +416,80 @@ try {
         pausedSteps = (await wait(({ status }) => status === 'paused')).steps;
         await writeFile(join(root, 'disconnect-vm'), '', { flag: 'wx' });
       })
-    : await run(request);
+    : await run(
+        quick?.input ?? request,
+        undefined,
+        handoff
+          ? async (id) => {
+              for (const phase of ['login', 'release']) {
+                const deadline = Date.now() + 180000;
+                while (true) {
+                  const state = await api.getMonkeyRun(root, id);
+                  assert.ok(!state.finishedAt && Date.now() < deadline, JSON.stringify(state));
+                  if (state.handoff?.phase === phase) {
+                    assert.equal(state.handoff.deviceId, deviceId);
+                    const sessions = await api.activeMonkeySessions(root);
+                    assert.ok(
+                      sessions.some(
+                        (session) =>
+                          session.runId === id && session.deviceId === deviceId && session.phase === phase,
+                      ),
+                    );
+                    assert.equal(state.steps, phase === 'login' ? 0 : 5);
+                    await assert.rejects(
+                      api.controlMonkey(root, id, 'resume', { phase, deviceId: 'wrong' }),
+                      { code: 'HANDOFF_MISMATCH' },
+                    );
+                    await assert.rejects(api.controlMonkey(root, id, 'resume'), { code: 'HANDOFF_MISMATCH' });
+                    const current = await api.getMonkeyRun(root, id);
+                    assert.equal(current.handoff.phase, phase);
+                    await api.controlMonkey(root, id, 'resume', { phase, deviceId });
+                    break;
+                  }
+                  await new Promise((resolve) => setTimeout(resolve, 400));
+                }
+              }
+            }
+          : undefined,
+      );
   const traceOf = async (result) =>
     (await readFile(join(reports, 'reports', result.runId, 'trace.jsonl'), 'utf8'))
       .trim()
       .split('\n')
       .map(JSON.parse)
       .filter(({ status }) => status === 'executed');
-  if (disconnect) {
+  if (fault === 'startup') {
+    assert.equal(original.reason, 'MONKEY_START_RUNTIME_ERROR', JSON.stringify(original));
+    assert.equal(original.steps, 0);
+    assert.equal(original.cleanup, 'confirmed');
+    const { issues } = await api.monkeyEvidence(root, original.runId, 'issues');
+    // Saved verify fails before exploration ("startup"); runtime observation records the observed page state.
+    assert.ok(
+      issues.some(
+        (item) =>
+          item.kind === 'FLUTTER_ERROR' && item.firstStep === 0 && (quickOnly || item.state === 'startup'),
+      ),
+      JSON.stringify(issues),
+    );
+    assert.match(await readFile(original.report, 'utf8'), /探索前发生运行时异常/);
+    console.log('Startup diagnostic', original.report);
+  } else if (quick) {
+    const { file, saved, before } = quick;
+    const result = original;
+    assert.equal(result.status, 'completed', JSON.stringify(result));
+    assert.equal(result.steps, 5);
+    if (handoff) {
+      assert.ok(result.loginConfirmedAt && result.releasedAt >= result.loginConfirmedAt);
+      assert.deepEqual(await api.activeMonkeySessions(root), []);
+    }
+    assert.equal(result.cleanup, 'confirmed');
+    if (!handoff) assert.ok(result.startObservations[1].controls > 0);
+    assert.ok(result.analysis.coverage.exercisedOperations > 0);
+    assert.equal(await readFile(file, 'utf8'), saved);
+    assert.equal(await readFile(join(reports, 'scenes/index.json'), 'utf8'), before);
+    assert.match(await readFile(result.report, 'utf8'), /Flutter Pilot · Monkey/);
+    console.log('One-Prompt Flutter report:', result.report);
+  } else if (disconnect) {
     const evidence = (await api.monkeyEvidence(root, original.runId, 'issues')).issues;
     assert.ok(
       evidence.some(({ kind, severity }) => kind === 'VM_DISCONNECTED' && severity === 'environment'),

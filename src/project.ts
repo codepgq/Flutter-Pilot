@@ -135,7 +135,24 @@ function serialize(value: unknown) {
   return JSON.stringify(value, null, 2) + '\n';
 }
 
-/** Sync only shipped paths. Preserve divergent copies before atomically installing the current bundle. */
+async function updateProjectDoc(directory: string, path: string, previous: string | undefined, next: string) {
+  const file = await safePath(directory, path, true);
+  if (previous === undefined) {
+    await createOnce(dirname(file), file, next);
+    if ((await readResource(directory, path)) !== next) throw new Error('手册文件已被修改：' + path);
+    return;
+  }
+  const temporary = join(dirname(file), '.docs-' + randomUUID() + '.tmp');
+  try {
+    await writeFile(temporary, next, { flag: 'wx', mode: 0o600 });
+    if ((await readResource(directory, path)) !== previous) throw new Error('手册文件已被修改：' + path);
+    await rename(temporary, file);
+  } finally {
+    await unlink(temporary).catch(() => undefined);
+  }
+}
+
+/** Replace generated docs with the shipped versions. */
 export async function ensureProjectDocs(directory: string) {
   const source = join(__dirname, '../resources/testing/docs');
   const files = [
@@ -154,32 +171,35 @@ export async function ensureProjectDocs(directory: string) {
     'example/quick-test.json',
     'example/quick-test-partial.json',
     'example/monkey-profiles.json',
+    'example/monkey-quick.json',
+    'example/monkey-ignore.json',
+    'example/monkey.json',
     'monkey.md',
     'README.md',
   ];
   return new SceneFiles(directory).locked(async () => {
-    const backup = 'docs/backups/' + randomUUID();
+    const ignoreFile = 'docs/.gitignore';
+    const ignore = await readResource(directory, ignoreFile);
+    const rules = [
+      ...files.filter((name) => !name.includes('/')).map((name) => '/' + name),
+      '/example/',
+      '/backups/',
+    ];
+    if (ignore === undefined) rules.push('/.gitignore');
+    const existingRules = new Set(ignore?.split(/\r?\n/));
+    const newRules = rules.filter((rule) => !existingRules.has(rule));
+    if (newRules.length) {
+      const newline = ignore?.includes('\r\n') ? '\r\n' : '\n';
+      const prefix = !ignore || ignore.endsWith('\n') ? (ignore ?? '') : ignore + newline;
+      await updateProjectDoc(directory, ignoreFile, ignore, prefix + newRules.join(newline) + newline);
+    }
+
     for (const name of files) {
       const path = 'docs/' + name;
       const next = await readFile(join(source, name), 'utf8');
       const previous = await readResource(directory, path);
       if (previous === next) continue;
-      const file = await safePath(directory, path, true);
-      if (previous === undefined) {
-        await createOnce(dirname(file), file, next);
-        if ((await readResource(directory, path)) !== next) throw new Error('手册文件已被修改：' + name);
-        continue;
-      }
-      const saved = await safePath(directory, backup + '/' + name, true);
-      await writeFile(saved, previous, { flag: 'wx', mode: 0o600 });
-      const temporary = join(dirname(file), '.docs-' + randomUUID() + '.tmp');
-      try {
-        await writeFile(temporary, next, { flag: 'wx', mode: 0o600 });
-        if ((await readResource(directory, path)) !== previous) throw new Error('手册文件已被修改：' + name);
-        await rename(temporary, file);
-      } finally {
-        await unlink(temporary).catch(() => undefined);
-      }
+      await updateProjectDoc(directory, path, previous, next);
     }
     return safePath(directory, 'docs/README.md');
   });

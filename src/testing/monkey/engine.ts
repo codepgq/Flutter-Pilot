@@ -14,6 +14,7 @@ import type {
   NetworkReceipt,
   Observation,
   Selector,
+  StartReceipt,
   Trace,
 } from './model';
 
@@ -36,6 +37,7 @@ export interface Adapter {
   capabilities: ReadonlySet<string>;
 }
 export interface Recorder {
+  start?: { expected?: string; verified(receipt: StartReceipt): Promise<void> };
   trace(entry: Trace): Promise<void>;
   network?(step: number, receipts: NetworkReceipt[], omitted: number): Promise<void>;
   checkpoint(
@@ -336,6 +338,7 @@ export function outcome(error: unknown, fallback: string) {
 }
 
 const safeSkip = new Set([
+  'MONKEY_TARGET_IGNORED',
   'STALE_REFERENCE',
   'NOT_ACTIONABLE',
   'NOT_ENABLED',
@@ -383,8 +386,9 @@ export async function explore(
     loadingSince = 0;
   let expires =
     performance.now() + (config.limits.durationSeconds ?? (config.limits.maxSteps ? 14400 : 1800)) * 1000;
-  const started = performance.now();
-  const absoluteExpiry = started + 14400 * 1000;
+  let started = performance.now();
+  let absoluteExpiry = started + 14400 * 1000;
+  let verifiedStart: string | undefined;
   let pausedDuration = 0;
   let pausedAt: number | undefined;
   const save = (paused = false) =>
@@ -526,8 +530,8 @@ export async function explore(
       await adapter.recover(until);
       until.throwIfAborted();
       entry.status = 'executed';
+      const current = log.start ? await verifyStart(verifiedStart) : await observe();
       recoveries++;
-      const current = await observe();
       entry.after = pageState(current);
       graph.visit(entry.after, candidates(current, adapter.capabilities), pageIdentity(current));
       graph.record(snapshot, entry.after, entry.action);
@@ -562,6 +566,62 @@ export async function explore(
         await delay(200, undefined, { signal });
       }
     }
+  }
+
+  async function verifyStart(expected?: string) {
+    const deadline = performance.now() + 12000;
+    let previous: string | undefined;
+    let samples = 0;
+    do {
+      signal.throwIfAborted();
+      if ((await log.control()) === 'cancel') throw new TestError('CANCELLED', '用户停止 Monkey 探索。');
+      const screen = await observe();
+      if (adapter.healthCheck) {
+        try {
+          await adapter.healthCheck(
+            AbortSignal.any([signal, AbortSignal.timeout(config.detectors.healthMs)]),
+          );
+        } catch (error) {
+          await flush();
+          await diagnose();
+          throw error;
+        }
+      }
+      const controls = candidates(screen, adapter.capabilities).filter(({ selector }) => selector.ref);
+      const fingerprint =
+        !screen.blank && !screen.loading && controls.length
+          ? hash([
+              pageIdentity(screen),
+              pageState(screen),
+              [...new Set(controls.map(({ action }) => action.identity))].sort(),
+            ])
+          : undefined;
+      const kind = screen.blank ? 'SUSPECTED_BLANK' : screen.loading ? 'SUSPECTED_LOADING' : undefined;
+      state = pageState(screen);
+      await flush();
+      await diagnose();
+      if (!verifiedStart && [...issues.values()].some(({ severity }) => severity === 'error'))
+        throw new TestError('MONKEY_START_RUNTIME_ERROR', '起点出现运行时异常。');
+      samples = fingerprint && fingerprint === previous ? samples + 1 : fingerprint ? 1 : 0;
+      previous = fingerprint;
+      if (fingerprint && samples >= 3 && (!expected || fingerprint === expected)) {
+        if (!verifiedStart)
+          await log.start?.verified({
+            fingerprint,
+            samples,
+            controls: new Set(controls.map(({ action }) => action.identity)).size,
+          });
+        verifiedStart = fingerprint;
+        return screen;
+      }
+      await inspectVisual(screen);
+      if (kind && [...issues.values()].some((issue) => issue.kind === kind))
+        throw new TestError('MONKEY_START_UNVERIFIED', '起点持续白屏或加载，未派发探索操作。');
+      await delay(375, undefined, { signal });
+    } while (performance.now() < deadline);
+    const code = expected ? 'MONKEY_START_CHANGED' : 'MONKEY_START_UNVERIFIED';
+    await diagnose([{ kind: code, severity: 'blocked', fingerprint: state }]);
+    throw new TestError(code, '未观察到稳定可操作的起点。');
   }
 
   async function probeWhileBusy(until: AbortSignal, failed: () => void) {
@@ -614,12 +674,25 @@ export async function explore(
   }
 
   try {
+    if (log.start) {
+      const observed = await verifyStart(log.start.expected);
+      const actions = candidates(observed, adapter.capabilities);
+      graph.visit(pageState(observed), actions, pageIdentity(observed));
+      snapshot = { observation: observed, actions };
+      const elapsed = performance.now() - started;
+      started += elapsed;
+      expires += elapsed;
+      absoluteExpiry += elapsed;
+      await save();
+    }
     while (performance.now() < expires && steps < (config.limits.maxSteps ?? Infinity)) {
       await waitAtBoundary();
       await diagnose();
       if (replay && (issues.has(replay.issue) || steps >= replay.steps.length)) break;
       const cached = snapshot;
-      const observed = cached?.observation ?? (await observe());
+      const observed =
+        cached?.observation ??
+        (steps === 0 && verifiedStart ? await verifyStart(verifiedStart) : await observe());
       snapshot = undefined;
       state = pageState(observed);
       if (observed.truncated) graph.truncated = true;

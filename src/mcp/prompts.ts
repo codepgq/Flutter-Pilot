@@ -1,5 +1,12 @@
-import type { monkeyTools } from '../testing/monkey/tools';
-import { monkeyAnalysisSteps, monkeyReplaySteps, monkeyRunSteps } from './guide';
+import { monkeyIgnoreGuide, monkeySettingsGuide, type monkeyTools } from '../testing/monkey/tools';
+import {
+  monkeyHandoffGuide,
+  monkeyAdvancedSteps,
+  monkeyAnalysisSteps,
+  monkeyReplaySteps,
+  monkeyRunSteps,
+  quickMonkeySteps,
+} from './guide';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { capabilityPromptTemplates, type PromptTemplate } from './capability-prompts';
 import { mcpTools, type McpToolName } from './tools';
@@ -12,7 +19,7 @@ import { browserMcpTools } from '../browser/protocol';
 const templates = {
   ...capabilityPromptTemplates,
   monkey_testing: {
-    description: 'Flutter / Web 智能探索测试',
+    description: '一句话运行 Flutter / Web Monkey 测试并分析报告',
     topics: ['overview', 'workflow'],
     steps: monkeyRunSteps,
   },
@@ -107,18 +114,25 @@ const monkeyControlPlan = (command: string) =>
     '请求受理后再查询实际状态。取消不是回滚，需确认终态和清理；超时或断线不自动重发。',
   ]);
 const monkeyPromptPlans = {
+  plan_quick_monkey: monkeyPlan([
+    '只调用只读计划。报告所选起点、设备、预算和未确认条件，等用户明确要求再派发。',
+    ...quickMonkeySteps.slice(1, 6),
+  ]),
+  quick_run_monkey: monkeyPlan(quickMonkeySteps),
   list_monkey_profiles: monkeyPlan([
     '只读查询当前项目的配置、平台和起点，不自动调用 preflight_monkey 或 run_monkey。',
   ]),
   preflight_monkey: monkeyPlan([
     '只读检查：list_monkey_profiles 选择适配平台的配置，或按现有 Scene 填写一次性参数。verify 只允许 wait_for_widget 并且要有正向起点验证。',
-    '仅调用 preflight_monkey 检查配置与环境，不启动探索。核对设备、actions、隔离声明和 environment；preparationRequired 表示未准备浏览器。预检不执行起始动作，不等于隔离已验证。',
+    monkeySettingsGuide,
+    monkeyIgnoreGuide,
+    '仅调用 preflight_monkey 检查配置与环境，不启动探索。核对设备、actions 和 environment；preparationRequired 表示未准备浏览器。预检不执行起始动作，不等于隔离已验证。',
   ]),
-  run_monkey: monkeyPlan(monkeyRunSteps),
+  run_monkey: monkeyPlan(monkeyAdvancedSteps),
   get_monkey_run: monkeyPlan(monkeyAnalysisSteps),
   list_monkey_runs: monkeyPlan(monkeyAnalysisSteps),
   pause_monkey_run: monkeyControlPlan('在步骤边界暂停'),
-  resume_monkey_run: monkeyControlPlan('继续已暂停任务'),
+  resume_monkey_run: monkeyControlPlan('继续已暂停任务。' + monkeyHandoffGuide),
   cancel_monkey_run: monkeyControlPlan('停止并清理'),
   get_monkey_issues: monkeyPlan(monkeyAnalysisSteps),
   get_monkey_graph: monkeyPlan(monkeyAnalysisSteps),
@@ -157,7 +171,8 @@ export const toolPromptPlans = {
     topics: ['overview'],
     steps: [
       debugProgressGuide,
-      '调用 list_sessions，按 workspace 与用户任务选择唯一项目，检查 runtimeTargets 的身份、generation、连接及能力；网络调用选择 target:{runtimeId,generation}，多连接目标必须显式指定。再检查 vmConnected、capabilities.appLaunch 的设备/已有会话和保存配置，优先复用已运行 App；不要把调试会话 ID 当作工具 sessionId。没有候选或无法确定时报告阻碍。',
+      'monkeySessions 列出本项目等待用户接续的隔离设备、平台、阶段和 runId，查询不启动或继续任务。',
+      '若有 versionMismatchCount，更新并重载对应 IDE 后重连 MCP。调用 list_sessions，按 workspace 与用户任务选择唯一项目，检查 runtimeTargets 的身份、generation、连接及能力；网络调用选择 target:{runtimeId,generation}，多连接目标必须显式指定。再检查 vmConnected、capabilities.appLaunch 的设备/已有会话和保存配置，优先复用已运行 App；不要把调试会话 ID 当作工具 sessionId。没有候选或无法确定时报告阻碍。',
     ],
   },
   start_app: {

@@ -9,6 +9,7 @@ import { runTests } from '@vscode/test-electron';
 import { closeServer, listen, productionHost } from './web-test-support.mjs';
 
 const root = resolve('.');
+const quick = process.argv.includes('--quick');
 const temp = await realpath(await mkdtemp(join(tmpdir(), 'pilot-monkey-ide-')));
 const workspace = join(temp, 'workspace');
 const userData = join(temp, 'user');
@@ -44,16 +45,19 @@ try {
       runtime: 'web',
       webUrl: 'http://127.0.0.1:' + port + '/',
       suites: [],
-      monkeyProfiles: [
-        {
-          id: 'fixture',
-          name: 'Monkey IDE fixture',
-          runtime: 'web',
-          mockSceneId: 'fixture',
-          webAssets: ['/'],
-          verify: { sceneId: 'fixture', actionId: 'verify' },
-        },
-      ],
+      ...(quick ? { monkeyDefaults: { webAssets: ['/'] } } : {}),
+      monkeyProfiles: quick
+        ? []
+        : [
+            {
+              id: 'fixture',
+              name: 'Monkey IDE fixture',
+              runtime: 'web',
+              mockSceneId: 'fixture',
+              webAssets: ['/'],
+              verify: { sceneId: 'fixture', actionId: 'verify' },
+            },
+          ],
     }),
   );
   const { SceneStore } = await productionHost();
@@ -100,6 +104,7 @@ try {
         PILOT_BROWSER_STORAGE: storage,
         PILOT_NODE: process.execPath,
         PILOT_MONKEY_PHASE: phase,
+        PILOT_MONKEY_QUICK: quick ? '1' : '0',
         PILOT_MONKEY_WORKSPACE: workspace,
         PILOT_MONKEY_CENTER: centerURL,
       },

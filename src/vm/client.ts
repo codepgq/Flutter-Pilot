@@ -87,6 +87,15 @@ export function validateVmUrl(value: string): string {
   return url.toString();
 }
 
+/** Accept the http:// address printed by `flutter run` as well as the WebSocket address. */
+export function normalizeVmUrl(value: string): string {
+  const text = value.trim();
+  if (!/^https?:/i.test(text)) return validateVmUrl(text);
+  const url = new URL(validateVmUrl(text.replace(/^http/i, 'ws')));
+  if (!/\/ws\/?$/.test(url.pathname)) url.pathname = url.pathname.replace(/\/?$/, '/ws');
+  return url.toString();
+}
+
 export class VmServiceClient extends EventEmitter implements VmRpc {
   private socket?: WebSocket;
   private sequence = 0;
@@ -115,6 +124,10 @@ export class VmServiceClient extends EventEmitter implements VmRpc {
 
   get connected(): boolean {
     return this.socket?.readyState === WebSocket.OPEN;
+  }
+  /** Full address with its token. Pass it only to a local worker, never to output. */
+  get address(): string | undefined {
+    return this.connected ? this.socket!.url : undefined;
   }
   get endpoint(): string | undefined {
     return this.socket ? new URL(this.socket.url).host : undefined;

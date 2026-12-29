@@ -112,6 +112,132 @@ test('工作台顶部展示当前插件版本，窄窗口仍可见', async ({ pa
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('Monkey 配置页可编辑类型化忽略名单，也能打开并重读配置文件', async ({ page }) => {
+  await page.goto('/');
+  const monkeyIgnore = { targets: { widgetKeys: [], testIds: ['remove-this'] }, revision: 'initial' };
+  await state(page, { mode: 'vm', monkeyIgnore });
+  const nav = page.getByRole('navigation', { name: '工作台导航' });
+  const tab = nav.getByRole('button', { name: 'Monkey 配置', exact: true });
+  await expect(page.getByRole('heading', { name: 'Monkey 忽略控件' })).toBeHidden();
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('button', { name: '忽略控件', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '连接与诊断' })).toBeHidden();
+  await expect(page.getByText('.flutter-pilot/monkey-ignore.json', { exact: true })).toBeVisible();
+
+  const flutter = page.getByRole('region', { name: 'Flutter ValueKey', exact: true });
+  const input = flutter.getByRole('textbox', { name: 'Flutter ValueKey 值' });
+  const addFlutter = flutter.getByRole('button', { name: '添加' });
+  await input.fill('42');
+  await addFlutter.click();
+  await flutter.getByRole('combobox', { name: 'ValueKey 类型' }).selectOption('integer');
+  await input.fill('2.5');
+  await expect(addFlutter).toBeDisabled();
+  await input.fill('42');
+  await input.press('Enter');
+  await expect(flutter.locator('li code')).toHaveText(['"42"', '42']);
+
+  const web = page.getByRole('region', { name: 'Web test-id', exact: true });
+  await web.getByRole('button', { name: '移除' }).click();
+  await web.getByRole('textbox', { name: 'Web test-id 值' }).fill('keep-excluded');
+  await web.getByRole('button', { name: '添加' }).click();
+
+  await nav.getByRole('button', { name: '连接与诊断' }).click();
+  await state(page, { mode: 'vm', monkeyIgnore, logs: ['运行状态已更新'] });
+  await tab.click();
+  await expect(web.locator('li code')).toHaveText(['"keep-excluded"']);
+  await expect(page.getByText('有未保存的更改。')).toBeVisible();
+  await page.getByRole('button', { name: '保存忽略名单' }).click();
+  const targets = { widgetKeys: ['42', 42], testIds: ['keep-excluded'] };
+  expect(await messages(page)).toContainEqual({
+    action: 'monkey.ignore.save',
+    payload: { text: JSON.stringify(targets), revision: 'initial' },
+  });
+  await state(page, { mode: 'vm', monkeyIgnore: { targets, revision: 'saved', saved: true } });
+  await expect(page.getByText('已保存忽略名单。')).toBeVisible();
+
+  await page.getByRole('button', { name: '打开配置文件' }).click();
+  await page.getByRole('button', { name: '从文件重新读取' }).click();
+  expect(await messages(page)).toEqual(
+    expect.arrayContaining([
+      { action: 'monkey.ignore.open', payload: {} },
+      { action: 'monkey.ignore.reload', payload: {} },
+    ]),
+  );
+  await state(page, {
+    mode: 'vm',
+    monkeyIgnore: { targets: { testIds: ['edited-in-file'] }, revision: 'edited' },
+  });
+  await expect(web.locator('li code')).toHaveText(['"edited-in-file"']);
+  await expect(flutter.locator('li')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect(tab).toBeInViewport();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('Monkey 配置页保存项目默认值、Profile 和接入限制，并提交单次预检', async ({ page }) => {
+  await page.goto('/');
+  await state(page, { monkeySettings: { settings: {}, revision: 'initial', hasFile: false } });
+  await page.getByRole('button', { name: 'Monkey 配置', exact: true }).click();
+  const pageRegion = page.getByRole('region', { name: 'Monkey 配置', exact: true });
+  await expect(pageRegion.getByText('.flutter-pilot/monkey.json', { exact: true })).toBeVisible();
+  const defaults = pageRegion.getByRole('group', { name: '项目默认值' });
+  await defaults.getByLabel('Mock Scene ID', { exact: true }).fill('boot');
+  await pageRegion.getByRole('button', { name: 'Profile', exact: true }).click();
+  await pageRegion.getByRole('button', { name: '添加 Profile', exact: true }).click();
+  const profile = pageRegion.getByRole('group', { name: 'Profile', exact: true });
+  await profile.getByLabel('Profile 名称').fill('浏览器压力测试');
+  await profile.getByLabel('运行平台').selectOption('web');
+  await profile.getByLabel('探索模式').selectOption('stress');
+  await profile.getByLabel('步数', { exact: true }).fill('28');
+  await profile.getByText('策略与证据', { exact: true }).click();
+  await profile.getByLabel('白屏阈值（毫秒）', { exact: true }).fill('6500');
+  await profile.getByText('Flutter 与 Web', { exact: true }).click();
+  await profile.getByRole('button', { name: '添加 Web 静态资源路径' }).click();
+  await profile.getByLabel('Web 静态资源路径 1', { exact: true }).fill('/');
+  await pageRegion.getByRole('button', { name: '接入限制', exact: true }).click();
+  await pageRegion.getByRole('button', { name: '添加 允许的准确域名' }).click();
+  await pageRegion.getByLabel('允许的准确域名 1', { exact: true }).fill('api.example.test');
+  await pageRegion.getByRole('button', { name: '添加 允许的写接口' }).click();
+  await pageRegion.getByLabel('HTTP 方法').selectOption('POST');
+  await pageRegion.getByLabel('路径（支持 *）').fill('/example');
+  await pageRegion.getByRole('button', { name: '保存 Monkey 配置' }).click();
+  expect(await messages(page)).toContainEqual({
+    action: 'monkey.settings.save',
+    payload: {
+      revision: 'initial',
+      settings: {
+        monkeyDefaults: { mockSceneId: 'boot' },
+        monkeyProfiles: [
+          {
+            id: 'profile-1',
+            name: '浏览器压力测试',
+            runtime: 'web',
+            mode: 'stress',
+            start: 'observe',
+            limits: { maxSteps: 28 },
+            detectors: { blankMs: 6500 },
+            webAssets: ['/'],
+          },
+        ],
+        monkeyLive: {
+          allowedHosts: ['api.example.test'],
+          allowedWrites: [{ method: 'POST', path: '/example' }],
+        },
+      },
+    },
+  });
+  await pageRegion.getByRole('button', { name: '单次运行', exact: true }).click();
+  await pageRegion.getByLabel('调用方式').selectOption('advanced');
+  await pageRegion.getByLabel('引用 Profile ID').fill('profile-1');
+  await pageRegion.getByLabel('随机种子').fill('174');
+  await pageRegion.getByRole('button', { name: '检查配置' }).click();
+  expect(await messages(page)).toContainEqual({
+    action: 'monkey.plan',
+    payload: { quick: false, request: { profileId: 'profile-1', seed: 174 } },
+  });
+});
+
 test('项目绑定展示 UUID 并打开配置、规则和读取项目文件', async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 920 });
   await page.goto('/');

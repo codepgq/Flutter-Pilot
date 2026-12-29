@@ -58,6 +58,7 @@ export async function executeWebBatch(
       })
     : undefined;
   const sensitive = JSON.stringify(snapshot).includes('"secret":true');
+  const runtimeEntry = monkey?.config.start ? tests[0] : undefined;
   const controller = new BrowserController({
     batchScreenshot:
       screens && reportDirectory
@@ -102,6 +103,7 @@ export async function executeWebBatch(
     monkey: monkey
       ? {
           config: monkey.config,
+          runtimeEntry,
           snapshot,
           run: (adapter, until) => monkey.run(adapter, snapshot, batch, until),
           screenshot: reportDirectory
@@ -123,19 +125,21 @@ export async function executeWebBatch(
     const store = new SceneStore(directory);
     await store.load();
     await store.importPackage({ version: 2, scenes: snapshot.scenes }, false);
-    await writeFile(
-      join(directory, 'tests.json'),
-      JSON.stringify({
-        version,
-        tests: tests.map((test) => (test.steps ? { ...test, action: undefined } : test)),
-      }),
-      { mode: 0o600 },
-    );
+    if (!runtimeEntry)
+      await writeFile(
+        join(directory, 'tests.json'),
+        JSON.stringify({
+          version,
+          tests: tests.map((test) => (test.steps ? { ...test, action: undefined } : test)),
+        }),
+        { mode: 0o600 },
+      );
     await persist();
     const offline = async (): Promise<never> => {
       throw new Error('预检不能访问运行时');
     };
     const validator = new TestController(new TestStore(directory), {
+      runtimeEntry,
       uiSource: 'web',
       loadScenes: async () => snapshot,
       preflight: (compiled) => {

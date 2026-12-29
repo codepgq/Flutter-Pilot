@@ -1,3 +1,4 @@
+import { version as pluginVersion } from '../../package.json';
 import { createServer, createConnection, type Server, type Socket } from 'node:net';
 import {
   chmod,
@@ -23,6 +24,7 @@ function callTimeoutMs(tool?: string): number {
   if (tool === 'prepare_browser') return 660000;
   if (tool === 'connect_device') return 240000;
   if (tool === 'take_screenshot') return 85000;
+  if (tool === 'plan_quick_monkey' || tool === 'quick_run_monkey') return 55000;
   return 40000;
 }
 async function canonicalWorkspace(path: string): Promise<string> {
@@ -45,7 +47,7 @@ export interface McpSessionOptions {
   workspace: string;
   sessionId: string;
   name: string;
-  describe: () => Record<string, unknown>;
+  describe: () => Record<string, unknown> | Promise<Record<string, unknown>>;
   call: (
     tool: string,
     args: Record<string, unknown>,
@@ -54,6 +56,7 @@ export interface McpSessionOptions {
   onClient?: (client: McpClientInfo) => void;
 }
 export interface SessionDescriptor {
+  pluginVersion?: string;
   version: 1;
   workspace: string;
   sessionId: string;
@@ -62,6 +65,7 @@ export interface SessionDescriptor {
   token: string;
 }
 interface IpcRequest {
+  pluginVersion?: string;
   token: string;
   workspace: string;
   sessionId: string;
@@ -108,6 +112,7 @@ export class McpSessionServer {
     const socketPath = join(this.socketDirectory, 's');
     this.descriptor = {
       version: 1,
+      pluginVersion,
       workspace: await canonicalWorkspace(this.options.workspace),
       sessionId: this.options.sessionId,
       name: this.options.name,
@@ -231,9 +236,11 @@ export class McpSessionServer {
     if (request.workspace !== this.descriptor.workspace || request.sessionId !== this.descriptor.sessionId)
       throw new McpToolError('SESSION_MISMATCH', 'MCP 项目或会话不匹配。');
     if (request.kind === 'ping') return { available: true };
+    if (request.pluginVersion !== pluginVersion)
+      throw new McpToolError('MCP_VERSION_MISMATCH', 'MCP 版本不一致，请重载 IDE 并重连客户端。');
     if (request.kind === 'describe')
       return {
-        ...this.options.describe(),
+        ...(await this.options.describe()),
         ...(this.recentIssues.length ? { recentIssues: this.recentIssues.slice() } : {}),
         sessionId: this.options.sessionId,
         workspace: this.descriptor.workspace,
@@ -415,6 +422,10 @@ export function requestSession(
       reject(new McpToolError('CANCELLED', '操作已取消。'));
       return;
     }
+    if (request.kind !== 'ping' && descriptor.pluginVersion !== pluginVersion) {
+      reject(new McpToolError('MCP_VERSION_MISMATCH', 'MCP 版本不一致，请重载 IDE 并重连客户端。'));
+      return;
+    }
     const socket = createConnection(descriptor.socket);
     let settled = false;
     const chunks: Buffer[] = [];
@@ -444,6 +455,7 @@ export function requestSession(
       socket.write(
         JSON.stringify({
           ...request,
+          pluginVersion,
           token: descriptor.token,
           workspace: descriptor.workspace,
           sessionId: descriptor.sessionId,

@@ -185,6 +185,64 @@ try {
   });
   check(settled.ok && settled.widget.actionable, 'Flutter frame settled before tap');
   check((await invoke('find_widget', { key: key(42) })).ok, 'integer Key');
+  const protectedKeys = ['submit', 'left', 'input', 42];
+  const controls = await invoke('get_interactive_elements', {
+    monkey: true,
+    ignoreWidgetKeys: protectedKeys,
+  });
+  check(
+    controls.ok &&
+      controls.elements.some((item) => item.label === 'Right') &&
+      !controls.elements.some((item) => protectedKeys.includes(item.key) || item.label === 'Left'),
+    'Monkey excludes exact keys and controls inside keyed wrappers',
+  );
+  for (const args of [
+    { key: key('submit') },
+    { selector: { source: 'flutter', key: 'submit' }, waitForActionable: false },
+    { key: key(42) },
+    { key: key('duplicate'), ancestor: key('left') },
+  ]) {
+    check(
+      (await invoke('tap', { ...args, ignoreWidgetKeys: protectedKeys })).code === 'MONKEY_TARGET_IGNORED',
+      'runtime blocks protected Flutter tap',
+    );
+  }
+  const bounds = result.widget.bounds;
+  check(
+    (
+      await invoke('perform_gesture', {
+        ignoreWidgetKeys: protectedKeys,
+        tracks: [
+          {
+            type: 'pointer',
+            id: 'test',
+            parameters: { pointerType: 'touch' },
+            actions: [
+              {
+                type: 'pointerMove',
+                x: bounds.x + bounds.width / 2,
+                y: bounds.y + bounds.height / 2,
+                duration: 0,
+                origin: 'viewport',
+              },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+      })
+    ).code === 'MONKEY_TARGET_IGNORED',
+    'runtime blocks a coordinate gesture at a protected Flutter widget',
+  );
+  check(
+    (await invoke('enter_text', { key: key('input'), text: 'ignored', ignoreWidgetKeys: protectedKeys }))
+      .code === 'MONKEY_TARGET_IGNORED',
+    'runtime blocks focusing protected text input',
+  );
+  check(
+    (await invoke('find_widget', { key: key('status') })).widget.text === 'taps:0',
+    'protected Flutter callbacks did not run',
+  );
   check((await invoke('find_widget', { key: key('duplicate') })).code === 'AMBIGUOUS_KEY', 'duplicate Key');
   check((await invoke('find_widget', { key: key('duplicate'), ancestor: key('left') })).ok, 'ancestor scope');
   check(

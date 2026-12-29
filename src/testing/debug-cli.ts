@@ -8,3 +8,5 @@ export { startDebugBatch, debugBatch } from './debug-client';
 export { batchSubset } from './business-selection';
 
 export * from './monkey/service';
+
+export * from './monkey/quick';

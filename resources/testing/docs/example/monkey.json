@@ -1,0 +1,22 @@
+{
+  "monkeyDefaults": {
+    "webAssets": ["/", "/app.js"]
+  },
+  "monkeyProfiles": [
+    {
+      "id": "web_smoke",
+      "name": "Web 快速探索",
+      "runtime": "web",
+      "start": "observe",
+      "webAssets": ["/", "/app.js"],
+      "mode": "hybrid",
+      "limits": {
+        "maxSteps": 100
+      },
+      "evidence": {
+        "screenshots": "failure",
+        "network": true
+      }
+    }
+  ]
+}

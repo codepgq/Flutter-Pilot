@@ -507,7 +507,7 @@ export function validateTestDocument(value: unknown): TestDocument {
 /** Scene snapshot dependencies, including cross-scene action steps. */
 export function testActionReferences(test: TestCase): ActionReference[] {
   const refs = [
-    test.action,
+    ...(test.steps?.length === 0 ? [] : [test.action]),
     ...(test.setup ?? []).map(({ action }) => action),
     ...(test.steps ?? []).flatMap((step) => ('action' in step ? [step.action] : [])),
     ...(test.outcomes ?? []).flatMap(({ action }) => (action ? [action] : [])),

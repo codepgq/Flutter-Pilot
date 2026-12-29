@@ -1,7 +1,10 @@
-import { monkeyProfiles } from './monkey/model';
+import { monkeyDefaults, monkeyIgnoreTargets, monkeyProfiles } from './monkey/model';
+import { readMonkeySettings } from './monkey/settings-file';
+import { monkeyLivePolicy } from './monkey/live-policy';
 import {
   adapt,
   httpReceipt,
+  monkeyIgnoreArgs,
   networkBuffer,
   networkMonitor,
   sceneRecovery,
@@ -184,6 +187,9 @@ const spec = z
       .strict()
       .optional(),
     monkeyProfiles,
+    monkeyDefaults: monkeyDefaults.optional(),
+    monkeyLive: monkeyLivePolicy.optional(),
+    monkeyIgnoreTargets: monkeyIgnoreTargets.optional(),
     loginProfiles: z.record(id, loginProfile).optional(),
     reportAssertionValues: z.boolean().default(false),
     reportScreenshots: z.union([z.boolean(), z.enum(['case_end', 'failure'])]).optional(),
@@ -421,6 +427,7 @@ export async function readDebugProject(
   workspace: string,
   candidate?: { file: DefinitionFile; raw: string },
   cache?: TestRepository,
+  options?: { monkey?: boolean },
 ) {
   const root = await realpath(workspace),
     project = join(root, '.flutter-pilot');
@@ -430,7 +437,16 @@ export async function readDebugProject(
   if (!manifest || (!directoryMode(project) && Buffer.byteLength(manifest) > limit))
     throw new TestError('INVALID_SUITE', '缺少套件清单，或清单超过 2 MiB。');
   const saved = JSON.parse(manifest);
-  const config = await resolveOfflineLaunch(root, spec.parse(saved), saved.entry !== undefined);
+  const monkey = options?.monkey ? await readMonkeySettings(project) : undefined;
+  const launch = monkey
+    ? {
+        ...saved,
+        monkeyDefaults: monkey.monkeyDefaults,
+        monkeyProfiles: monkey.monkeyProfiles,
+        monkeyLive: monkey.monkeyLive,
+      }
+    : saved;
+  const config = await resolveOfflineLaunch(root, spec.parse(launch), saved.entry !== undefined);
   if (
     (config.runtime === 'vm_mock') !== (config.startupPolicy === 'after_attach') ||
     (config.runtime !== 'vm_mock' && config.loginProfiles)
@@ -1023,7 +1039,8 @@ export interface DebugBatchReport {
   failure?: string;
   failureCode?: string;
   cleanupFailures?: string[];
-  cleanup?: 'browser_confirmed' | 'machine_confirmed' | 'simulator_confirmed' | 'unconfirmed';
+  cleanup?:
+    'browser_confirmed' | 'machine_confirmed' | 'simulator_confirmed' | 'session_detached' | 'unconfirmed';
 }
 
 export function debugSelection(
@@ -1125,15 +1142,17 @@ export async function freezeDebugDefinition(
   const { selected, commonScenes, ids } = debugSceneDependencies(definition, cases);
   const cache = await mkdtemp(join(tmpdir(), 'pilot-debug-scenes-'));
   try {
-    const store = new SceneStore(project, cache);
-    await store.load();
     const allIds = [...new Set([...ids, ...extraSceneIds])];
+    const store = new SceneStore(project, cache);
+    if (allIds.length && (await readText(project, 'scenes/index.json')) === undefined)
+      throw new TestError('INVALID_SCENE', '缺少 Scene v2 根清单。');
+    if (allIds.length) await store.load();
     for (const id of allIds) {
       if (id.includes('${'))
         throw new TestError('INVALID_SCENE', '独立批次的 Scene ID 必须在冻结前确定，不能使用运行时模板。');
       store.getScene(id);
     }
-    const frozen = await store.exportPackage(allIds);
+    const frozen = allIds.length ? await store.exportPackage(allIds) : { scenes: [] };
     const snapshot: SceneDocument = { version: 1, activeSceneId: null, scenes: frozen.scenes };
     return {
       selected,
@@ -1910,7 +1929,7 @@ export async function runDebugSuite(options: {
             status: response?.status,
             startedAt,
             duration,
-            error: attached ? Boolean(error) : error,
+            error: attached || options.monkey?.config.manualLogin ? Boolean(error) : error,
           }),
         ),
         ws: wsRecords.map(
@@ -2084,6 +2103,30 @@ export async function runDebugSuite(options: {
       });
   };
   controller = new TestController({ read: async () => tests } as TestStore, {
+    beforeSetup: options.monkey?.config.manualLogin
+      ? async (runId, until) => {
+          const check = async () => {
+            await assertOwnership();
+            const result = await bootstrapCall('status', undefined, 5000);
+            if (
+              result.state !== 'ready' ||
+              result.generation !== String(generation) ||
+              result.runId !== runId ||
+              result.blockedEgress !== 0 ||
+              (config.network?.channels ?? []).some(
+                ({ id }) => !result.channels?.includes(id) || !http.channelVerified(id),
+              )
+            )
+              throw new TestError('ISOLATION_UNCONFIRMED', '人工接续期间隔离宿主状态变化。');
+          };
+          if (!options.monkey?.handoff) throw new TestError('HANDOFF_UNAVAILABLE', '没有人工接续通道。');
+          const monitor = await ui.execute('monkey_runtime_monitor', {}, until);
+          if (!monitor.ok)
+            throw new TestError('RUNTIME_MONITOR_UNAVAILABLE', '无法监听人工登录期间的运行时异常。');
+          await options.monkey.handoff('login', AbortSignal.any([signal, until]), check);
+        }
+      : undefined,
+    runtimeEntry: options.monkey?.config.start ? tests.tests[0] : undefined,
     loadScenes: async () => snapshot,
     preflight: ({ steps }) => {
       for (const { args } of steps)
@@ -2439,6 +2482,13 @@ export async function runDebugSuite(options: {
           const monitor = await ui.execute('monkey_runtime_monitor', {}, signal);
           if (!monitor.ok)
             throw new TestError('RUNTIME_MONITOR_UNAVAILABLE', '无法安装 Flutter 运行时异常监听。');
+          if (options.monkey && runtimeErrorCount > 0) {
+            options.monkey.startupErrors?.(monkeyDiagnostics.filter((item) => item.kind === 'FLUTTER_ERROR'));
+            throw new TestError(
+              'MONKEY_START_RUNTIME_ERROR',
+              `探索前捕获 ${runtimeErrorCount} 次 Flutter 运行时异常；起点控件可见不代表启动正常。请核对脱敏异常与启动夹具。`,
+            );
+          }
           return runtimeErrorCount;
         }
       : undefined,
@@ -2539,24 +2589,33 @@ export async function runDebugSuite(options: {
               monkeyDiagnostic(runtimeLoss);
             },
             diagnostics: () => monkeyDiagnostics.splice(0),
-            capture: !snapshot.scenes.some((scene) =>
-              scene.actions?.some((action) =>
-                Object.values(action.inputs ?? {}).some((input) => input.secret),
-              ),
-            )
-              ? async (id, until) => {
-                  const png = composeScreenshot(
-                    await execute('take_screenshot', { mode: 'screen', rawParts: true }, until),
-                  );
-                  if (png.length > 2 * 1024 * 1024) throw new Error('REPORT_LIMIT');
-                  const file = id + '.png';
-                  await writeFile(join(dir, file), png, { mode: 0o600, flag: 'wx' });
-                  return file;
-                }
-              : undefined,
+            capture:
+              !monkey.config.manualLogin &&
+              !snapshot.scenes.some((scene) =>
+                scene.actions?.some((action) =>
+                  Object.values(action.inputs ?? {}).some((input) => input.secret),
+                ),
+              )
+                ? async (id, until) => {
+                    const png = composeScreenshot(
+                      await execute('take_screenshot', { mode: 'screen', rawParts: true }, until),
+                    );
+                    if (png.length > 2 * 1024 * 1024) throw new Error('REPORT_LIMIT');
+                    const file = id + '.png';
+                    await writeFile(join(dir, file), png, { mode: 0o600, flag: 'wx' });
+                    return file;
+                  }
+                : undefined,
           });
           const until = AbortSignal.any([signal, actionSignal]);
           await monkey.run(adapter, snapshot, batch, until);
+          if (monkey.config.holdAfterRun) {
+            if (!monkey.handoff) throw new TestError('HANDOFF_UNAVAILABLE', '没有人工接续通道。');
+            await monkey.handoff('release', until, async () => {
+              await assertOwnership();
+              await checkIsolation(until);
+            });
+          }
         }
       : undefined,
     aroundAction: async (stepId, execute, signal) => {
@@ -2568,7 +2627,11 @@ export async function runDebugSuite(options: {
       await assertOwnership();
       const metrics = currentReport().performance!;
       const start = performance.now();
-      const result = await automation.execute(tool, { ...args, backend: 'flutter' }, actionSignal);
+      const result = await automation.execute(
+        tool,
+        { ...args, ...(options.monkey && monkeyIgnoreArgs(options.monkey.config)), backend: 'flutter' },
+        actionSignal,
+      );
       const duration = Math.round(performance.now() - start);
       metrics.firstUiMs ??= duration;
       if (['tap', 'enter_text', 'scroll'].includes(tool)) {

@@ -4,6 +4,9 @@ import { BrowserError } from './protocol';
 import type { Element as MonkeyElement } from '../testing/monkey/model';
 import type { WebSelector } from './ui-schema';
 
+export const testIdAttributes = ['data-testid', 'data-test-id', 'test-id'];
+export const testIdSelector = testIdAttributes.map((name) => '[' + name + ']').join(',');
+
 type RoleTarget = Extract<WebSelector, { role: string }>;
 
 const snapshots = new WeakMap<
@@ -12,11 +15,27 @@ const snapshots = new WeakMap<
 >();
 export async function webElements(
   page: Page | Frame,
-  args: { maxNodes?: number; interactiveOnly?: boolean; detailed?: boolean; monkey?: boolean },
+  args: {
+    maxNodes?: number;
+    interactiveOnly?: boolean;
+    detailed?: boolean;
+    monkey?: boolean;
+    ignoreTestIds?: string[];
+  },
 ) {
   const id = 'web:' + randomUUID();
   const data = await page.evaluateHandle(
-    ({ id, max, all, details, monkey }) => {
+    ({ id, max, all, details, monkey, ignoreTestIds, testIdAttributes }) => {
+      const ignored = new Set(ignoreTestIds);
+      const marked = (element: Element | null): boolean => {
+        for (let node = element; node; node = node.parentElement) {
+          if (testIdAttributes.some((name) => ignored.has(node.getAttribute(name)!))) return true;
+          const control = node instanceof HTMLLabelElement ? node.control : null;
+          if (control && testIdAttributes.some((name) => ignored.has(control.getAttribute(name)!)))
+            return true;
+        }
+        return false;
+      };
       const rows = [],
         elements = [];
       const identityOf = (el: Element) =>
@@ -69,9 +88,10 @@ export async function webElements(
           (!all || el.childElementCount || !el.textContent?.trim() || el.closest('[contenteditable]'))
         )
           continue;
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        if (ignored.size && (marked(el) || (tap && marked(hit)))) continue;
         if (total++ >= max) continue;
         const ref = id + ':' + rows.length;
-        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
         const enabled = !el.closest('[inert],[aria-disabled=true]') && !el.matches(':disabled');
         const obscured = el.matches('input[type=password]');
         const label =
@@ -145,6 +165,8 @@ export async function webElements(
       all: args.interactiveOnly === false,
       details: args.detailed,
       monkey: args.monkey,
+      ignoreTestIds: args.ignoreTestIds,
+      testIdAttributes,
     },
   );
   try {
@@ -250,8 +272,10 @@ export async function monkeyWebElements(
   origin: string,
   signal: AbortSignal,
   roles: readonly RoleTarget[] = [],
+  ignoreTestIds?: string[],
 ) {
-  const primary = await webElements(page, { maxNodes: 300, monkey: true });
+  const discovery = { monkey: true, ignoreTestIds };
+  const primary = await webElements(page, { ...discovery, maxNodes: 300 });
   const frames = page.mainFrame().childFrames();
   let truncated = primary.truncated || frames.length > 16;
   const elements = [...primary.elements];
@@ -269,23 +293,39 @@ export async function monkeyWebElements(
         continue;
       }
       handle = await child.frameElement();
-      const marking = await handle.evaluate((el) => {
-        if (!(el instanceof HTMLElement)) return { visible: false };
-        const r = el.getBoundingClientRect();
-        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        const id = el.getAttribute('data-testid');
-        return {
-          visible: hit === el,
-          id,
-          unique:
-            !!id &&
-            [...document.querySelectorAll('[data-testid]')].filter(
-              (node) => node.getAttribute('data-testid') === id,
-            ).length === 1,
-        };
-      });
+      const marking = await handle.evaluate(
+        (el, { ignoreTestIds, selector, attributes }) => {
+          if (!(el instanceof HTMLElement)) return { visible: false };
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          const id = el.getAttribute('data-testid');
+          function* ancestors(node: Element) {
+            let parent = node.parentElement;
+            while (parent) {
+              yield parent;
+              parent = parent.parentElement;
+            }
+          }
+          return {
+            visible:
+              hit === el &&
+              ![el, ...ancestors(el)].some(
+                (node) =>
+                  node.matches(selector) &&
+                  attributes.some((name) => ignoreTestIds.includes(node.getAttribute(name)!)),
+              ),
+            id,
+            unique:
+              !!id &&
+              [...document.querySelectorAll('[data-testid]')].filter(
+                (node) => node.getAttribute('data-testid') === id,
+              ).length === 1,
+          };
+        },
+        { ignoreTestIds: ignoreTestIds ?? [], selector: testIdSelector, attributes: testIdAttributes },
+      );
       if (!marking.visible) continue;
-      const observed = await webElements(child, { maxNodes: 300 - elements.length, monkey: true });
+      const observed = await webElements(child, { ...discovery, maxNodes: 300 - elements.length });
       if (roles.length && marking.unique && marking.id)
         await associateStableRoles(child, observed.elements, roles, marking.id, signal);
       elements.push(

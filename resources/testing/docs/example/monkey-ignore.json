@@ -1,0 +1,4 @@
+{
+  "widgetKeys": ["monkey.delete", "42", 42],
+  "testIds": ["delete", "confirm-delete"]
+}

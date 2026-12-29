@@ -79,4 +79,5 @@ PY
 verify
 "$cli" --extensions-dir "$extensions" --install-extension "$vsix" --force
 verify "$extensions"
+node -e 'const {syncBridge,bridgeRoot}=require("./scripts/sync-mcp.cjs"); const {version}=require("./package.json"); syncBridge(process.cwd(),version).then(()=>console.log(`已同步并校验 MCP ${version}: ${bridgeRoot()}/bridge.cjs，已有客户端请重连`))'
 echo "安装成功。请在方便时执行 Developer: Reload Window。"

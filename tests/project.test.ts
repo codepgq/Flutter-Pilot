@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import {
   cp,
   lstat,
@@ -15,11 +16,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseTool } from '../src/mcp/tools';
 import { ensureProjectDocs, openProjectBinding } from '../src/project';
+import { monkeySettingsSchema } from '../src/testing/monkey/settings';
 import { TestStore } from '../src/testing/store';
 import { quickGroups, quickTimeline } from '../src/testing/quick-test';
 import { readDebugProject, readQuickProject, debugSelection } from '../src/testing/debug-runner';
 import { SceneStore } from '../src/scenes';
 import { compileSceneAction } from '../src/workflows/model';
+import {
+  readMonkeyIgnoreEditor,
+  readMonkeyIgnoreTargets,
+  saveMonkeyIgnoreFile,
+} from '../src/testing/monkey/ignore-file';
 
 let root: string;
 let workspace: string;
@@ -171,6 +178,7 @@ describe('project-local identity and configuration', () => {
       'scenes',
     ]);
     expect((await readdir(join(bindings[0].directory, 'docs'))).sort()).toEqual([
+      '.gitignore',
       'README.md',
       'example',
       'monkey.md',
@@ -330,11 +338,14 @@ describe('project-local identity and configuration', () => {
     expect(steps[1].args.text).toBe('退款');
   });
 
-  it('restores missing templates on reopen, preserves edits and rejects external example paths', async () => {
+  it('overwrites shipped docs without backups and ignores generated docs in Git', async () => {
     const { directory } = await openProjectBinding(workspace, legacy);
     const guide = join(directory, 'docs/README.md');
     const template = join(directory, 'docs/example/tests/cases/help_visible.json');
     const real = join(directory, 'docs/example/help-real.json');
+    const gitignore = join(directory, 'docs/.gitignore');
+    await writeFile(gitignore, '/private.md');
+    await writeFile(join(directory, 'docs/team.md'), 'team notes');
     await writeFile(real, 'custom example');
     await writeFile(guide, 'custom guide');
     await writeFile(join(directory, 'docs/monkey.md'), 'custom monkey guide');
@@ -342,23 +353,94 @@ describe('project-local identity and configuration', () => {
     await openProjectBinding(workspace, legacy);
     expect(await readFile(guide, 'utf8')).toBe(await readFile('resources/testing/docs/README.md', 'utf8'));
     const backups = join(directory, 'docs/backups');
-    const [saved] = await readdir(backups);
-    expect(await readFile(join(backups, saved, 'README.md'), 'utf8')).toBe('custom guide');
-    expect(await readFile(join(backups, saved, 'example/help-real.json'), 'utf8')).toBe('custom example');
-    expect((await json(real)).mode).toBe('real_api');
-    expect(await readFile(join(backups, saved, 'monkey.md'), 'utf8')).toBe('custom monkey guide');
+    await expect(lstat(backups)).rejects.toMatchObject({ code: 'ENOENT' });
+    const oldGuide = join(backups, 'old-batch/README.md');
+    await mkdir(join(backups, 'old-batch'), { recursive: true });
+    await writeFile(oldGuide, 'previously archived guide');
+    const rules = await readFile(gitignore, 'utf8');
+    await ensureProjectDocs(directory);
+    expect(await readdir(backups)).toEqual(['old-batch']);
+    expect(await readFile(oldGuide, 'utf8')).toBe('previously archived guide');
+    expect(await readFile(gitignore, 'utf8')).toBe(rules);
+    expect(await readFile(gitignore, 'utf8')).toMatch(/^\/private\.md\n/);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
+    git('init', '-q');
+    const ignored = [
+      'README.md',
+      'monkey.md',
+      'viktor-guide.md',
+      'example/help-real.json',
+      'backups/old-batch/README.md',
+    ];
+    const generated = ignored.map((path) => `.flutter-pilot/docs/${path}`);
+    expect(
+      git('check-ignore', '--', ...generated)
+        .trim()
+        .split('\n'),
+    ).toEqual(generated);
+    expect(git('ls-files', '--others', '--exclude-standard', '--', '.flutter-pilot/docs')).toBe(
+      '.flutter-pilot/docs/.gitignore\n.flutter-pilot/docs/team.md\n',
+    );
+    expect(await readFile(real, 'utf8')).toBe(
+      await readFile('resources/testing/docs/example/help-real.json', 'utf8'),
+    );
     expect(await readFile(join(directory, 'docs/monkey.md'), 'utf8')).toBe(
       await readFile('resources/testing/docs/monkey.md', 'utf8'),
     );
     expect((await json(join(directory, 'docs/example/monkey-profiles.json'))).monkeyProfiles).toHaveLength(2);
-    await ensureProjectDocs(directory);
-    expect(await readdir(backups)).toEqual([saved]);
+    expect(await readMonkeyIgnoreTargets(join(directory, 'docs/example'))).toEqual({
+      widgetKeys: ['monkey.delete', '42', 42],
+      testIds: ['delete', 'confirm-delete'],
+    });
+    expect(monkeySettingsSchema.parse(await json(join(directory, 'docs/example/monkey.json')))).toMatchObject(
+      { monkeyProfiles: [{ id: 'web_smoke', runtime: 'web' }] },
+    );
+    for (const { tool, arguments: args } of await json(join(directory, 'docs/example/monkey-quick.json')))
+      expect(parseTool(tool, args)).toMatchObject(args);
     expect((await json(template)).id).toBe('help_visible');
+  });
+
+  it('rejects external example paths', async () => {
+    const { directory } = await openProjectBinding(workspace, legacy);
     const cases = join(directory, 'docs/example/tests/cases');
     await rm(cases, { recursive: true });
     await symlink(legacy, cases);
     await expect(ensureProjectDocs(directory)).rejects.toThrow('符号链接');
     await expect(lstat(join(legacy, 'help_visible.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('creates the project Monkey ignore file by saving and preserves edits from another editor', async () => {
+    const { directory } = await openProjectBinding(workspace, legacy);
+    const path = join(directory, 'monkey-ignore.json');
+    expect(await readMonkeyIgnoreTargets(directory)).toBeUndefined();
+    expect(await readMonkeyIgnoreEditor(directory)).toMatchObject({ revision: null });
+    const saved = await saveMonkeyIgnoreFile(
+      directory,
+      '{"widgetKeys":["42",42,42],"testIds":["leave"]}',
+      null,
+    );
+    expect(saved.targets).toEqual({ widgetKeys: ['42', 42], testIds: ['leave'] });
+    expect(await readMonkeyIgnoreEditor(directory)).toEqual({
+      targets: saved.targets,
+      revision: saved.revision,
+    });
+    expect(await readMonkeyIgnoreTargets(directory)).toEqual({
+      widgetKeys: ['42', 42],
+      testIds: ['leave'],
+    });
+    await expect(saveMonkeyIgnoreFile(directory, '{"testIds":[42]}', saved.revision)).rejects.toMatchObject({
+      code: 'INVALID_MONKEY_IGNORE_TARGETS',
+    });
+    await writeFile(path, '{"testIds":["edited"]}');
+    await expect(saveMonkeyIgnoreFile(directory, '{}', saved.revision)).rejects.toMatchObject({
+      code: 'EDIT_CONFLICT',
+    });
+    expect(await readMonkeyIgnoreTargets(directory)).toEqual({ testIds: ['edited'] });
+    await writeFile(path, '{');
+    const broken = await readMonkeyIgnoreEditor(directory);
+    expect(broken.error).toContain('不是有效 JSON');
+    await saveMonkeyIgnoreFile(directory, '{}', broken.revision!);
+    expect(await readMonkeyIgnoreTargets(directory)).toEqual({ widgetKeys: [], testIds: [] });
   });
 
   it.each([

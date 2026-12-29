@@ -1853,6 +1853,7 @@ setInterval(refresh, 1500);
 
 const monkeyPanel = el('monkey-panel');
 let monkeyProfiles;
+let monkeyReadProfiles = true;
 let monkeyRuntime;
 let monkeyId;
 let monkeyBusy = false;
@@ -1875,7 +1876,13 @@ async function monkeyApi(path, body) {
   if (!response.ok) throw new Error(result.error ?? 'Monkey 请求失败。');
   return result;
 }
+const monkeyAuto = () => el('monkey-profile').value === '@auto';
+const monkeyExisting = () =>
+  monkeyAuto() && monkeyRuntime === 'flutter' && el('monkey-existing').value === 'true';
+const monkeyLive = () =>
+  monkeyAuto() && monkeyRuntime === 'flutter' && el('monkey-existing').value === 'live';
 function drawMonkeyProfile() {
+  const automatic = monkeyAuto();
   const profile = monkeyProfiles?.find(({ id }) => id === el('monkey-profile').value);
   el('monkey-config').textContent = profile
     ? [
@@ -1890,11 +1897,24 @@ function drawMonkeyProfile() {
       ]
         .filter(Boolean)
         .join(' · ')
-    : (monkeyRuntime ?? '') + ' · 一次性配置；不写入项目的测试配置。';
-  el('monkey-custom').hidden = !!profile;
-  el('monkey-isolation').hidden = !!profile || monkeyRuntime !== 'flutter';
+    : automatic
+      ? monkeyLive()
+        ? '接入你已打开的 Debug App，默认等你登录并确认后开始，结束后 App 保持打开。可用 monkeyLive 限定域名和控件，不填则不限制。'
+        : '复用本项目的隔离宿主、Mock 和起点。运行结束自动打开报告。'
+      : (monkeyRuntime ?? '') + ' · 一次性配置；不写入项目的测试配置。';
+  el('monkey-custom').hidden = automatic || !!profile;
+  for (const setting of el('monkey-advanced').querySelectorAll('[data-monkey-manual]'))
+    setting.hidden = automatic;
   el('monkey-flutter').hidden = monkeyRuntime !== 'flutter';
+  el('monkey-launch-choice').hidden = !automatic;
+  el('monkey-vm-field').hidden = !monkeyLive();
+  // A live session never closes the App and uses whatever Mock state the App already has.
+  for (const name of ['hold', 'mocks']) el('monkey-' + name).disabled = monkeyLive();
   el('monkey-web').hidden = monkeyRuntime !== 'web';
+  el('monkey-ignore-targets-field').hidden = monkeyExisting();
+  el('monkey-ignore-integer-field').hidden = monkeyRuntime !== 'flutter' || monkeyExisting();
+  el('monkey-ignore-label').textContent =
+    monkeyRuntime === 'flutter' ? '忽略字符串 ValueKey（每行一个）' : '忽略 Web test-id（每行一个）';
 }
 function monkeyPayload() {
   const value = (name) => el('monkey-' + name).value.trim();
@@ -1905,7 +1925,58 @@ function monkeyPayload() {
       .filter(Boolean);
   const number = (name) => (value(name) ? Number(value(name)) : undefined);
   const boolean = (name) => (value(name) ? value(name) === 'true' : undefined);
+  if (monkeyExisting()) return { existingOnly: true, deviceId: value('device') || undefined };
+  const lines = (name) =>
+    el('monkey-' + name)
+      .value.split(/\r?\n/)
+      .filter((line) => line.trim());
+  const markers = lines('ignore-targets');
+  const intKeys =
+    monkeyRuntime === 'flutter'
+      ? lines('ignore-integers').map((line) => {
+          const key = Number(line.trim());
+          if (!/^-?\d+$/.test(line.trim()) || !Number.isSafeInteger(key))
+            throw new Error('请输入有效的整数 ValueKey，每行一个。');
+          return key;
+        })
+      : [];
+  const ignoreTargets =
+    markers.length || intKeys.length
+      ? monkeyRuntime === 'flutter'
+        ? { widgetKeys: [...markers, ...intKeys] }
+        : { testIds: markers }
+      : undefined;
+  if (monkeyLive())
+    return {
+      live: true,
+      ignoreTargets,
+      deviceId: value('device') || undefined,
+      vmUri: value('vm') || undefined,
+      manualLogin: boolean('login'),
+      mode: value('mode') || undefined,
+      durationSeconds: number('duration'),
+      maxSteps: number('steps'),
+      seed: number('seed'),
+      runnerTimeoutSeconds: number('runner-timeout'),
+    };
   const scenes = list('mocks');
+  const common = {
+    ignoreTargets,
+    mockSceneId: scenes.length === 1 ? scenes[0] : undefined,
+    mockSceneIds: scenes.length > 1 ? scenes : undefined,
+    mode: value('mode') || undefined,
+    durationSeconds: number('duration'),
+    maxSteps: number('steps'),
+    seed: number('seed'),
+    ...(monkeyRuntime === 'flutter' ? { manualLogin: boolean('login'), holdAfterRun: boolean('hold') } : {}),
+  };
+  if (monkeyAuto())
+    return {
+      ...common,
+      runnerTimeoutSeconds: number('runner-timeout'),
+      ...(monkeyRuntime === 'web' && value('assets') ? { webAssets: list('assets') } : {}),
+      ...(monkeyRuntime === 'flutter' && value('device') ? { deviceId: value('device') } : {}),
+    };
   const profile = monkeyProfiles?.find(({ id }) => id === value('profile'));
   const actionRef = (name, required) => {
     const raw = value(name);
@@ -1919,8 +1990,6 @@ function monkeyPayload() {
       );
     return { sceneId: match[1], actionId: match[2] };
   };
-  if (!profile && monkeyRuntime === 'flutter' && !el('monkey-attest').checked)
-    throw new Error('请先在高级选项确认 Flutter 隔离宿主及网络通道。');
   const weights = ['smart', 'random', 'stress'];
   const strategy = weights.some((name) => value(name + '-weight'))
     ? Object.fromEntries(
@@ -1931,14 +2000,9 @@ function monkeyPayload() {
       )
     : undefined;
   return {
-    mockSceneId: scenes.length === 1 ? scenes[0] : undefined,
-    mockSceneIds: scenes.length > 1 ? scenes : undefined,
+    ...common,
     profileId: profile?.id,
-    mode: value('mode') || undefined,
-    durationSeconds: number('duration'),
-    maxSteps: number('steps'),
     runnerTimeoutSeconds: number('runner-timeout'),
-    seed: number('seed'),
     strategy,
     evidence: { screenshots: value('screenshots') || undefined, network: boolean('network') },
     ...(!profile
@@ -1958,16 +2022,6 @@ function monkeyPayload() {
       : {
           deviceId: value('device') || undefined,
           flutterDeviceLifecycle: boolean('lifecycle'),
-          ...(!profile && el('monkey-attest').checked
-            ? {
-                flutterIsolation: 'verified_test_host',
-                flutterChannels: {
-                  nativeSdk: value('native'),
-                  backgroundIsolate: value('isolate'),
-                  webView: value('webview'),
-                },
-              }
-            : {}),
         }),
   };
 }
@@ -1987,7 +2041,8 @@ function submitMonkey(action) {
   const form = el('monkey-form');
   if (!form.reportValidity()) return;
   try {
-    void monkeyAction(action, monkeyPayload());
+    const route = monkeyAuto() ? (action === 'preflight' ? 'quick-plan' : 'quick-run') : action;
+    void monkeyAction(route, monkeyPayload());
   } catch (error) {
     el('monkey-message').textContent = error.message;
   }
@@ -2001,18 +2056,38 @@ async function monkeyAction(route, payload) {
   try {
     const result = await monkeyApi(route, payload);
     if (result.runId && monkeyId === selection) selectMonkeyRun(result.runId);
-    if (route === 'preflight' && JSON.stringify(payload) !== JSON.stringify(monkeyPayload())) {
+    if (result.existingOnly) {
+      el('monkey-message').textContent = '已选中原会话，沿用原预算。请登录后在下方确认。';
+      await refreshMonkey();
+      return;
+    }
+    const checking = route === 'preflight' || route === 'quick-plan';
+    if (checking && JSON.stringify(payload) !== JSON.stringify(monkeyPayload())) {
       el('monkey-message').textContent = '参数已改变，请重新检查环境。';
       return;
     }
     el('monkey-message').textContent =
       [result.reason, result.file].filter(Boolean).join(' · ') ||
-      (route === 'preflight'
-        ? result.environment?.preparationRequired
-          ? '配置通过；浏览器依赖将在派发后准备，隔离通道仍需启动验证。'
-          : '配置通过，隔离通道将在启动时验证。'
+      (checking
+        ? [
+            result.device,
+            result.manualLogin ? '等待人工登录' : '',
+            result.holdAfterRun ? '探索后保留现场' : '',
+            result.profileId,
+            result.mockSceneId,
+            result.mockSceneIds?.join('、'),
+            result.verify?.actionId ?? (result.start ? '运行时观察起点' : ''),
+            result.environment?.simulatorNeedsBoot ? '运行时将启动专用模拟器' : '',
+            result.environment?.preparationRequired ? '运行时将准备 Chromium' : '',
+            '隔离与起点将在启动时验证。',
+          ]
+            .filter(Boolean)
+            .join(' · ')
         : '请求已受理。' + (result.runId ?? ''));
-    if (route !== 'preflight') await refreshMonkey();
+    if (!checking) {
+      el('monkey-vm').value = '';
+      await refreshMonkey();
+    }
   } catch (error) {
     el('monkey-message').textContent = error.message;
   } finally {
@@ -2057,19 +2132,31 @@ async function refreshMonkey() {
   }
   monkeyRefreshing = true;
   try {
-    if (!monkeyProfiles) {
+    if (monkeyReadProfiles || !monkeyProfiles) {
+      monkeyReadProfiles = false;
       const result = await monkeyApi('profiles');
       monkeyRuntime = result.runtime;
       monkeyProfiles = result.profiles.filter((profile) => profile.runtime === monkeyRuntime);
-      setOptions(el('monkey-profile'), [...monkeyProfiles, { id: '', name: '一次性配置' }]);
+      const selector = el('monkey-profile');
+      const manual = selector.options.length && selector.value === '';
+      setOptions(
+        selector,
+        [{ id: '@auto', name: '自动选择' }, ...monkeyProfiles, { id: '', name: '一次性配置' }],
+        '@auto',
+      );
+      if (manual) selector.value = '';
       drawMonkeyProfile();
-      el('monkey-check').disabled = el('monkey-start').disabled = false;
+      el('monkey-start').textContent = monkeyExisting() ? '选择已有会话' : '开始探索';
+      el('monkey-check').disabled = el('monkey-start').disabled = monkeyBusy;
     }
     const { runs } = await monkeyApi('runs');
     if (!monkeyId) selectMonkeyRun(runs[0]?.runId);
     setOptions(
       el('monkey-runs'),
-      runs.map(({ runId, runtime, status }) => ({ id: runId, name: runtime + ' · ' + status })),
+      runs.map(({ runId, runtime, status, plan }) => ({
+        id: runId,
+        name: [runtime, plan?.device, status, runId].filter(Boolean).join(' · '),
+      })),
       monkeyId,
     );
     if (!monkeyId) return;
@@ -2082,6 +2169,9 @@ async function refreshMonkey() {
     const active = ['running', 'paused'].includes(run.status);
     el('monkey-progress').textContent = [
       run.status,
+      run.plan?.device,
+      run.handoff?.phase === 'login' ? '请在此模拟器上手动登录并到达起点，再确认继续' : '',
+      run.handoff?.phase === 'release' ? '探索结束，现场保留中，确认后关闭并生成报告' : '',
       run.result,
       run.replay ? '复现 ' + run.replay : '',
       run.shortestVerifiedSteps === undefined ? '' : '已验证路径 ' + run.shortestVerifiedSteps + ' 步',
@@ -2162,9 +2252,18 @@ async function refreshMonkey() {
       ),
     );
     const controls = [];
+    el('monkey-start').disabled = monkeyBusy || !!run.handoff;
     if (run.status === 'running') controls.push(button('暂停', () => monkeyAction(id + '/pause', {})));
     if (run.status === 'paused') controls.push(button('继续', () => monkeyAction(id + '/resume', {})));
-    if (['queued', 'preparing', 'running', 'paused'].includes(run.status))
+    if (run.handoff && ['waiting_login', 'waiting_release'].includes(run.status)) {
+      const { phase, deviceId } = run.handoff;
+      controls.push(
+        button(phase === 'login' ? '已登录，验证并探索' : '关闭并生成报告', () =>
+          monkeyAction(id + '/resume', { phase, deviceId }),
+        ),
+      );
+    }
+    if (['queued', 'preparing', 'running', 'paused', 'waiting_login', 'waiting_release'].includes(run.status))
       controls.push(button('停止', () => monkeyAction(id + '/cancel', {})));
     const confirmed = !!run.finishedAt && run.cleanup === 'confirmed' && run.status !== 'uncertain';
     if (
@@ -2269,12 +2368,24 @@ if (monkeyPanel) {
   el('monkey-form').addEventListener('input', () => {
     el('monkey-message').textContent = '';
   });
+  const updateStartLabel = () => {
+    el('monkey-start').textContent =
+      monkeyAuto() && el('monkey-existing').value === 'true' ? '选择已有会话' : '开始探索';
+  };
+  el('monkey-existing').addEventListener('change', updateStartLabel);
+  el('monkey-existing').addEventListener('change', drawMonkeyProfile);
+  el('monkey-profile').addEventListener('change', updateStartLabel);
   el('monkey-profile').addEventListener('change', drawMonkeyProfile);
   el('monkey-runs').addEventListener('change', (event) => {
     selectMonkeyRun(event.currentTarget.value);
     void refreshMonkey();
   });
   el('monkey-check').onclick = () => submitMonkey('preflight');
+  const reloadProfiles = () => {
+    monkeyReadProfiles = true;
+    void refreshMonkey();
+  };
+  el('monkey-reload-profiles').onclick = reloadProfiles;
   el('monkey-form').onsubmit = (event) => {
     event.preventDefault();
     submitMonkey('run');
@@ -2282,7 +2393,10 @@ if (monkeyPanel) {
   const show = () => monkeyPanel.scrollIntoView();
   if (document.body.dataset.startSection === 'monkey') requestAnimationFrame(show);
   window.addEventListener('message', ({ data }) => {
-    if (data?.type === 'pilot.center.monkey') show();
+    if (data?.type === 'pilot.center.monkey') {
+      show();
+      reloadProfiles();
+    }
   });
   const visible = new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting) void refreshMonkey();

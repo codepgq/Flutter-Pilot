@@ -17,9 +17,9 @@
     └── tests/          # 创建用例或迁移后使用的测试目录
 ```
 
-安装或升级后首次初始化项目时同步[使用手册和示例](../resources/testing/docs/README.md)。同名文件内容有差异时，先备份到 `docs/backups/<批次 ID>/`，再更新为随包版本。请求历史、业务 WS 消息、API 目录、CA 私钥和设备相关的连接记录保存在本机。Flutter VM Service 的认证连接地址仅保留在当前会话内存。
+安装或升级后首次初始化项目时同步[使用手册和示例](../resources/testing/docs/README.md)。同名随包文件有差异时直接覆盖，无需备份。请求历史、业务 WS 消息、API 目录、CA 私钥和设备相关的连接记录保存在本机。Flutter VM Service 的认证连接地址仅保留在当前会话内存。
 
-是否将 `.flutter-pilot/` 纳入 Git 由项目自行决定。插件创建和更新文件，但不会自动暂存、提交或推送。若纳入版本控制，同事或其他 IDE 可以读取同一份配置和规则；各自的请求历史与 CA 仍保持独立。
+插件在 `.flutter-pilot/docs/.gitignore` 忽略生成的手册、`example/` 和旧 `backups/`。已跟踪的生成文件需由宿主从 Git 索引移除。团队自己编写的文档以及 `.flutter-pilot/` 下的项目配置和规则可按团队约定纳入版本控制。各自的请求历史与 CA 保存在本机。
 
 ## project.json
 

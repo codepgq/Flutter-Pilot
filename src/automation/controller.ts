@@ -671,10 +671,26 @@ export class AutomationController {
       await this.measure('inputMs', () => this.device().perform(tracks, signal));
       return success({ backend, inputMethod: 'system_pointer', dispatched: true, verified: false });
     }
-    const result = await this.measure('inputMs', () => this.vm('perform_gesture', { tracks }));
+    const result = await this.measure('inputMs', () =>
+      this.vm('perform_gesture', {
+        tracks,
+        ...(args.ignoreWidgetKeys?.length
+          ? {
+              ignoreWidgetKeys: args.ignoreWidgetKeys,
+              selector: args.selector || args.key !== undefined ? selectorFor(args) : undefined,
+            }
+          : {}),
+      }),
+    );
     if (!result.ok && ['TIMEOUT', 'UI_UNAVAILABLE', 'SESSION_INVALIDATED'].includes(result.code ?? ''))
       result.uncertain = true;
-    return { ...result, backend, inputMethod: 'flutter_pointer', dispatched: result.ok, verified: false };
+    return {
+      ...result,
+      backend,
+      inputMethod: 'flutter_pointer',
+      dispatched: result.dispatched ?? result.ok,
+      verified: false,
+    };
   }
   private async scroll(args: Record<string, any>, signal: AbortSignal): Promise<UiResult> {
     const backend = this.backend(args);
@@ -902,7 +918,11 @@ export class AutomationController {
   private async key(args: Record<string, any>, signal: AbortSignal): Promise<UiResult> {
     const keys = [...(args.modifiers ?? []), args.keyName];
     if (this.backend(args) === 'flutter')
-      return { ...(await this.vm('press_key', { keys })), backend: 'flutter', inputMethod: 'flutter_key' };
+      return {
+        ...(await this.vm('press_key', { keys, ignoreWidgetKeys: args.ignoreWidgetKeys })),
+        backend: 'flutter',
+        inputMethod: 'flutter_key',
+      };
     const device = this.device();
     if (
       device.binding.platform === 'ios' &&

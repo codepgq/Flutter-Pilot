@@ -1,5 +1,7 @@
 # 通过 MCP 接入编码 Agent
 
+项目和全局适配共用本机桥接。安装脚本、受信任的本地插件激活及 MCP 开启、检查或适配时会校验并同步随包版本，不改客户端配置。已有进程需重连；如 list_sessions 返回 versionMismatchCount，请更新并重载对应 IDE 窗口，再重连 MCP。
+
 ## 已连接 App 的真实请求与登录确认
 
 `list_tests` 返回每条用例的 `mode` 和 `requiresLogin`。宿主在 `save_test.definition` 中保存选择，`run_test` 按 `testId` 执行。日常流程回归使用默认 `mock_scene`，上线前验证真实链路使用 `real_api`。[两种用例示例](testing.md#选择业务用例的请求方式)复用同一操作。独立批次 `run_debug_suite` 不支持 `real_api` 或人工登录等待。
@@ -415,7 +417,7 @@ MCP 配置和 stdio 连接不需要 macOS 钥匙串。隔离 IDE 验收可能触
 
 `save_test` 接收 `sessionId` 和完整单条 `definition` 对象。新库默认 v2，可传 `testVersion: 3`。对已有目录按清单版本校验，旧文件先迁移。更新同 ID 时携带读取时的 `revision`，冲突后重读合并。成功返回 `id`、`file`、新 `revision`，执行另调 `run_test`。
 
-首次编写用例可阅读宿主的 `.flutter-pilot/docs/README.md`。list_tests 返回 files.tests 指向 tests/index.json 时按 cases 映射读取单例。工作台支持自动迁移和业务流程图，失败后按[测试指南](testing.md#流程图和用例迁移)修复引用并预览。
+首次编写用例可阅读宿主的 `.flutter-pilot/docs/README.md`。手册和配套示例按随包版本直接覆盖，并由 Git 忽略。list_tests 返回 files.tests 指向 tests/index.json 时按 cases 映射读取单例。工作台支持自动迁移和业务流程图，失败后按[测试指南](testing.md#流程图和用例迁移)修复引用并预览。
 
 Web 业务测试继续使用 `tests.json` v2 与 `run_test`，固定 Page target。setup、主动作与临时 Mock 使用同一冻结快照；主流程按 Worker 源时钟建立 HTTP/WS 观察边界，排除旧在途、setup 和其他页面记录。HTTP 断言支持原始请求、响应 JSON、mocked、ruleId，提取 orderId 后关联 WS 与最终 UI。运行证据包含目标、定义指纹、规则与业务 ID；清理结束后才暴露终态。清理失败保留 `cleanupPending` 并阻止新运行，`cancel_test_run` 重试清理，不重跑动作。只有 passed 代表测试通过，仍须说明 Mock 夹具范围。
 
@@ -467,4 +469,8 @@ Flutter 依据挂载控件和中心命中测试，Web 扫描主文档可见 DOM�
 
 ## Monkey 智能探索
 
-Monkey 的独立任务使用 `list_monkey_profiles → preflight_monkey → run_monkey → get_monkey_run`，另提供异常、状态图与回放工具。多个 Mock 用 `mockSceneIds`，预检检查全部所选 Scene；Replay 按异常所在运行段恢复 Mock。Flutter 预检必须明确登记额外出网通道；只有显式启用 `flutterDeviceLifecycle` 才检查准备好的私有 Appium，并在启动后确认 App 所属进程。Web 可选 `webCycleVisibility: true` 需同时传入 `headless: false`；`runnerTimeoutSeconds` 可单独限制整个运行器时间。离线发现 `monkey_testing`、`monkey_replay`、`monkey_issue_analysis`，详见 [Monkey 指南](monkey.md)。 仅分析既有任务使用只读查询；复现和缩减是独立任务，用返回的新 runId 查询。草稿导出仍使用原 runId 与 issueId，且要求已确认的实际复现轨迹。
+对「跑一下 Monkey 测试」，用 `list_sessions` 找到宿主后调用 `quick_run_monkey({sessionId})`。可以传步数或时长，环境检查使用只读的 `plan_quick_monkey`。终态用 `get_monkey_run` 读取异常分组、覆盖范围、清理结果及自动打开的 HTML 路径。高级配置使用 `list_monkey_profiles → preflight_monkey → run_monkey`。多个 Mock 用 `mockSceneIds`，预检检查全部所选 Scene；Replay 按异常所在运行段恢复 Mock。Flutter 预检必须明确登记额外出网通道；只有显式启用 `flutterDeviceLifecycle` 才检查准备好的私有 Appium，并在启动后确认 App 所属进程。Web 可选 `webCycleVisibility: true` 需同时传入 `headless: false`；`runnerTimeoutSeconds` 可单独限制整个运行器时间。离线发现 `monkey_testing`、`monkey_replay`、`monkey_issue_analysis`，详见 [Monkey 指南](monkey.md)。 仅分析既有任务使用只读查询；复现和缩减是独立任务，用返回的新 runId 查询。草稿导出仍使用原 runId 与 issueId，且要求已确认的实际复现轨迹。
+
+在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](monkey.md#忽略指定控件)。
+
+Flutter 需要人工登录时用 `manualLogin: true`，探索完成后等人关闭用 `holdAfterRun: true`。`list_sessions.monkeySessions` 可按设备选择原 runId；`existingOnly: true` 不启动新 App。仅在用户确认对应阶段后传 deviceId 和 phase 给 `resume_monkey_run`。需要真实人机验证、真机或接入已运行的 App 时用 `live: true`，默认等待登录，不限制业务操作。`monkeyLive` 可选，由宿主手动填写，见 [Monkey 指南](monkey.md)。

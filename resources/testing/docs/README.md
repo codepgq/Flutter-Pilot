@@ -1,5 +1,7 @@
 # Flutter Pilot 宿主项目使用手册
 
+项目和全局适配共用本机桥接。安装脚本、受信任的本地插件激活及 MCP 开启、检查或适配时会校验并同步随包版本，不改客户端配置。已有进程需重连；如 list_sessions 返回 versionMismatchCount，请更新并重载对应 IDE 窗口，再重连 MCP。
+
 ## Flutter 业务测试怎么选
 
 宿主在每条用例顶层设置 `mode`。两种方式都能复用同一个 Scene 操作。比如从首页点击帮助按钮，日常回归可以检查固定标题，上线前可以检查真实接口和页面。
@@ -35,7 +37,7 @@
 
 **0.0.51 · 统一测试报告**　修复一键测试结束后自动打开旧版汇总页的问题。业务测试、功能验证、完整测试和独立批次共用新版报告，可按用例、错误信息和日志检索，按状态或耗时筛选。跨批次重复执行同一用例时，截图和日志按各自的执行序号关联。 在 Cursor 侧栏或工作台点击「测试」后，打开 `.flutter-pilot/reports/quick-<ID>/report.html` 即可查看。展开「测试范围」查看各套件和未选用例。升级后无需修改 `quick-test.json` 或用例定义；新版样式仅用于新生成的报告。
 
-安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。手册与示例会同步到 `.flutter-pilot/docs/`，有差异的本地副本先备份到 `.flutter-pilot/docs/backups/`。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
+安装或升级后，重新打开受信任的宿主工作区，让新版扩展初始化。随包手册与示例会直接覆盖 `.flutter-pilot/docs/` 下的同名生成文件，这些文件由 Git 忽略。在打开的工作台中也可通过「测试 → 单条调试 → 使用手册」查看当前版本。
 
 **从 0.0.52 升级：** 无需修改 Scene 或用例。若项目有两个或更多套件，请确认 `.flutter-pilot/quick-test.json` 的 `suites` 已列出本轮业务套件；也可在工作台点击「选择业务套件」后保存。只有一个套件时可省略该文件。
 
@@ -536,7 +538,7 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 
 ## 项目文件速查
 
-**手册更新。** 安装或升级后，扩展首次初始化宿主项目时同步当前安装包里的手册和示例。打开「使用手册」或启动独立测试中心也会检查内容。发现同名文件有差异时，先按原目录结构保存到 `docs/backups/<批次 ID>/`，再替换为随包版本。团队补充说明可另存为 `docs/team.md`。
+**手册更新。** 安装或升级后，扩展首次初始化宿主项目时同步当前安装包里的手册和示例。打开「使用手册」或启动独立测试中心也会检查内容。同名随包文件有差异时直接覆盖，无需备份。`.flutter-pilot/docs/.gitignore` 忽略生成文件及旧 `docs/backups/`。已跟踪的生成文件需先从 Git 索引移除。团队补充说明可另存为 `docs/team.md`。
 
 **SQLite 缓存。** 宿主的 JSON 文件保存正式定义。独立测试中心在本机用户目录 `~/.flutter-pilot/test-index/` 缓存完整用例和文件指纹、执行摘要。重新打开时按文件信息检查缓存，运行前重新读取正式配置。需要重建缓存时关闭中心后移走对应缓存文件，再次启动。报告原件保存在项目或指定报告目录。用例中只放合成数据，秘密通过运行时输入。
 
@@ -544,7 +546,7 @@ node dist/pilot-debug.mjs run --project "DIR" --suite navigation_smoke --device 
 
 | 路径                                                | 用途                                                                                   |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `docs/README.md`、`docs/example/`                   | 本手册和参考模板。随当前安装版本同步，差异文件先备份到 `docs/backups/`                 |
+| `docs/README.md`、`docs/example/`                   | 随当前安装版本同步的本地手册和参考模板，由 Git 忽略                                  |
 | `project.json`、`launch.json`                       | 项目标识、连接与设置，IDE 命名启动配置                                                 |
 | `scenes/index.json`                                 | `version: 2` 的场景目录，按 `id` 找到 `directory`                                      |
 | `scenes/<目录>/scene.json`                          | 场景名称、HTTP / WS 规则、动作的文件映射及顺序                                         |
@@ -630,4 +632,8 @@ Web 批次报告在 report.html 标明 WEB，汇总通过、失败、待确认�
 
 ## Monkey 智能探索
 
-对隔离测试宿主使用 [Monkey 智能探索](monkey.md)。配置参考 [monkeyProfiles](example/monkey-profiles.json)。Flutter 必须逐一声明额外网络通道；多个 Mock 用独立运行段串行执行。独立运行器保护上限及有界面 Chromium 可见性开关见专项指南。超时、漏 Mock、被阻断和清理未确认不等于通过。草稿须审阅后才导入正式测试库。
+在已隔离的宿主里对 Agent 说「跑一下 Monkey 测试，先跑 100 步」，或在测试中心选「自动选择」。Runner 复用已有启动项、Mock、专用设备和可用的起始动作。缺少验证动作时会只读观察起点，隔离或起点无法确认时停止。结束后查阅自动打开的 HTML、异常分析和清理状态。见 [一句话测试指南](monkey.md)、[MCP 参数示例](example/monkey-quick.json) 与 [高级配置示例](example/monkey-profiles.json)。
+
+在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](monkey.md#忽略指定控件)。
+
+Flutter 需要人工登录时用 `manualLogin: true`，探索完成后等人关闭用 `holdAfterRun: true`。`list_sessions.monkeySessions` 可按设备选择原 runId；`existingOnly: true` 不启动新 App。仅在用户确认对应阶段后传 deviceId 和 phase 给 `resume_monkey_run`。只支持严格隔离的专用模拟器，不接管普通会话。

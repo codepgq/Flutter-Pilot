@@ -1,5 +1,36 @@
 # 实现与验证结论
 
+## 宿主生成手册直接覆盖与 Git 忽略
+
+- 初始化项目、打开手册和独立测试中心共用 `ensureProjectDocs`。随包手册和示例直接覆盖 `.flutter-pilot/docs/` 下的同名文件，无需生成或迁移备份。插件补齐生成文件和旧备份路径的 Git 忽略规则，保留已有规则和团队文档。
+- 临时 Git 宿主验证覆盖同名文件、补齐缺失示例、覆盖时不生成备份、旧备份继续被忽略及保留团队文档。生产 CLI 测试中心验证相同的覆盖和忽略行为。100 项相关 Vitest、5 项测试中心 Playwright、类型、构建、改动文件格式和差异检查通过。未操作现有宿主，未安装或发布插件。
+- 随后按用户要求用当前工作区覆盖安装 Cursor 0.0.59。安装脚本核对了 VSIX、构建与安装目录共 98 个扩展文件，并同步共享 MCP 桥接。以临时 Git 宿主复验安装版直接覆盖、忽略生成文件及无备份。共享桥接与安装版逐字一致，`initialize` 返回 0.0.59，离线发现 99 项 Prompt。活动 Cursor 窗口未重载。
+
+## 2026-12-27 Monkey 接入已运行的 App
+
+- `src/testing/monkey/live.ts` 用独立路径接入用户已打开的 Debug App，不经过 `runDebugSuite`。可选限制在 `live-policy.ts`，启动项字段为 `monkeyLive`。
+- 按项目边界调整：未填 `monkeyLive` 时不拦截、不过滤，开放全部 Flutter 动作，网络证据由只读的 `VmNetworkProfiler` 采集。支持 setup / verify / reset、异常截图和 `manualLogin: false`，不再要求关闭 IDE Mock。
+- 仅在填写 `allowedHosts` 后安装 Dio 规则：先放行登记域名的读请求和 `allowedWrites`，最后一条对其余请求返回 403。规则带 scenario，任一 Dio 实例未接入时直接失败。每次操作前审计 `dart:io` 请求记录。
+- 严格 Mock 缺少 `flutterChannels` 时从 `network.channels` 推导；显式填写时仍检查一致性。测试中心已移除隔离声明勾选。
+- VM 地址通过权限 0600 的临时文件交给 worker，读取后立即删除，不进入任务、报告或日志。
+- 没有严格 Mock 入口的宿主用 `vm_mock` 与 `after_attach` 声明，不放宽 `strict_mock` 的入口校验。
+- 验证：专用 iOS 模拟器与合成 App 运行 `scripts/monkey-live-smoke.mjs`。默认无限制时下单按钮和写请求均到达服务端，`manualLogin: false` 直接开始且有网络证据；`--limited` 按宿主配置拦截和排除；`--escape` 以 `LIVE_WRITE_ESCAPED` 停止。App 均保持运行。`monkey-flutter-smoke --quick` 在无隔离声明时通过。exio_app 的 `monkey plan --mock-scene trade-otc-001` 只读检查通过，未实跑探索。
+- 未验收：真机、Android、真实人机验证、接入模式的异常截图与 setup / reset 实跑、`allowedHosts` 与 IDE Mock 同时开启、IDE 内经 MCP 自动取设备。未安装、未发布。
+
+## Monkey 人工接续与启动诊断（2026-12-27，未发布）
+
+- 会话接续、保留现场、设备与 runId 展示已接入 MCP、CLI 和测试中心。启动异常以 `MONKEY_START_RUNTIME_ERROR` 停在第 0 步。CLI 现在输出 TestError 的原因，不再只有错误码；原始系统错误仍不输出正文。
+- exio_app 的 Monkey 计划因 `lib/main_flutter_pilot.dart` 只存在于 `ios-host.patch` 而报 `INVALID_SUITE`。在临时克隆加入 `isolatedHost` 后入口检查通过，快捷入口随后要求隔离声明；仅为检查而模拟声明时预检通过。没有修改 exio_app，也没有在其中运行探索。
+- 专用 iOS 模拟器 `64CFBDF2-A795-4232-BC55-1893F342D77B` 实跑 `--quick --handoff` 通过，使用合成页面模拟人工确认。真机、真实人机验证和 Android 接续未验收。
+
+## Monkey 一句话测试（2026-12-25，未发布）
+
+- MCP 的 `quick_run_monkey` 只需 sessionId；`plan_quick_monkey` 只读。两者复用项目已有定义，冻结临时运行计划，适配 CLI `monkey quick/plan` 和测试中心「自动选择」。没有验证动作时由独立 Flutter/Chromium Runner 验证起点并留指纹；回放起点变化时零步停止。无须写 Monkey Profile、专属 Scene Action 或正式 Test Case。旧高级入口、报告模板及复现能力保留。
+- 保留严格 Mock、数据／通道声明、设备租约和清理检查。Web 不凭回环 URL 自动放行静态文件；缺清单时预检给出准确缺项，测试中心「高级选项」可提交已核验的一次性路径。选定不同 Mock 时不沿用旧 Mock 的开始／验证／恢复动作。测试快照不改宿主的测试配置和 Scene，报告仍按项目存放。
+- 专用 iOS `64CFBDF2-A795-4232-BC55-1893F342D77B` / Android `emulator-5580` 各实跑 5 步，均有三次一致的起点采样和清理确认，临时报告目录后缀分别为 `pilot-monkey-flutter-tlCnFL`、`pilot-monkey-flutter-OQx81u`。Chromium 验证正常、未匹配 HTTP 不达监听端、起点无法确认零步、实际报告打开回执、中心 HTML 展示、同起点复现及变更起点拒绝；高级 Replay 专项也通过。
+- Cursor 临时工作区 `pilot-monkey-ide-SUkLaN/workspace` 通过真实扩展的 MCP 协议派发，关窗重开后在原 runId `46b4d4b1-dd87-460d-b8af-aa36163fb952` 暂停、继续、取消，确认清理和同一报告。用 SDK 客户端验收 Prompt 与协议；没有在已登录的模型聊天中测试自主路由。未发布、未安装到日常 IDE，未动真实业务项目或生产数据。
+- 类型、格式、构建和 diff 检查通过；Vitest 81 文件 1,173 通过／4 跳过，Playwright 128 通过，Monkey 专项 115 通过／3 跳过。宿主指南与仓库指南逐字一致，MCP 可执行示例和 Markdown 默认值用生产 schema 校验，临时宿主验证手册同步及本地差异备份。不把截图、原生未知通道、真机或所有业务分支当成已覆盖。
+
 ## Monkey 6.3 Astra 审查（2026-12-25，未发布）
 
 - 三位 `gpt-6.3-astra` 子代理直接修复三处：Chromium 模式选择与退出竞态、临时 Profile/Worker 进程清理和私有 CDP 管道；跨段暂停、超时分类、轨迹回执与复现草稿绑定；CLI 参数冲突、MCP 离线引导和测试中心的旧任务控制。缩减出现不确定候选时立即停止，不能用此前成功掩盖。已有工作树未重置。
@@ -904,3 +935,31 @@ Cursor 已安装，87 项扩展文件比对通过。离线 MCP 71 个工具、79
 ## Viktor 跨工作树提示词验证
 
 复制提示词内嵌完整阶段指南，工作台测试比对随包正文及清理、交付约束。临时 Git 宿主忽略 docs 后，新 linked worktree 的 startup、resume、clear、compact 与 SubagentStart 均返回完整区块。剪贴板、项目同步、MCP 指南共 66 项通过，类型检查通过。未执行真实交付和设备业务用例，未发布。
+
+## 2026-12-28 · 本机 MCP 与插件同步
+
+安装脚本与插件共享发布逻辑，校验版本头和完整内容，串行原子替换项目/全局共用桥接。IPC 双向校验插件版本，跳过旧会话并提示重连。审查 Live 路径时统一 setup / recovery 的会话和网络检查，并在 VM 清理异常时仍释放租约。类型、格式、MCP 和项目测试（166 项）通过。Cursor 0.0.59 本地覆盖安装，VSIX 与安装目录 96 文件一致；本机桥接与安装包一致，隔离空注册目录下项目及全局 initialize 均为 0.0.59，88 工具、99 Prompt。未重载已有窗口、未替换运行中客户端、未执行 Monkey 或验收真机，未发版。
+
+
+## Monkey 控件忽略名单（2026-12-29）
+
+- 项目 `launch.monkeyIgnoreTargets`、Profile 与单次 `ignoreTargets` 合并。测试中心每行录入一个标识。Flutter 比较真实字符串或整数 ValueKey，Web 比较 test-id 属性值；区分大小写、支持容器和重复标识。Monkey 发现和实际输入都检查名单；起始或恢复动作命中时保留明确失败码。动态命中且已有点击回执时保留待确认语义。
+- Chromium 真实验收重复标识、容器、iframe、通过角色定位的起始动作、输入中动态标记及实际测试中心请求。iOS 专用模拟器 Flutter UI 冒烟 69 项，严格 Mock 一句话探索通过；同台模拟器接入运行中的合成 App 探索 60 步，受保护控件的请求未到达服务。Android、真机与具体业务宿主的名单未实测。
+- 类型、格式、构建、5 项测试中心 Playwright 通过。排除扩展集成文件后 Vitest 82 文件、1074 项通过，4 项跳过。全量首次运行的文档和注入测试在修正夹具后通过；原有扩展集成在工作区的 MCP 同步改动下仍报会话缺失与模拟扩展上下文缺 `packageJSON`，未改动该同步逻辑。仓库、MCP 能力与离线 Prompt、随包宿主手册和示例已同步，临时项目验证初始化和差异备份。未发布或安装插件。
+
+## 工作台项目 Monkey 忽略配置（2026-12-29）
+
+- 连接与诊断可读取、编辑、保存和打开 `.flutter-pilot/monkey-ignore.json`。保存校验生产 schema、使用文件版本检查并原子替换。新 Monkey 任务合并独立文件、旧启动配置、Profile 和单次名单。空文件模板保留旧配置的行为，文件无效时预检说明配置位置。
+- 156 项相关 Vitest 和 69 项工作台及测试中心 Playwright 通过，类型、格式、构建通过。Chromium 使用独立文件验证容器和 iframe 等受保护目标，iOS 专用模拟器接入运行中的合成 App 完成 60 步，受保护控件未发送请求。未在 exio_app 运行 Monkey。
+- 已在 exio_app 创建空名单，同步手册与示例并核验备份。Cursor 0.0.59 本地覆盖安装，核对 VSIX、安装目录 97 项文件与项目／全局共用 MCP 桥接。两种 MCP 入口握手和离线指引通过。活动 Cursor 窗口尚未重载。
+
+### 独立 Monkey 忽略控件标签页
+
+- 工作台顶部在「测试」后增加「Monkey 忽略控件」。Flutter 可分别添加字符串和整数 ValueKey，Web 可添加 test-id。逐项移除、保存以及打开或重读 `.flutter-pilot/monkey-ignore.json` 使用同一份项目名单。
+- 类型、格式、构建、156 项相关 Vitest 和 69 项工作台及测试中心 Playwright 通过。验证切换标签页保留草稿、窄窗口布局、同值异类型、移除、保存及文件重读。同步 exio_app 手册并备份旧副本，现有名单保持原内容。Cursor 0.0.59 已覆盖安装，97 个文件、共享 MCP 桥接和两种 MCP 入口的离线指引均核验通过。活动窗口尚未重载，本次未运行设备业务流程。
+
+### 统一 Monkey 配置标签页
+
+- 「Monkey 配置」覆盖项目默认值、Profile、接入限制、忽略名单及单次运行参数。表单由生产 schema 生成。项目配置可在工作台保存到 `.flutter-pilot/monkey.json`，也可直接打开文件编辑后重读。首次编辑带入旧测试启动配置，现有独立忽略名单继续使用 `.flutter-pilot/monkey-ignore.json`。
+- 类型、格式、构建、157 项相关 Vitest 和 70 项工作台及测试中心 Playwright 通过。Chromium 冒烟从独立配置读取 Profile，验证旧名单、项目名单、Profile 和单次名单合并，以及起始动作和输入时检查。新增随包配置示例通过生产校验，exio_app 已同步手册、示例及空配置，未运行其业务 App。
+- Cursor 0.0.59 本地覆盖安装，98 个包内文件与构建及安装目录一致。已同步并校验共享 MCP 桥接，修复 exio_app 内指向其他用户路径的 Cursor MCP 项目条目，项目和全局启动参数分别通过隔离的离线 initialize 和 `monkey_testing` Prompt 校验。活动 Cursor 窗口尚未重载。

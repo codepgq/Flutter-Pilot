@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+const { version } = createRequire(import.meta.url)('../package.json');
 import * as esbuild from 'esbuild';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { jsoncParserEsm } from './esbuild-jsonc.mjs';
@@ -25,6 +27,7 @@ const options = [
   {
     entryPoints: ['src/mcp/bridge.ts'],
     outfile: 'dist/mcp-bridge.cjs',
+    banner: { js: `// flutter-pilot ${version}` },
     ...nodeBundle,
   },
   {

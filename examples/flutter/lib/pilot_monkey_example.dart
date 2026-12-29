@@ -165,6 +165,10 @@ class _MonkeyFixturePageState extends State<MonkeyFixturePage>
   void initState() {
     super.initState();
     if (lifecycle) WidgetsBinding.instance.addObserver(this);
+    if (const bool.fromEnvironment('MONKEY_CANARY_HANDOFF')) {
+      // A synthetic test page, not a login bypass for an application.
+      signedIn = true;
+    }
   }
 
   @override
@@ -535,7 +539,21 @@ class _MonkeyFixturePageState extends State<MonkeyFixturePage>
         child: !signedIn
             ? TextButton(
                 key: const ValueKey('monkey.sign-in'),
-                onPressed: () => setState(() => signedIn = true),
+                onPressed: () {
+                  setState(() {
+                    signedIn = true;
+                    awaitingFixture = fault == 'startup';
+                  });
+                  if (fault == 'startup') {
+                    Timer(const Duration(milliseconds: 450), () {
+                      if (mounted) {
+                        FlutterError.reportError(FlutterErrorDetails(
+                            exception: StateError('synthetic startup error')));
+                        setState(() => awaitingFixture = false);
+                      }
+                    });
+                  }
+                },
                 child: const Text('Sign in with fixture account'),
               )
             : lifecycle

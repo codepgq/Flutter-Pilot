@@ -1,5 +1,5 @@
-import { webElements, webReference } from './elements';
-import type { Page, Locator } from 'playwright';
+import { testIdAttributes, webElements, webReference } from './elements';
+import type { BrowserContext, ElementHandle, Page, Locator } from 'playwright';
 import { BrowserError } from './protocol';
 import { webSelectorSchema, type WebSelector } from './ui-schema';
 import { pause } from '../automation/model';
@@ -56,6 +56,106 @@ async function observation(value: Locator) {
     text: detail.text,
   };
 }
+const ignoredReceipt = 'flutterPilot.monkey.ignoredInput';
+
+export async function installMonkeyTargetGuard(context: BrowserContext, ids: string[]) {
+  if (!ids.length) return;
+  await context.addInitScript(
+    ({ ids, attributes, receipt }) => {
+      const ignored = new Set(ids);
+      const counts = { blocked: 0, clicks: 0 };
+      Reflect.set(window, Symbol.for(receipt), counts);
+      const marked = (start: Element | null, checkLabel: boolean): boolean => {
+        for (let node = start; node;) {
+          if (attributes.some((name) => ignored.has(node!.getAttribute(name)!))) return true;
+          if (checkLabel && node instanceof HTMLLabelElement && marked(node.control, false)) return true;
+          const root = node.getRootNode();
+          node = node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+        }
+        return false;
+      };
+      const gate = (event: Event) => {
+        if (!event.isTrusted) return;
+        const protectedEvent = event
+          .composedPath()
+          .some((node) => node instanceof Element && marked(node, true));
+        let protectedFrame = false;
+        for (let view: Window = window; view !== view.parent; view = view.parent) {
+          try {
+            const frame = view.frameElement;
+            if (!frame) break;
+            // frameElement is from its parent's realm. Follow the DOM chain without instanceof.
+            for (let node: Element | null = frame; node; node = node.parentElement) {
+              if (attributes.some((name) => ignored.has(node!.getAttribute(name)!))) protectedFrame = true;
+            }
+          } catch {
+            break;
+          }
+        }
+        if (!protectedEvent && !protectedFrame) {
+          if (event.type === 'click') counts.clicks++;
+          return;
+        }
+        counts.blocked++;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      };
+      for (const type of [
+        'pointerdown',
+        'pointerup',
+        'mousedown',
+        'mouseup',
+        'click',
+        'dblclick',
+        'contextmenu',
+        'keydown',
+        'keyup',
+      ])
+        window.addEventListener(type, gate, { capture: true, passive: false });
+    },
+    { ids, attributes: testIdAttributes, receipt: ignoredReceipt },
+  );
+}
+
+async function assertMonkeyTarget(handle: ElementHandle, ids: string[], inspectHit = false) {
+  let target: ElementHandle | null = handle;
+  try {
+    while (target) {
+      const ignored = await target.evaluate(
+        (element, { ids, attributes, inspectHit }) => {
+          if (!(element instanceof Element)) return false;
+          const ignored = new Set(ids);
+          function marked(start: Element | null, checkLabels: boolean): boolean {
+            for (let node = start; node;) {
+              if (attributes.some((name) => ignored.has(node!.getAttribute(name)!))) return true;
+              if (checkLabels && node instanceof HTMLLabelElement && marked(node.control, false)) return true;
+              const root = node.getRootNode();
+              node = node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+            }
+            return false;
+          }
+          if (marked(element, true)) return true;
+          if (!inspectHit) return false;
+          const rect = element.getBoundingClientRect();
+          const x = (Math.max(rect.left, 0) + Math.min(rect.right, innerWidth)) / 2;
+          const y = (Math.max(rect.top, 0) + Math.min(rect.bottom, innerHeight)) / 2;
+          const hit = element.ownerDocument.elementFromPoint(x, y);
+          return marked(hit, true);
+        },
+        { ids, attributes: testIdAttributes, inspectHit },
+      );
+      if (ignored) throw new BrowserError('MONKEY_TARGET_IGNORED', '目标命中 Monkey 忽略名单，已跳过输入。');
+      const frame = await target.ownerFrame();
+      if (target !== handle) await target.dispose();
+      target = null;
+      inspectHit = false;
+      if (frame?.parentFrame()) target = await frame.frameElement();
+    }
+  } finally {
+    if (target && target !== handle) await target.dispose();
+  }
+}
+
 export async function executeWebUi(page: Page, tool: string, args: any, signal: AbortSignal) {
   const started = performance.now(),
     timeout = args.timeoutMs ?? 5000;
@@ -176,9 +276,17 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
   }
   if (tool === 'find_widget')
     return result({ selector: args.selector, ...(await observation(await unique(page, args.selector))) });
-  const handle = args.selector?.ref ? await webReference(page, args.selector.ref) : undefined;
+  const ignored = args.ignoreTestIds as string[] | undefined;
+  let handle: ElementHandle | undefined = args.selector?.ref
+    ? await webReference(page, args.selector.ref)
+    : undefined;
   try {
+    if (!handle && ignored?.length) {
+      const selected = await unique(page, args.selector);
+      handle = await selected.elementHandle({ timeout });
+    }
     const value = handle ?? (await unique(page, args.selector));
+    if (handle && ignored?.length) await assertMonkeyTarget(handle, ignored);
     const inspect = <R>(fn: (el: Element, left: boolean) => R, left: boolean) =>
       handle ? handle.evaluate(fn, left) : (value as Locator).evaluate(fn, left);
     const position =
@@ -201,8 +309,16 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
       } catch {
         throw new BrowserError('NOT_ACTIONABLE', 'DOM target is disabled, covered or not actionable.');
       }
+      if (handle && ignored?.length) await assertMonkeyTarget(handle, ignored, true);
       signal.throwIfAborted();
     }
+    const frame = handle && ignored?.length ? await handle.ownerFrame() : undefined;
+    const receipt = () =>
+      frame?.evaluate(
+        (key) => Reflect.get(window, Symbol.for(key)) as { blocked: number; clicks: number } | undefined,
+        ignoredReceipt,
+      );
+    const beforeInput = await receipt();
     if (tool === 'tap') await value.click({ timeout });
     else if (tool === 'double_tap') await value.dblclick({ timeout });
     else if (tool === 'long_press') await value.click({ timeout, delay: 500 });
@@ -333,8 +449,24 @@ export async function executeWebUi(page: Page, tool: string, args: any, signal: 
         'Target was not found in the bounded selected region.',
       );
     } else throw new BrowserError('TARGET_UNSUPPORTED', 'This browser UI operation is unsupported.');
+    if (frame && !frame.isDetached()) {
+      const afterInput = await receipt()?.catch(() => undefined);
+      if (beforeInput && afterInput && beforeInput.blocked !== afterInput.blocked) {
+        const dispatched = beforeInput.clicks !== afterInput.clicks;
+        return {
+          ok: false,
+          code: 'MONKEY_TARGET_IGNORED',
+          message: '目标命中 Monkey 忽略名单，已跳过输入。',
+          ...(dispatched ? { dispatched: true, uncertain: true } : {}),
+        };
+      }
+    }
     signal.throwIfAborted();
     return result({ inputMethod: tool === 'tap' ? 'browser-pointer' : 'browser-input' });
+  } catch (error) {
+    if (error instanceof BrowserError && error.code === 'MONKEY_TARGET_IGNORED')
+      return { ok: false, code: error.code, message: error.message, dispatched: false };
+    throw error;
   } finally {
     await handle?.dispose();
   }

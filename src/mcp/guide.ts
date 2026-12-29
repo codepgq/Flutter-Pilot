@@ -1,4 +1,4 @@
-import { monkeyInstructions } from '../testing/monkey/tools';
+import { monkeyIgnoreGuide, monkeyInstructions, monkeySettingsGuide } from '../testing/monkey/tools';
 import {
   automationGuide,
   instantPositionGuide,
@@ -14,7 +14,7 @@ export const guideTopics = ['overview', 'screenshot', 'http', 'ws', 'ui', 'workf
 export type GuideTopic = (typeof guideTopics)[number];
 
 export const monkeyAnalysisSteps = [
-  '仅分析已有证据，不启动或控制任务。preflight_monkey 和 run_monkey 是新建探索的入口，分析时无需调用。',
+  '仅分析已有证据，不启动或控制任务。分析时无需调用计划或启动任务的工具。',
   '用 list_monkey_runs 和 get_monkey_run 定位原任务，分别报告 status、result、cleanup。completed 仅表示运行结束，不代表没有异常。断线后查原任务，不重发。',
   '用 get_monkey_issues 和 get_monkey_graph 分页读取（offset 从 0 开始，limit 1–200）。按运行段、步骤、级别和签名核对 HTML 与轨迹；用异常记录的 id 作为 issueId，不把列表序号或步数当作 ID。',
   '漏 Mock、隔离失效、受阻和结果未确认不等于应用缺陷。标明截断、遗漏及未采集的证据；UI 探索覆盖只针对已发现范围。',
@@ -24,11 +24,31 @@ export const monkeyReplaySteps = [
   'replay_monkey_issue 返回新的 runId；用 get_monkey_run 查询新任务。只有 replay 为 reproduced、完成且清理已确认才报告复现。path_invalid、not_reproduced、断线或结果待确认不自动重试。',
   '显式缩减用 minimize_monkey_issue，显式导出用 export_monkey_case，均传原探索 runId 和原 issueId。缩减后的 shortestVerifiedSteps 仅为已验证路径。导出 ready:false 时即使返回 file 也要说明缺失的选择器或断言；未经用户审阅不写入正式库。',
 ];
-export const monkeyRunSteps = [
-  '仅按用户明确请求执行当前步骤。读取配置或预检不等于授权启动。独立任务不复用日常 App 或浏览器，不调用 start_app。',
+export const monkeyHandoffGuide =
+  'Flutter 人机验证或手动登录：先查 list_sessions.monkeySessions 和 list_monkey_runs。要求只接续时传 existingOnly:true 和可选 deviceId（只选择，不确认），无匹配就停止，不自动启动。新建用 manualLogin:true，需保留现场加 holdAfterRun:true。waiting_login 时向用户展示平台、设备 ID、runId，请用户自行登录并到达起点，不索取凭证。waiting_release 时询问是否结束保留。只有用户明确确认当前阶段后，才用原 sessionId、runId 及 handoff 的 deviceId 和 phase 调用 resume_monkey_run，再查原任务。严格隔离会话不能接管日常 App 或真机，需要时改用 live。MONKEY_START_RUNTIME_ERROR 查启动异常，不猜为登录失败。';
+export const monkeyLiveGuide =
+  '需要真实后端、真实人机验证、真机，或不希望 Monkey 开关 App 时，传 live:true。先由用户打开 Debug App，在 list_sessions 选中已连接会话，再调用 quick_run_monkey({sessionId, live:true, deviceId})。环境、账号和业务操作由宿主项目管理，默认不限制，下单等操作会真实发生，不因此拒绝或追加声明。默认进入 waiting_login，展示平台、设备 ID、runId，由用户登录并确认后开始；已登录时可传 manualLogin:false。monkeyLive 可选，由宿主手动填写，缺少时照常运行，不代填：denyActions 排除控件，allowedHosts 启用 Dio 拦截，allowedWrites 放行写接口。仅启用拦截时可能出现 LIVE_WRITE_ESCAPED，先核对业务结果，不重试。可用 setup、verify、reset。结束后只断开连接，App 保持打开。无法恢复原起点，因此不支持 replay、minimize 和导出。';
+export const quickMonkeySteps = [
+  monkeyHandoffGuide,
+  monkeyLiveGuide,
+  '用户说「跑一下 Monkey 测试」或指定时长、步数时，先用 list_sessions 选当前宿主，需要新建任务时调用 quick_run_monkey({sessionId})。只检查可运行性时调用 plan_quick_monkey，读取本项目候选。已有准备的项目无需创建 Profile、Scene 操作或测试用例。',
+  '用户指定时长或步数时，传 durationSeconds 或 maxSteps。指定登录或模块时，从 list_scenes 和 list_scene_actions 按前提匹配真实的 setup 和对应的只读 verify，确认所需 Mock，说明后续探索范围取决于宿主暴露的页面。不要按名字猜选择器、Mock、账号或设备。',
+  monkeySettingsGuide,
+  monkeyIgnoreGuide,
+  '配置、Mock、入口或设备有多个可信选项且上下文无法判断时，只询问对应决策。Flutter 自启动需要 strict_mock 启动项和 Mock Scene，否则用 live。Web 复用已登记的静态路径。收到 WEB_STATIC_ASSETS_REQUIRED 时，从构建产物或本地服务查出实际静态路径，一次性传入 webAssets。没有 verify 时 Runner 在隔离启动后只读观察稳定且可操作的起点，失败即停。',
+  '派发后保存 runId，通过 get_monkey_run 按原任务查到终态。默认自动打开统一 HTML。向用户总结 status、cleanup、analysis.findings、未覆盖范围与报告路径，必要时用 get_monkey_issues / get_monkey_graph 看实际证据。掉线或超时先查原 runId。仅分析时不运行，明确要求才复现。',
+];
+export const monkeyAdvancedSteps = [
+  '仅按用户明确请求执行当前步骤。读取配置或预检不等于授权启动。除 live:true 外，独立任务不复用日常 App 或浏览器，不调用 start_app。',
   ...monkeyInstructions,
   '预检返回 preparationRequired 时浏览器依赖尚未就绪，显式派发后才准备。预检不执行起始操作或证明出网隔离。单个 Mock 用 mockSceneId，不能同时传 mockSceneIds；一次性参数仍需 verify。',
   '顶层 maxSteps 或 durationSeconds 替代配置预算，两者都传则先到为止；多个 Mock 分段各自计量，runnerTimeoutSeconds 包含全部段和暂停。按 runId 查询 status、result 和 cleanup，completed 不表示无异常。',
+];
+
+export const monkeyRunSteps = [
+  ...quickMonkeySteps,
+  '下面是显式高级配置流程，用户要求一次性高级参数或保存配置时使用。',
+  ...monkeyAdvancedSteps,
 ];
 
 export const agentInstructions = `Flutter Pilot 是当前 Flutter Debug App 的运行时联调 MCP。用户提出截图、UI 操作、API/WS Mock、网络排查、应用启动/热更新或业务测试任务时，优先主动调用本 MCP 对应能力完成任务，不只提供手工建议。
@@ -188,6 +208,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
     capabilityRoutes,
     monkeyTesting: monkeyRunSteps,
     agentAdapters: {
+      sync: '项目和全局适配共用本机桥接。安装脚本、受信任的本地插件激活及 MCP 开启、检查或适配时会校验并同步随包版本，不改客户端配置。已有进程需重连；如 list_sessions 返回 versionMismatchCount，请更新并重载对应 IDE 窗口，再重连 MCP。',
       clients: ['Claude Code CLI', 'Codex CLI', 'Codex App', 'Cursor'],
       entry: '工作台 MCP → Agent 适配，选择当前项目或全局，再点击目标客户端的一键适配。',
       cursor: {
@@ -229,7 +250,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       '登录、填表、下单确认等固定操作需要加速时，读取 workflow：探索一次保存 Scene 操作，后续参数化执行，无需逐步模型判断。',
       '需要沉淀业务测试时，读取 workflow.testing。Flutter 流程回归用 mock_scene，真实链路用 real_api，登录接续见 workflow.testing.connectedFlutter。Test Case 复用 Scene 操作并关联 HTTP、WS 和 UI 证据。',
       '严格 Mock 的入口由补丁生成时，查看 workflow 的 isolatedHost。只读列举无需准备副本。',
-      'Flutter / Web Monkey 先查 overview.monkeyTesting 和 monkey_testing；通过 preflight_monkey 后才启动隔离任务，复现另需用户明确发起。',
+      'Flutter / Web 一句话探索使用 quick_run_monkey，只读检查用 plan_quick_monkey。在工作台顶部「Monkey 配置」维护 .flutter-pilot/monkey.json 和项目忽略名单 .flutter-pilot/monkey-ignore.json。单次请求使用 ignoreTargets。详见 overview.monkeyTesting 和 monkey_testing。',
       '工作台或侧栏一键业务测试读取 .flutter-pilot/quick-test.json 的 suites。项目只有一个套件时可省略该文件；有两个或更多套件时必须指定 suites。工作台「选择业务套件」可跨批次勾选用例，部分选择保存在 quick-test.json 的 caseFilters，未分组仅支持单条调试。独立批次仍用 run_debug_suite 显式指定套件。',
       '需要通过MCP热重载源码、热重启应用以展示不同状态和UI时，读取 workflow 的 lifecycle；无需额外终端操作入口。',
     ],
@@ -615,7 +636,7 @@ const guides: Record<GuideTopic, Record<string, unknown>> = {
       },
       exampleDocument: testExample,
       authoring: [
-        '首次编写参考宿主 .flutter-pilot/docs/README.md。save_test 接收单条 definition，新增省略 revision，更新传 list_tests 返回的该用例 revision。CLI 使用 save-test --project DIR --file FILE，可选 --revision HASH。先 list_tests 获取 files.tests 准确路径，list_scene_actions(sceneId) 确认 actionId。目录库按 tests/index.json 的 cases 和 suites 映射编辑单个文件。工作台自动迁移失败时，按提示修复引用，先 migrate-tests --mode preview 再 --mode apply。旧文件增量保存严格 JSON {version:2,tests:[...]} 或 {version:3,tests:[...]}；有序 await 及 .dispatch/.passed 检查点、请求次数、同一快照组合 UI 只属于 v3。缺文件返回空列表，读取不创建文件，保存后无需 reload_rules。',
+        '首次编写参考宿主 .flutter-pilot/docs/README.md。手册和 example/ 按随包版本直接覆盖并由 Git 忽略，正式用例按 files.tests 定位。save_test 接收单条 definition，新增省略 revision，更新传 list_tests 返回的该用例 revision。CLI 使用 save-test --project DIR --file FILE，可选 --revision HASH。先 list_tests 获取 files.tests 准确路径，list_scene_actions(sceneId) 确认 actionId。目录库按 tests/index.json 的 cases 和 suites 映射编辑单个文件。工作台自动迁移失败时，按提示修复引用，先 migrate-tests --mode preview 再 --mode apply。旧文件增量保存严格 JSON {version:2,tests:[...]} 或 {version:3,tests:[...]}；有序 await 及 .dispatch/.passed 检查点、请求次数、同一快照组合 UI 只属于 v3。缺文件返回空列表，读取不创建文件，保存后无需 reload_rules。',
         '用例包含 id/name/action:{sceneId,actionId}、字符串 inputs、可选 setup 子流程、sceneId 或 mock、timeoutMs、expect 和 events。每次运行校验文件并冻结定义；示例协议、URL 和 Key 为占位，必须替换为实际已验证内容。',
         'setup 显式准备登录和页面，每项 {action:{sceneId,actionId},inputs?}，登录流程必须核对账号。主流程应只提交操作，不绑定成功结果；成功、拒绝和确认取消使用各自断言。',
       ],

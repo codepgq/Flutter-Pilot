@@ -68,6 +68,8 @@ Mock 使用假 token 时，登录后的账号详情、地址、组合、通知�
 
 有意模拟的失败必须在 Scene 说明和验收记录中可见。例如 Wali 当前登录 Scene 的地址 probe 明确 Mock 503 并退避，保留本地钱包；这不是漏 Mock，也不代表完整地址恢复已验证。不能为消除报错而构造假的恢复成功或跳过正式认证。
 
+Monkey 专用的起始与恢复动作会检查项目或本轮的控件忽略名单。配置和失败处理见 [Monkey 忽略指定控件](monkey.md#忽略指定控件)。
+
 ## 目录存储
 
 Mock、targets 与 actions 的持久来源是 `.flutter-pilot/scenes/`。旧 `scenes.json` 只由显式迁移工具读取；运行器不回退到旧文件。用例使用独立的 tests/index.json 目录库或旧 `tests.json`；既有 v2 兼容，独立 runner 另支持 v3，见 [测试指南](testing.md#v3-如何等待与判断成功)。
@@ -376,4 +378,4 @@ Playwright Chromium 测试可复用扩展内 `dist/browser-test-context.cjs` 的
 
 ## Monkey 智能探索
 
-[Monkey](monkey.md) 仍复用本目录中的 Mock 和 Scene action；`verify` 仅包含只读 `wait_for_widget`。探索期间的临时控件引用不可写回 Scene。
+一句话 Monkey 复用本目录的 Mock 和已有动作。已配置的 `verify` 只允许 `wait_for_widget`。缺少对应动作时，独立 Runner 可通过只读观察验证启动页面，临时起点和控件引用留在本次运行的证据中。工作台顶部「Monkey 配置」可维护起点与恢复动作的 Scene 引用，项目设置保存到 `.flutter-pilot/monkey.json`，忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。详见 [Monkey](monkey.md)。

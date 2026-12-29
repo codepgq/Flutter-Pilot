@@ -277,6 +277,17 @@ describe('MCP local session transport', () => {
         code: -32602,
       });
       const tools = await client.listTools();
+      for (const name of ['quick_run_monkey', 'plan_quick_monkey']) {
+        const tool = tools.tools.find((item) => item.name === name);
+        expect(tool?.inputSchema.required).toEqual(['sessionId']);
+        expect(tool?.description).toContain('.flutter-pilot/monkey-ignore.json');
+        expect(tool?.description).toContain('「Monkey 配置」');
+        expect(tool?.description).toContain('.flutter-pilot/monkey.json');
+      }
+      for (const name of ['quick_run_monkey', 'plan_quick_monkey', 'monkey_testing', 'capabilities'])
+        expect(JSON.stringify(await client.getPrompt({ name }))).toContain(
+          '.flutter-pilot/monkey-ignore.json',
+        );
       for (const tool of tools.tools) {
         const prompt = await client.getPrompt({ name: tool.name, arguments: { task: '检查此工具的用法' } });
         expect(JSON.stringify(prompt)).toContain(`目标工具：${tool.name}`);
@@ -290,6 +301,7 @@ describe('MCP local session transport', () => {
       const overview = await client.callTool({ name: 'get_usage_guide', arguments: {} });
       expect(overview.isError).not.toBe(true);
       expect(overview.structuredContent).toEqual(getUsageGuide());
+      expect(JSON.stringify(overview.structuredContent)).toContain('.flutter-pilot/monkey-ignore.json');
       expect((await client.listResources()).resources).toEqual(guideResources);
       for (const topic of guideTopics) {
         const result = await client.callTool({ name: 'get_usage_guide', arguments: { topic } });
@@ -500,6 +512,13 @@ describe('MCP local session transport', () => {
     expect(invalid.structuredContent).toMatchObject({ error: { code: 'INVALID_RESPONSE' } });
   });
 
+  it('rejects stale or unversioned sessions before dispatch', async () => {
+    const f = await fixture();
+    for (const pluginVersion of ['0.0.0', undefined])
+      await expect(
+        requestSession({ ...f.descriptor, pluginVersion }, { kind: 'describe' }),
+      ).rejects.toMatchObject({ code: 'MCP_VERSION_MISMATCH' });
+  });
   it('publishes private descriptors without VM credentials and removes them on stop', async () => {
     const f = await fixture();
     expect((await stat(f.registryRoot)).mode & 0o777).toBe(0o700);

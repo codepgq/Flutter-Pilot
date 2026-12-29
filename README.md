@@ -1,5 +1,7 @@
 # Flutter Pilot
 
+项目和全局适配共用本机桥接。安装脚本、受信任的本地插件激活及 MCP 开启、检查或适配时会校验并同步随包版本，不改客户端配置。已有进程需重连；如 list_sessions 返回 versionMismatchCount，请更新并重载对应 IDE 窗口，再重连 MCP。
+
 **0.0.59 · WebSocket 本地历史与 MCP 网络排查**　托管 Chromium 开启 WS 采集后会按工作区保存消息，可在页面关闭后通过 MCP 查阅原文、Mock 后正文和命中规则。HTTP 历史也可按 Mock 命中筛选。[网络排查步骤](docs/mcp.md#读取网络正文和-mock-命中)
 
 **0.0.58 · Flutter 业务测试支持两种方式**　日常流程和逻辑回归用 [Mock Scene](resources/testing/docs/example/tests/cases/help_mocked.json)（默认 `mock_scene`），上线前验证真实链路用 [Real API](resources/testing/docs/example/help-real.json)（`real_api`）。宿主按用例选择，复用同一套操作。需要手工登录时设置 `requiresLogin: true`，登录后点击继续或通知 Agent。[宿主手册](resources/testing/docs/README.md#flutter-业务测试怎么选) · [运行与登录](docs/testing.md#真实-api-与人工登录)
@@ -21,7 +23,7 @@
 Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务回归**。在 Cursor / VS Code 里可查看 HTTP 和 WebSocket、模拟业务状态、操作界面；测试用例保存后，也能在**没有 IDE、没有 Agent**的情况下从终端运行 Flutter 批次，按例切换夹具并生成报告。
 
 - [批次报告与失败排查](docs/testing.md#在批次报告中排查失败)：Flutter 和 Web 独立批次报告按用例展示执行时间线。失败时可查看失败步骤、断言和已记录的等待诊断，复制脱敏日志。支持按关键词、状态和耗时筛选，分项耗时用独立横条展示。
-- 首次在宿主项目编写用例，可从工作台「测试 → 单条调试 → 使用手册」打开 `.flutter-pilot/docs/README.md`，按[宿主项目使用手册](resources/testing/docs/README.md)配置场景、操作和断言。升级后项目初始化时同步手册和示例，差异文件先备份到 `.flutter-pilot/docs/backups/`。可通过测试中心、CLI `save-test` 或 MCP `save_test` 保存单条用例。
+- 首次在宿主项目编写用例，可从工作台「测试 → 单条调试 → 使用手册」打开 `.flutter-pilot/docs/README.md`，按[宿主项目使用手册](resources/testing/docs/README.md)配置场景、操作和断言。插件用随包版本直接覆盖同名手册和示例，并为生成文件添加 Git 忽略规则。可通过测试中心、CLI `save-test` 或 MCP `save_test` 保存单条用例。
 - 想调试 App 或做一条 Mock：[安装插件](#安装插件) → [连接 Flutter](#vm-快速上手无需修改-flutter-源码) → [创建场景](#mock-场景)。
 - 想跑可重复的 Flutter 回归：[构建 runner](#构建独立运行器) → [运行示例套件](#运行示例套件) → [接入自己的项目](#接入自己的-flutter-项目)。
 - 想用浏览器或 Agent 联调：[Web 运行时](#web-运行时) · [MCP 与编码 Agent](#mcp-与编码-agent)。
@@ -390,6 +392,10 @@ npm run test:proxy
 
 本仓库采用 [MIT License](LICENSE)。第三方组件声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-## Monkey 智能探索
+## Monkey 一句话测试（One-Prompt Monkey）
 
-在独立测试宿主运行 Flutter / Web [Monkey 智能探索](docs/monkey.md)：支持限时或限步、独立超时保护、多个 Mock 串行探索、页面状态图、异常证据、显式复现、路径缩减与回归草稿。当前真实设备验收范围见 [验收清单](docs/monkey-acceptance.md)。
+在已隔离的 Flutter / Web 宿主中说「跑一下 Monkey 测试」，或在测试中心选「自动选择」。使用已有测试资源，运行结束自动打开 HTML。[Monkey 智能探索](docs/monkey.md) 支持限时或限步、独立超时保护、多个 Mock 串行探索、页面状态图、异常证据、显式复现、路径缩减与回归草稿。当前真实设备验收范围见 [验收清单](docs/monkey-acceptance.md)。
+
+在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](docs/monkey.md#忽略指定控件)。
+
+Flutter 需要人工登录时用 `manualLogin: true`，探索完成后等人关闭用 `holdAfterRun: true`。`list_sessions.monkeySessions` 可按设备选择原 runId；`existingOnly: true` 不启动新 App。仅在用户确认对应阶段后传 deviceId 和 phase 给 `resume_monkey_run`。需要真实人机验证、真机或接入已运行的 App 时用 `live: true`，默认等待登录，不限制业务操作。`monkeyLive` 可选，由宿主手动填写，见 [Monkey 指南](docs/monkey.md)。

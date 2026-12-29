@@ -36,7 +36,7 @@ Test Case 组合环境、操作和业务断言。Scene 操作负责登录、输�
 
 ## 在宿主项目创建第一条用例
 
-打开工作台「测试 → 单条调试 → 使用手册」，或直接阅读宿主的 `.flutter-pilot/docs/README.md`。[使用手册](../resources/testing/docs/README.md) 以帮助页为例，介绍 Scene、HTTP 和 WebSocket Mock、UI 操作、断言、批次与报告。配套文件在宿主的 `.flutter-pilot/docs/example/`。项目初始化、打开手册和独立测试中心启动时同步随包内容，替换前将差异文件备份到 `docs/backups/<批次 ID>/`。将用例副本放入正式目录、替换实际 Scene ID 与 Flutter Key 并登记后，再刷新验证。SQLite 缓存由测试中心维护。
+打开工作台「测试 → 单条调试 → 使用手册」，或直接阅读宿主的 `.flutter-pilot/docs/README.md`。[使用手册](../resources/testing/docs/README.md) 以帮助页为例，介绍 Scene、HTTP 和 WebSocket Mock、UI 操作、断言、批次与报告。配套文件在宿主的 `.flutter-pilot/docs/example/`。项目初始化、打开手册和独立测试中心启动时用随包版本直接覆盖同名手册和示例，生成文件默认由 Git 忽略。将用例副本放入正式目录、替换实际 Scene ID 与 Flutter Key 并登记后，再刷新验证。SQLite 缓存由测试中心维护。
 
 编写 UI 断言前可用 `get_interactive_elements` 探索当前页面，参阅[三通道调用示例](../resources/testing/docs/example/interactive-elements.json)。返回的临时引用仅在当前交互中使用。测试定义和 Scene 使用已验证的稳定选择器，操作后仍需核验 UI 及本轮网络证据。
 
@@ -457,4 +457,8 @@ Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用
 
 ## Monkey 智能探索
 
-[Monkey 智能探索](monkey.md) 在现有测试启动配置下读取可选 `monkeyProfiles`；运行状态、问题发现与清理分别记录。探索时长不含暂停；`runnerTimeoutSeconds` 则覆盖启动、暂停和多 Mock 段。也可按多个 Scene 串行探索，每段单独验收清理，不改变普通 Test Case 默认行为。
+对已经隔离的 Flutter / Web 宿主，可以说「跑一下 Monkey 测试」，也可在测试中心选择「自动选择」。可选的 `launch.monkeyDefaults` 登记共用条件，`monkeyProfiles` 保留高级配置。运行状态、问题发现与清理分别记录。详见 [Monkey 智能探索](monkey.md)。探索时长不含暂停；`runnerTimeoutSeconds` 则覆盖启动、暂停和多 Mock 段。也可按多个 Scene 串行探索，每段单独验收清理，不改变普通 Test Case 默认行为。
+
+在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](monkey.md#忽略指定控件)。
+
+Flutter 需要人工登录时用 `manualLogin: true`，探索完成后等人关闭用 `holdAfterRun: true`。`list_sessions.monkeySessions` 可按设备选择原 runId；`existingOnly: true` 不启动新 App。仅在用户确认对应阶段后传 deviceId 和 phase 给 `resume_monkey_run`。需要真实人机验证、真机或接入已运行的 App 时用 `live: true`，默认等待登录，不限制业务操作。`monkeyLive` 可选，由宿主手动填写，见 [Monkey 指南](monkey.md)。

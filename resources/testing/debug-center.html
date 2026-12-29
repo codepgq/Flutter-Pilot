@@ -179,7 +179,7 @@
       #monkey-panel {
         overflow-wrap: anywhere;
       }
-      #monkey-panel :is(canvas, label, input, select) {
+      #monkey-panel :is(canvas, label, input, select, textarea) {
         max-width: 100%;
         min-width: 0;
       }
@@ -713,7 +713,7 @@
         <section id="monkey-panel" aria-labelledby="monkey-title">
           <div class="section-head"><h2 id="monkey-title">Monkey 测试</h2></div>
           <p class="muted">
-            仅使用隔离的合成测试宿主。探索不按按钮名称排除操作。多 Mock
+            探索会真实点击和输入，默认不按按钮名称排除操作。多 Mock
             分段各自使用预算；秒数和步数同时填写时以先到者为准。
           </p>
           <form id="monkey-form">
@@ -722,6 +722,7 @@
                 >配置
                 <select id="monkey-profile"></select
               ></label>
+              <button type="button" id="monkey-reload-profiles">重新读取配置</button>
               <label
                 >模式
                 <select id="monkey-mode">
@@ -751,15 +752,31 @@
                 /></label>
               </div>
             </div>
-            <details>
+            <details id="monkey-advanced">
               <summary>高级选项</summary>
+              <label id="monkey-ignore-targets-field">
+                <span id="monkey-ignore-label">忽略控件</span>
+                <textarea
+                  id="monkey-ignore-targets"
+                  rows="2"
+                  spellcheck="false"
+                  maxlength="102600"
+                ></textarea>
+              </label>
+              <label id="monkey-ignore-integer-field" hidden>
+                忽略整数 ValueKey（每行一个）
+                <textarea id="monkey-ignore-integers" rows="2" spellcheck="false" maxlength="3600"></textarea>
+              </label>
               <label
                 >运行器保护上限（秒，含启动及暂停）
                 <input id="monkey-runner-timeout" type="number" min="1" max="14400" />
               </label>
               <div class="row" id="monkey-web" hidden>
-                <label>本地静态路径（逗号分隔） <input id="monkey-assets" placeholder="/, /app.js" /></label>
-                <label
+                <label>
+                  已核实的本地静态路径（逗号分隔，不含业务 API）
+                  <input id="monkey-assets" placeholder="/, /app.js" />
+                </label>
+                <label data-monkey-manual
                   >浏览器
                   <select id="monkey-headless">
                     <option value="">使用配置</option>
@@ -767,7 +784,7 @@
                     <option value="false">有界面</option>
                   </select></label
                 >
-                <label
+                <label data-monkey-manual
                   >页面可见性
                   <select id="monkey-visibility">
                     <option value="">使用配置</option>
@@ -777,8 +794,33 @@
                 >
               </div>
               <div class="row" id="monkey-flutter" hidden>
-                <label>专用模拟器 ID <input id="monkey-device" maxlength="200" /></label>
+                <label id="monkey-launch-choice"
+                  >启动方式<select id="monkey-existing">
+                    <option value="">新建隔离会话</option>
+                    <option value="true">仅选择等待登录的会话（不启动 App）</option>
+                    <option value="live">接入已运行的 App（使用 App 当前环境）</option>
+                  </select></label
+                >
                 <label
+                  >登录方式<select id="monkey-login">
+                    <option value="">使用配置</option>
+                    <option value="true">等待我登录（跳过自动操作）</option>
+                    <option value="false">自动</option>
+                  </select></label
+                >
+                <label
+                  >探索完成后<select id="monkey-hold">
+                    <option value="">使用配置</option>
+                    <option value="true">保留现场，等我关闭（最多 30 分钟）</option>
+                    <option value="false">自动关闭</option>
+                  </select></label
+                >
+                <label>设备 ID <input id="monkey-device" maxlength="200" /></label>
+                <label id="monkey-vm-field" hidden
+                  >VM 地址（含访问令牌，不保存）
+                  <input id="monkey-vm" type="password" autocomplete="off" maxlength="2048"
+                /></label>
+                <label data-monkey-manual
                   >原生设备生命周期
                   <select id="monkey-lifecycle">
                     <option value="">使用配置</option>
@@ -787,35 +829,7 @@
                   </select></label
                 >
               </div>
-              <fieldset id="monkey-isolation" hidden>
-                <legend>Flutter 一次性隔离声明</legend>
-                <p>有对应通道时必须登记并验证回环夹具；没有该通道才可选择禁用。</p>
-                <div class="row">
-                  <label
-                    >原生 SDK
-                    <select id="monkey-native">
-                      <option value="disabled">禁用</option>
-                      <option value="loopback_fixture">回环夹具</option>
-                    </select></label
-                  >
-                  <label
-                    >后台 isolate
-                    <select id="monkey-isolate">
-                      <option value="disabled">禁用</option>
-                      <option value="loopback_fixture">回环夹具</option>
-                    </select></label
-                  >
-                  <label
-                    >WebView
-                    <select id="monkey-webview">
-                      <option value="disabled">禁用</option>
-                      <option value="loopback_fixture">回环夹具</option>
-                    </select></label
-                  >
-                </div>
-                <label><input id="monkey-attest" type="checkbox" /> 已验证这是隔离的合成测试宿主</label>
-              </fieldset>
-              <div class="row">
+              <div class="row" data-monkey-manual>
                 <label>智能权重 <input id="monkey-smart-weight" type="number" min="0" max="100" /></label>
                 <label>随机权重 <input id="monkey-random-weight" type="number" min="0" max="100" /></label>
                 <label>压力权重 <input id="monkey-stress-weight" type="number" min="0" max="100" /></label>

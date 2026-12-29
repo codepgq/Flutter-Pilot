@@ -601,8 +601,23 @@ describe('Monkey configuration and prompts', () => {
       'web',
     ]);
     expect(() => monkeyProfiles.parse([input.monkeyProfiles[0], input.monkeyProfiles[0]])).toThrow();
-    const request = { sessionId: 'example', profileId: 'web-monkey', maxSteps: 10000 };
+    const request = {
+      sessionId: 'example',
+      profileId: 'web-monkey',
+      maxSteps: 10000,
+      ignoreTargets: { widgetKeys: ['42', 42], testIds: ['Save', 'save'] },
+    };
     expect(parseTool('run_monkey', request)).toEqual(request);
+    for (const name of ['plan_quick_monkey', 'quick_run_monkey'] as const)
+      expect(parseTool(name, request)).toEqual(request);
+    for (const name of [
+      'run_monkey',
+      'preflight_monkey',
+      'quick_run_monkey',
+      'plan_quick_monkey',
+      'capabilities',
+    ])
+      expect(getMcpPrompt(name).messages[0].content.text).toContain('ignoreTargets');
     for (const name of [
       ...Object.keys(monkeyTools),
       'monkey_testing',
@@ -610,7 +625,12 @@ describe('Monkey configuration and prompts', () => {
       'monkey_issue_analysis',
       'capabilities',
     ])
-      expect(getMcpPrompt(name).messages[0].content.text).toContain('preflight_monkey');
+      expect(getMcpPrompt(name).messages[0].content.text).toContain('get_usage_guide');
+    expect(getMcpPrompt('monkey_testing').messages[0].content.text).toContain('preflight_monkey');
+    expect(getMcpPrompt('plan_quick_monkey').messages[0].content.text).toContain('只调用只读计划');
+    expect(getMcpPrompt('quick_run_monkey').messages[0].content.text).toContain(
+      'quick_run_monkey({sessionId})',
+    );
     expect(JSON.stringify(getUsageGuide('overview'))).toContain('monkey_testing');
   });
 });

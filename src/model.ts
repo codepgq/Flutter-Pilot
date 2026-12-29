@@ -128,6 +128,9 @@ export interface WorkbenchState {
   extensionVersion?: string;
   browser?: ReturnType<import('./browser/controller').BrowserController['snapshot']>;
   launch?: import('./project-launch').ProjectLaunchSnapshot;
+  monkeyIgnore?: import('./testing/monkey/ignore-file').MonkeyIgnoreEditorState;
+  monkeySettings?: import('./testing/monkey/settings').MonkeySettingsEditor;
+  monkeyRunMessage?: string;
   loadedSceneAction?: import('./workflows/model').SceneAction;
   scenePage?: import('./scene-storage-model').ScenePage;
   sceneDetail?: import('./scene-storage-model').SceneDetail;
