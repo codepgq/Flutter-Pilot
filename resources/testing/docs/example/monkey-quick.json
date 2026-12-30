@@ -2,7 +2,11 @@
   {
     "tool": "plan_quick_monkey",
     "arguments": {
-      "sessionId": "current-project"
+      "sessionId": "current-project",
+      "mode": "planned",
+      "durationSeconds": 300,
+      "seed": 0,
+      "planning": { "focus": [{ "name": "帮助", "entry": { "route": "/help" }, "weight": 3 }] }
     }
   },
   {

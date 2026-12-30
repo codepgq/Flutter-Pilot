@@ -29,7 +29,7 @@ export const capabilityPromptTemplates = {
       '普通 Web HTTP 代理接入查阅 overview.webProxy / http.webProxy：在工作台显式保存本地 URL 与子项目目录，准备代理、用实际端口和专用浏览器 CA 信任接入；查询/指南不启动引擎。手动触发后核对本轮命中，缓存/Service Worker/CORS/SSR 有明确边界，当前代理不支持 WS 或网页 UI。',
       'HTTP 与 WS 分别查阅 http_mock / websocket_mock；界面探索和 Key 修复查阅 flutter_ui；需要组合 Mock、UI 和断言的完整任务查阅 mock_workflow。hot_reload 保留页面状态，hot_restart 重跑入口；原生或系统 UI 按需准备设备通道。',
       '等待或流程失败时查阅 wait_for_widget / get_scene_action_run / get_test_run：诊断包含实际 selector、condition、timeoutMs、attempts 和 lastObservation，区分当前未找到目标与目标已找到但状态不满足。先按失败证据排查，不盲目加长等待或重放提交。',
-      'Monkey 自动扫描和规划走 monkey_testing，静态预算用 plan_quick_monkey。要指定重点时先核实真实入口，再传 planning.focus。随机模式保留均匀选择并在低收益循环时脱困，已知外跳可用 deferTargets。',
+      'Monkey 自动扫描和规划走 monkey_testing，用 plan_quick_monkey 展示时长、阶段分配和重点入口的权重或目标秒数，尚未约定时等用户确认，再提交相同参数（含显式 seed）与 confirmedPlanHash。用 planning.focus 指定已核实的入口。随机模式保留均匀选择并在低收益循环时脱困，已知外跳可用 deferTargets。',
       '需要详细示例时读取 get_usage_guide 的 overview/screenshot/http/ws/ui/workflow 主题，或 resources/read 对应 flutter-pilot://guides/<topic>。仅查阅指南不需要运行时会话；具体能力是否可用在执行时检查，不把能力目录当作设备验收结果。',
     ],
   },

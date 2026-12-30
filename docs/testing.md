@@ -459,7 +459,7 @@ Web 批次使用 renderDebugReport 生成 report.html 和逐例 HTML，保留用
 
 对已经隔离的 Flutter / Web 宿主，可以说「跑一下 Monkey 测试」，也可在测试中心选择「自动选择」。可选的 `launch.monkeyDefaults` 登记共用条件，`monkeyProfiles` 保留高级配置。运行状态、问题发现与清理分别记录。详见 [Monkey 智能探索](monkey.md)。探索时长不含暂停；`runnerTimeoutSeconds` 则覆盖启动、暂停和多 Mock 段。也可按多个 Scene 串行探索，每段单独验收清理，不改变普通 Test Case 默认行为。
 
-默认 `planned` 将预探索计入总预算。测试中心在任务运行中显示阶段、模块预算、动作覆盖、脱困与低收益重复率。统一 HTML 继续展示实际用例、异常证据与清理状况，并补充页面和模块跳转、采样趋势及预算调整。覆盖分母来自本轮观察到的可探索动作。不同 Mock 段的图和预算独立统计。算法和实际宿主数据见 [Monkey 验收清单](monkey-acceptance.md)。
+默认 `planned` 将预探索计入总预算。测试中心在任务运行中显示阶段、模块预算、动作覆盖、脱困与低收益重复率。统一 HTML 展示提交时的阶段预算、实际用例、异常证据与清理状况，并补充页面和模块跳转、采样趋势及预算调整。重点入口的终点验证失败时仍展示已执行步数和耗时。覆盖分母来自本轮观察到的可探索动作。不同 Mock 段的图和预算独立统计。算法和实际宿主数据见 [Monkey 验收清单](monkey-acceptance.md)。
 
 在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](monkey.md#忽略指定控件)。
 

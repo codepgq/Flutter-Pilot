@@ -597,12 +597,15 @@ function RunSettings({ state, send }: { state: WorkbenchState; send: Send }) {
   const [kind, setKind] = useState<keyof typeof requestSchemas>('quick');
   const [quick, setQuick] = useState<Dict>({});
   const [advanced, setAdvanced] = useState<Dict>({});
+  const [checkedRequest, setCheckedRequest] = useState<string>();
   const request = kind === 'quick' ? quick : advanced;
   const settings = state.monkeySettings?.settings;
   const defaults = settings?.monkeyDefaults;
   const profile = settings?.monkeyProfiles?.find(({ id }) => id === request.profileId);
   const inherited = { ...defaults, ...profile, planning: { ...defaults?.planning, ...profile?.planning } };
   const validation = (kind === 'quick' ? quickMonkeyRequest : monkeyRequest).safeParse(request);
+  const requestKey = JSON.stringify([kind, request]);
+  const previewIsStale = checkedRequest !== undefined && checkedRequest !== requestKey;
   return (
     <section className="card monkey-settings-card" aria-label="单次运行">
       <p>单次运行读取已保存的项目配置，下面的参数只用于本次检查或运行。</p>
@@ -631,7 +634,10 @@ function RunSettings({ state, send }: { state: WorkbenchState; send: Send }) {
         <button
           type="button"
           disabled={state.busy || !validation.success}
-          onClick={() => send('monkey.plan', { quick: kind === 'quick', request })}
+          onClick={() => {
+            setCheckedRequest(requestKey);
+            send('monkey.plan', { quick: kind === 'quick', request });
+          }}
         >
           检查配置
         </button>
@@ -639,7 +645,10 @@ function RunSettings({ state, send }: { state: WorkbenchState; send: Send }) {
           className="primary"
           type="button"
           disabled={state.busy || !validation.success}
-          onClick={() => send('monkey.run', { quick: kind === 'quick', request })}
+          onClick={() => {
+            setCheckedRequest(undefined);
+            send('monkey.run', { quick: kind === 'quick', request });
+          }}
         >
           {kind === 'quick' && request.existingOnly ? '选择已有会话' : '开始探索'}
         </button>
@@ -647,7 +656,11 @@ function RunSettings({ state, send }: { state: WorkbenchState; send: Send }) {
           打开 Monkey 测试中心
         </button>
       </div>
-      {state.monkeyRunMessage && <p role="status">{state.monkeyRunMessage}</p>}
+      {state.monkeyRunMessage && (
+        <p role="status" style={{ whiteSpace: 'pre-line' }}>
+          {previewIsStale ? '本次参数已修改，重新检查可查看生效计划。' : state.monkeyRunMessage}
+        </p>
+      )}
     </section>
   );
 }

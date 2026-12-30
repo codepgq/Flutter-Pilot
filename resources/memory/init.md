@@ -61,6 +61,8 @@ HTTP / WS 接入方式、采集前提、Mock 生效的验证依据。
 
 ## Monkey 智能探索
 
+规划或定向测试先用 `plan_quick_monkey`（高级入口用 `preflight_monkey`）查看生效预算、阶段分配和重点入口。Agent 启动前展示时长或步数、重点及权重或目标时长。用户尚未约定时先让用户确认或调整，再用原参数派发，并可传 `confirmedPlanHash` 核对预检返回的 `definitionHash`。指定了 `seed` 时，修改或移除它后须重新预检才能使用计划确认。工作台和测试中心的预检会展示同一份计划。最终 HTML 先列异常、已执行与跳过步数、未确认的重点及计划与实际对照，异常详情包含已采集的时间线、现场截图和网络记录。
+
 用户说「跑一下 Monkey 测试」时，定位本项目后调用 `quick_run_monkey`。只读检查用 `plan_quick_monkey`。复用已有启动项和 Scene，运行结束按 runId 汇报异常、覆盖与清理。详见 `.flutter-pilot/docs/monkey.md`。
 
 在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](.flutter-pilot/docs/monkey.md#忽略指定控件)。

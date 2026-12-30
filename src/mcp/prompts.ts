@@ -115,7 +115,7 @@ const monkeyControlPlan = (command: string) =>
   ]);
 const monkeyPromptPlans = {
   plan_quick_monkey: monkeyPlan([
-    '只调用只读计划。报告所选起点、设备、预算和未确认条件，等用户明确要求再派发。',
+    '只调用只读计划。报告所选起点、设备、review 中的预算与重点、未确认条件，等用户明确要求再派发。',
     ...quickMonkeySteps.slice(1, 8),
   ]),
   quick_run_monkey: monkeyPlan(quickMonkeySteps),
@@ -126,7 +126,7 @@ const monkeyPromptPlans = {
     '只读检查：list_monkey_profiles 选择适配平台的配置，或按现有 Scene 填写一次性参数。verify 只允许 wait_for_widget 并且要有正向起点验证。',
     monkeySettingsGuide,
     monkeyIgnoreGuide,
-    '仅调用 preflight_monkey 检查配置与环境，不启动探索。核对设备、actions、预计 strategy.budget 和 environment；preparationRequired 表示未准备浏览器。预检不执行起始动作，不等于隔离已验证。',
+    '仅调用 preflight_monkey 检查配置与环境，不启动探索。核对设备、actions、strategy.budget、review、definitionHash 和 environment；显式 seed 纳入 definitionHash，修改后重新预检。preparationRequired 表示未准备浏览器。预检不执行起始动作，不等于隔离已验证。',
   ]),
   run_monkey: monkeyPlan(monkeyAdvancedSteps),
   get_monkey_run: monkeyPlan(monkeyAnalysisSteps),

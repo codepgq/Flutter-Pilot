@@ -21,7 +21,11 @@ npm run pilot-debug -- monkey plan --project /path/to/host --duration 3600 \
   --defer-targets '{"widgetKeys":["open_system_settings"]}'
 ```
 
-`plan_quick_monkey` 和 `preflight_monkey` 返回静态预算与入口校验。独立 Runner 运行后写入 `explorationPlan`，测试中心和 `get_monkey_run` 展示当前阶段、模块、覆盖、脱困和调整。最终 HTML 提供阶段用时、模块覆盖、页面关系、趋势及事件记录。覆盖率以本轮已发现的状态与动作为分母。保留现有原始重复计数，同时区分必要导航、主动压力和低收益重复。旧任务仍可读取原有报告和证据。配置或页面与操作签名不匹配时，复现返回 `EDIT_CONFLICT`。
+规划或定向测试先用 `plan_quick_monkey`（高级入口用 `preflight_monkey`）查看生效预算、阶段分配和重点入口。Agent 启动前展示时长或步数、重点及权重或目标时长。用户尚未约定时先让用户确认或调整，再用原参数派发，并可传 `confirmedPlanHash` 核对预检返回的 `definitionHash`。指定了 `seed` 时，修改或移除它后须重新预检才能使用计划确认。工作台和测试中心的预检会展示同一份计划。最终 HTML 先列异常、已执行与跳过步数、未确认的重点及计划与实际对照，异常详情包含已采集的时间线、现场截图和网络记录。
+
+`plan_quick_monkey` 和 `preflight_monkey` 返回 `review`、结构化预算及静态校验。独立 Runner 运行后写入 `explorationPlan`，测试中心和 `get_monkey_run` 展示当前阶段、模块、覆盖、脱困和调整。已有 GUI 或 CI 显式运行入口仍可直接派发。权重影响相对预算，入口不可达、分支耗尽和动态分配会影响实际用时。覆盖率以本轮已发现的状态与动作为分母。保留现有原始重复计数，同时区分必要导航、主动压力和低收益重复。旧任务仍可读取原有报告和证据。配置或页面与操作签名不匹配时，复现返回 `EDIT_CONFLICT`。
+
+最终报告沿用提交计划的阶段预算，包括启用的设备后台切换或浏览器可见性切换。重点 Scene 已执行的步骤和耗时在终点未通过验证时仍会展示。异常列表按异常类型链接到详情，运行中断时首页会标明证据只保留到最后一次持久化。
 
 正常结束原因包括 `COVERAGE_EXHAUSTED` 和 `BUDGET_EXHAUSTED`。存在未覆盖目标且无已验证路径时为 `NO_REACHABLE_FRONTIER`，脱困上限为 `LOOP_ESCAPE_EXHAUSTED`。Flutter 通过 VM 生命周期观测前台。已具备原生控制且能确认原进程时，最多尝试一次切回。无法确认前台时报告 `APP_FOREGROUND_LOST` 并停止。Web 继续使用浏览器隔离；延后规则不放开外网。Live 沿用已运行进程和现有控制权限。
 

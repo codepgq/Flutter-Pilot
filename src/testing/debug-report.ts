@@ -498,6 +498,7 @@ export function renderReportPage({
   coldStarts,
   quick = false,
   dashboard = false,
+  summaryMetrics,
 }: {
   cases: ReportEntry[];
   title: string;
@@ -509,6 +510,7 @@ export function renderReportPage({
   coldStarts?: number;
   quick?: boolean;
   dashboard?: boolean;
+  summaryMetrics?: { label: string; value: string }[];
 }) {
   const failed = cases.filter(({ item }) => item.status === 'failed' || item.status === 'error').length;
   const uncertain = cases.filter(({ item }) => item.status === 'uncertain').length;
@@ -671,10 +673,26 @@ export function renderReportPage({
   .muted {
     color: var(--muted);
   }
+  .report-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: clamp(14px, 3vw, 24px);
+    margin: 16px 0;
+  }
+  .findings {list-style: none; padding: 0;}
+  .findings li {padding: 10px 0; border-bottom: 1px solid var(--border);}
+  .table-scroll {overflow-x: auto;}
   ${reportStyles}
   </style></head><body><main>${header}
   ${durations.length > 1 ? `<div class="row metrics"><span>单例平均 <b>${formatMetric(average)}</b></span><span>P95 <b>${formatMetric(p95)}</b></span><span>最慢 <b>${formatMetric(slowest)}</b></span></div>` : ''}
-  <div class="stats"><div class="stat"><strong>${passed}/${cases.length}</strong><span>用例通过</span></div><div class="stat">${web || dashboard ? `<strong>${failed} / ${uncertain}</strong><span>失败 / 待确认</span>` : `<strong>${coldStarts ?? '—'}</strong><span>批次 App 冷启动</span>`}</div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>
+  ${
+    summaryMetrics
+      ? summaryMetrics.length
+        ? `<div class="stats">${summaryMetrics.map(({ label, value }) => `<div class="stat"><strong>${escaped(value)}</strong><span>${escaped(label)}</span></div>`).join('')}</div>`
+        : ''
+      : `<div class="stats"><div class="stat"><strong>${passed}/${cases.length}</strong><span>用例通过</span></div><div class="stat">${web || dashboard ? `<strong>${failed} / ${uncertain}</strong><span>失败 / 待确认</span>` : `<strong>${coldStarts ?? '—'}</strong><span>批次 App 冷启动</span>`}</div><div class="stat"><strong>${screenshots}</strong><span>截图证据</span></div></div>`
+  }
   ${links}
   ${!focus && cases.length ? reportControls : ''}
   <div class="workspace">${!focus && cases.length ? `<nav hidden class="case-nav" aria-label="用例导航">${cases.map(({ item, number, name = item.run?.name, durationMs = item.run?.durationMs }) => `<button type="button" data-index="${number}" data-status="${escaped(item.status)}" data-ms="${durationMs ?? ''}" aria-controls="case-${number}"><span class="row"><small>#${number} · ${escaped(item.suiteId ?? suiteId ?? item.testId)}</small>${statusBadge(item.status)}</span><strong>${escaped(name ?? item.testId)}</strong><small>${escaped(item.testId)}${durationMs === undefined ? '' : ' · ' + formatDuration(durationMs)}</small></button>`).join('')}</nav>` : ''}

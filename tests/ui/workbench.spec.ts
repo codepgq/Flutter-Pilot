@@ -284,6 +284,13 @@ test('Monkey 规划配置显示预算、互斥入口及延后名单，并传入�
       },
     },
   });
+  await state(page, {
+    monkeyRunMessage: '模式 planned · 120 秒\n深度探索 70% · 84 秒\n订单 · test ID orders · 目标 60 秒',
+  });
+  await expect(run.getByRole('status')).toContainText('订单 · test ID orders · 目标 60 秒');
+  await run.getByLabel('时长（秒）', { exact: true }).fill('180');
+  await expect(run.getByRole('status')).toContainText('本次参数已修改');
+  await expect(run.getByRole('status')).not.toContainText('120 秒');
 });
 
 test('项目绑定展示 UUID 并打开配置、规则和读取项目文件', async ({ page }) => {

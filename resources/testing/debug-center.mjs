@@ -1858,6 +1858,7 @@ let monkeyReadProfiles = true;
 let monkeyRuntime;
 let monkeyId;
 let monkeyBusy = false;
+let monkeyPreview;
 let monkeyRefreshing = false;
 let monkeyRefreshPending = false;
 let monkeyRevision;
@@ -2159,7 +2160,10 @@ function submitMonkey(action) {
   if (!form.reportValidity()) return;
   try {
     const route = monkeyAuto() ? (action === 'preflight' ? 'quick-plan' : 'quick-run') : action;
-    void monkeyAction(route, monkeyPayload());
+    const payload = monkeyPayload();
+    const preview =
+      route.endsWith('run') && monkeyPreview?.payload === JSON.stringify(payload) ? monkeyPreview : undefined;
+    void monkeyAction(route, preview ? { ...payload, confirmedPlanHash: preview.hash } : payload);
   } catch (error) {
     el('monkey-message').textContent = error.message;
   }
@@ -2169,6 +2173,7 @@ async function monkeyAction(route, payload) {
   monkeyBusy = true;
   el('monkey-check').disabled = el('monkey-start').disabled = true;
   const selection = monkeyId;
+  monkeyPreview = undefined;
   el('monkey-message').textContent = '正在处理…';
   try {
     const result = await monkeyApi(route, payload);
@@ -2183,23 +2188,27 @@ async function monkeyAction(route, payload) {
       el('monkey-message').textContent = '参数已改变，请重新检查环境。';
       return;
     }
+    if (checking) monkeyPreview = { payload: JSON.stringify(payload), hash: result.definitionHash };
+    const profile = result.profile ?? result;
     el('monkey-message').textContent =
       [result.reason, result.file].filter(Boolean).join(' · ') ||
       (checking
         ? [
             result.device,
-            result.manualLogin ? '等待人工登录' : '',
-            result.holdAfterRun ? '探索后保留现场' : '',
+            profile.live ? '接入已运行的 App' : '',
+            profile.manualLogin ? '等待人工登录' : '',
+            profile.holdAfterRun ? '探索后保留现场' : '',
             result.profileId,
             result.mockSceneId,
             result.mockSceneIds?.join('、'),
-            result.verify?.actionId ?? (result.start ? '运行时观察起点' : ''),
+            profile.verify?.actionId ?? (profile.start ? '运行时观察起点' : ''),
             result.environment?.simulatorNeedsBoot ? '运行时将启动专用模拟器' : '',
             result.environment?.preparationRequired ? '运行时将准备 Chromium' : '',
             '隔离与起点将在启动时验证。',
+            ...(result.review ?? []),
           ]
             .filter(Boolean)
-            .join(' · ')
+            .join('\n')
         : '请求已受理。' + (result.runId ?? ''));
     if (!checking) {
       el('monkey-vm').value = '';
@@ -2485,6 +2494,7 @@ async function refreshMonkey() {
 }
 if (monkeyPanel) {
   el('monkey-form').addEventListener('input', () => {
+    monkeyPreview = undefined;
     el('monkey-message').textContent = '';
   });
   const updateStartLabel = () => {

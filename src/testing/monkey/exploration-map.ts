@@ -35,6 +35,7 @@ export function matchesTarget(candidate: Candidate, targets?: MonkeyConfig['defe
 }
 
 export function focusForEntry(candidate: Candidate, focus: readonly Focus[]) {
+  if (candidate.action.tool !== 'tap') return -1;
   return focus.findIndex(
     ({ entry }) =>
       ('widgetKey' in entry && candidate.action.stable?.key === entry.widgetKey) ||
@@ -78,6 +79,7 @@ export class ExplorationMap {
   >();
   private readonly routes = new Map<string, Map<string, GraphEdge>>();
   private root?: string;
+  readonly observedFocus = new Set<number>();
   private readonly focus: readonly Focus[];
   constructor(
     readonly config: MonkeyConfig,
@@ -96,9 +98,13 @@ export class ExplorationMap {
     const index = this.focus.findIndex(
       ({ entry }) => 'route' in entry && routePath(screen.route) === entry.route,
     );
-    const entryIndex = via ? focusForEntry(via, this.focus) : -1;
+    const entryIndex = via && from !== state ? focusForEntry(via, this.focus) : -1;
+    for (const candidate of candidates) {
+      const match = focusForEntry(candidate, this.focus);
+      if (match >= 0) this.observedFocus.add(match);
+    }
     if (index >= 0) node.module = focusId(index);
-    else if (entryIndex >= 0 && from !== state) node.module = focusId(entryIndex);
+    else if (entryIndex >= 0) node.module = focusId(entryIndex);
     else if (!node.module) {
       if (
         via &&

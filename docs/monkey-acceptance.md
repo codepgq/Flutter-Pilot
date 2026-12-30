@@ -1,5 +1,12 @@
 # Monkey 验收清单
 
+## 0.0.60 发布回归（2026-12-30）
+
+- 类型检查、格式检查和生产构建通过。Vitest 84 个文件，1,222 项通过、4 项条件跳过。工作台及测试中心 Playwright 132 项全部通过。
+- 隔离 Chromium 实跑 `npm run test:monkey:web -- --report-ui` 和 `npm run test:monkey:web -- --quick --report-ui`，验证实时计划及成功、失败、空结果和取消的报告。单元测试核对运行中断证据、显式 seed 的计划确认、回放配置一致性和失败重点入口的步骤及耗时。
+- Cursor 0.0.60 安装验证核对 98 个扩展文件。项目及全局共用的桥接与 VSIX、安装文件字节一致，两种入口均以 0.0.60 握手并可离线读取 Monkey Prompt 和 overview。临时 Git 宿主的 20 个手册和示例与 VSIX 一致，旧副本直接覆盖，生成文件受 Git 忽略，未生成备份。
+- 本轮未重跑 Flutter 模拟器、真机和业务宿主。
+
 ## 规划式探索升级
 
 固定基线为 `705fd2d`。覆盖率分母为本轮实际发现的状态与动作组合。Flutter 用专用 Android 模拟器上的 Flutter Debug 夹具，Web 用隔离 Chromium。各平台用同一夹具和 20 个固定 seed，每轮最多 64 步，分别运行基线 `random`、升级后 `random` 和 `planned`。各轮保留实际轨迹，按夹具已知导航关系排除为触达新分支而进行的必要导航，再对比低收益重复率。

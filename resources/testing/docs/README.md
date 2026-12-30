@@ -25,6 +25,8 @@
 
 ## 手册同步与升级
 
+**0.0.60 · Flutter 与 Web Monkey 探索**　通过测试中心或 MCP 预检并运行探索，在「Monkey 配置」保存项目默认值和忽略控件。升级后重新加载插件并重连 MCP。现有 Scene 和用例无需迁移，可按需启用[部分用例选择](example/quick-test-partial.json)和[严格 Mock 隔离宿主](example/isolated-launch.json)。[Monkey 指南](monkey.md) · [计划参数](example/monkey-quick.json)
+
 **0.0.59 · WebSocket 本地历史与 MCP 网络排查**　升级后重新加载插件并重连 MCP。托管 Chromium 开启 WS 采集后即可保存新消息。关闭页面后可用 `history: "browser"` 读取，Flutter 用 `history: "flutter"`。原有 Scene 和用例无需迁移。[网络排查示例](example/network-inspection.json)
 
 **0.0.58 · 两种业务测试方式与人工登录**　旧用例默认沿用 `mock_scene`，无需迁移。真实 API 用例显式设置 `real_api`，与 Mock 分批运行。可按需启用 `requiresLogin`。[对照示例和登录步骤](#flutter-业务测试怎么选) · [真实套件登记](#一键测试)。升级后重新加载插件并重连 MCP，让 Agent 发现 `resume_test_run`。
@@ -631,6 +633,8 @@ Web 批次报告在 report.html 标明 WEB，汇总通过、失败、待确认�
 在工作台或使用命令「Flutter Pilot: 复制 Viktor 集成提示词」并交给宿主 Agent。升级后重新复制并执行提示词，把完整流程写入每次会话全文加载的 .harness/memory/integrations.md。请将启动入口、集成文档及调试记忆纳入版本管理。离线也可初始化，连接后核实会话再运行。详见 [操作指南](viktor-guide.md)。
 
 ## Monkey 智能探索
+
+规划或定向测试先用 `plan_quick_monkey`（高级入口用 `preflight_monkey`）查看生效预算、阶段分配和重点入口。Agent 启动前展示时长或步数、重点及权重或目标时长。用户尚未约定时先让用户确认或调整，再用原参数派发，并可传 `confirmedPlanHash` 核对预检返回的 `definitionHash`。指定了 `seed` 时，修改或移除它后须重新预检才能使用计划确认。工作台和测试中心的预检会展示同一份计划。最终 HTML 先列异常、已执行与跳过步数、未确认的重点及计划与实际对照，异常详情包含已采集的时间线、现场截图和网络记录。
 
 在已隔离的宿主里对 Agent 说「跑一下 Monkey 测试，先跑 100 步」，或在测试中心选「自动选择」。Runner 复用已有启动项、Mock、专用设备和可用的起始动作。缺少验证动作时会只读观察起点，隔离或起点无法确认时停止。结束后查阅自动打开的 HTML、异常分析和清理状态。见 [一句话测试指南](monkey.md)、[MCP 参数示例](example/monkey-quick.json) 与 [高级配置示例](example/monkey-profiles.json)。
 

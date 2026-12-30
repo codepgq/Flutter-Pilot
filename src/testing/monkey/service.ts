@@ -36,7 +36,16 @@ import { normalizeVmUrl } from '../../vm/client';
 import { runLiveSession } from './live';
 import { readMonkeyIgnoreTargets } from './ignore-file';
 import { actionsFor } from './runtime';
-import { explorationBudget } from './budget';
+import { explorationBudget, explorationPhaseLabels, explorationReview } from './budget';
+import {
+  endReason,
+  evidenceTable,
+  focusRows,
+  issueEvidence,
+  issueTitle,
+  monkeyOverview,
+  stepEvidence,
+} from './report-evidence';
 import {
   defaultRunnerTimeoutSeconds,
   issueIdSchema,
@@ -406,18 +415,30 @@ async function preparePlan(
   return { segments, contractHash };
 }
 
-function staticExploration(profile: MonkeyConfig, device?: string) {
-  const deferred =
-    (profile.deferTargets?.widgetKeys?.length ?? 0) +
-    (profile.deferTargets?.testIds?.length ?? 0) +
-    actionsFor(profile, device).filter(
-      (tool) => tool === 'cycle_background' || tool === 'cycle_page_visibility',
-    ).length;
-  return {
-    mode: profile.mode,
-    budget: explorationBudget(profile, deferred),
-    focus: profile.planning?.focus ?? [],
-  };
+function planConfirmationHash(contractHash: string, seed?: number) {
+  // Replay compares the configuration independently of the seed saved with its trace.
+  return seed === undefined
+    ? contractHash
+    : createHash('sha256')
+        .update(json([contractHash, seed]))
+        .digest('hex');
+}
+
+function deferredTargetCount(profile: MonkeyConfig) {
+  return profile.runtime === 'flutter'
+    ? (profile.deferTargets?.widgetKeys?.length ?? 0)
+    : (profile.deferTargets?.testIds?.length ?? 0);
+}
+
+function submittedBudget(
+  profile: Parameters<typeof explorationBudget>[0],
+  actions: readonly string[],
+  targets = 0,
+) {
+  const lifecycleActions = actions.filter(
+    (tool) => tool === 'cycle_background' || tool === 'cycle_page_visibility',
+  );
+  return explorationBudget(profile, targets + lifecycleActions.length);
 }
 
 export async function preflightMonkey(
@@ -428,7 +449,7 @@ export async function preflightMonkey(
   quick?: { sourceFingerprint: string; simulatorNeedsBoot?: string },
 ) {
   const { segments, contractHash } = await preparePlan(workspace, request, signal, quick?.sourceFingerprint);
-  const { profile, device, prepared } = segments[0];
+  const { profile, device, prepared, seed } = segments[0];
   let environment;
   if (profile.live) {
     environment = {
@@ -457,14 +478,21 @@ export async function preflightMonkey(
       localServer: prepared.webProfile ? ('configured_launch' as const) : ('existing_required' as const),
     };
   }
+  const actions = actionsFor(profile, device);
+  const strategy = {
+    mode: profile.mode,
+    budget: submittedBudget(profile, actions, deferredTargetCount(profile)),
+    focus: profile.planning?.focus ?? [],
+  };
   return {
     profile,
     ...(segments.length > 1 ? { profiles: segments.map(({ profile }) => profile) } : {}),
-    definitionHash: contractHash,
+    definitionHash: planConfirmationHash(contractHash, seed),
     device,
     environment,
-    actions: actionsFor(profile, device),
-    strategy: staticExploration(profile, device),
+    actions,
+    strategy,
+    review: explorationReview(profile, strategy.budget, segments.length),
     isolation: 'verification_required_at_startup',
   };
 }
@@ -496,6 +524,7 @@ interface StartOptions {
   entry: string;
   /** Address of the running App for a live session. It contains a token and is never part of the request. */
   vmUri?: string;
+  confirmedPlanHash?: string;
 }
 export async function startMonkey(
   host: StartOptions,
@@ -541,9 +570,13 @@ export async function startMonkey(
   const { segments, contractHash } = verifiedWork
     ? { segments: [verifiedWork], contractHash: verifiedWork.contractHash }
     : await preparePlan(host.workspace, request, signal, sourceFingerprint);
-  if (quick && contractHash !== quick.expectedHash)
-    throw new TestError('EDIT_CONFLICT', '预检后项目配置已改变，请重新检查。');
   const { profile, device, seed } = segments[0];
+  const definitionHash = planConfirmationHash(contractHash, seed);
+  if (
+    (quick && definitionHash !== quick.expectedHash) ||
+    (host.confirmedPlanHash !== undefined && definitionHash !== host.confirmedPlanHash)
+  )
+    throw new TestError('EDIT_CONFLICT', '本次参数或项目配置与预检不同，请重新检查计划。');
   let vmUri = '';
   if (profile.live) {
     if (!host.vmUri)
@@ -597,10 +630,7 @@ export async function startMonkey(
         holdAfterRun: profile.holdAfterRun,
         strategy: profile.strategy,
         planning: profile.planning,
-        deferredTargetCount:
-          profile.runtime === 'flutter'
-            ? profile.deferTargets?.widgetKeys?.length
-            : profile.deferTargets?.testIds?.length,
+        deferredTargetCount: deferredTargetCount(profile),
         detectors: profile.detectors,
         evidence: { ...profile.evidence, trace: true },
         setup: profile.setup,
@@ -664,7 +694,7 @@ export async function startMonkey(
     state.reason = 'RUNNER_START_FAILED';
     state.cleanup = 'confirmed';
     state.finishedAt = Date.now();
-    await report(dir, state, []);
+    await writeMonkeyReport(dir, state, []);
     state.report = 'report.html';
     await save(join(dir, attachedEntry), json(state));
     if (!quick) throw new TestError('RUNNER_START_FAILED', '独立 Monkey 进程未启动。');
@@ -1511,7 +1541,7 @@ export async function runMonkeyWorker(
       state.finishedAt = Date.now();
       state.result = issues.length ? 'issues_found' : state.steps ? 'no_issues_observed' : undefined;
       if (runAttempts.length) await save(join(dir, 'attempts.json'), json(runAttempts));
-      await report(dir, state, issues, batch, graph, segmentBatches);
+      await writeMonkeyReport(dir, state, issues, batch, graph, segmentBatches);
       state.report = 'report.html';
       if (verified && terminal === 'completed' && state.cleanup === 'confirmed') {
         const name = 'verified-' + verified.path.issueId + '.json';
@@ -1537,22 +1567,7 @@ export async function runMonkeyWorker(
 
 function explorationSummary(state: MonkeyState) {
   const section = (plan: ExplorationPlan, segment?: number) => {
-    const phases = { scan: '预探索', explore: '深度探索', stress: '压力与边界', external: '最终外跳' };
-    const table = (title: string, columns: string[], rows: (string | number)[][]) =>
-      rows.length
-        ? '<h3>' +
-          title +
-          '</h3><table><thead><tr>' +
-          columns.map((column) => '<th>' + column + '</th>').join('') +
-          '</tr></thead><tbody>' +
-          rows
-            .map(
-              (row) =>
-                '<tr>' + row.map((value) => '<td>' + escaped(String(value)) + '</td>').join('') + '</tr>',
-            )
-            .join('') +
-          '</tbody></table>'
-        : '';
+    const phases = explorationPhaseLabels;
     const coverage = plan.discovered ? Math.round((plan.covered / plan.discovered) * 100) + '%' : '—';
     const escape = plan.escape.attempts
       ? Math.round((plan.escape.successes / plan.escape.attempts) * 100) + '%'
@@ -1563,7 +1578,7 @@ function explorationSummary(state: MonkeyState) {
       '<section><h2>运行时探索计划' +
       (segment ? ' · 第 ' + segment + ' 段' : '') +
       '</h2><p>' +
-      escaped(plan.end ?? phases[plan.phase]) +
+      escaped(plan.end ? (endReason[plan.end] ?? plan.end) : phases[plan.phase]) +
       '</p><p>本轮已发现范围内的动作覆盖率 ' +
       coverage +
       '（' +
@@ -1597,40 +1612,31 @@ function explorationSummary(state: MonkeyState) {
       '，已派发延后操作 ' +
       plan.external.executed +
       '。</p>' +
-      table(
-        '阶段分布',
-        ['阶段', '动作', '用时（秒）'],
+      evidenceTable(
+        '阶段实际分布',
+        ['阶段', '尝试步骤', '用时（秒）'],
         Object.entries(plan.phases).map(([id, usage]) => [
           phases[id as keyof typeof phases],
           usage.steps,
           (usage.elapsedMs / 1000).toFixed(1),
         ]),
       ) +
-      table(
-        '模块计划与覆盖',
-        ['模块', '状态', '页面', '覆盖动作', '计划秒数 / 步数', '实际秒数 / 步数', '异常', '未完成原因'],
-        plan.modules.map((item) => [
-          item.name,
-          item.state,
-          item.pages,
-          item.covered + ' / ' + item.discovered,
-          (item.budgetMs === undefined ? '—' : (item.budgetMs / 1000).toFixed(1)) +
-            ' / ' +
-            (item.budgetSteps ?? '—'),
-          (item.usedMs / 1000).toFixed(1) + ' / ' + item.usedSteps,
-          item.issues,
-          item.state === 'blocked' && !item.pages
-            ? '入口前提或终点未验证'
-            : item.state === 'blocked'
-              ? (plan.end ?? '没有可验证路径')
-              : item.state === 'deferred'
-                ? '剩余操作限最终外跳阶段'
-                : ['partial', 'unvisited'].includes(item.state)
-                  ? (plan.end ?? state.reason ?? '—')
-                  : '—',
-        ]),
+      evidenceTable(
+        '重点计划与实际覆盖',
+        [
+          '模块',
+          '入口',
+          '配置权重或目标',
+          '运行时估算',
+          '实际动作耗时 / 步数',
+          '已观察覆盖',
+          '异常次数',
+          '未完成原因',
+        ],
+        focusRows(plan, state),
       ) +
-      table(
+      '<details><summary>规划事件与重复路径</summary>' +
+      evidenceTable(
         '循环、外跳和预算调整',
         ['步骤', '事件', '模块'],
         plan.events.map((event) => [
@@ -1639,11 +1645,12 @@ function explorationSummary(state: MonkeyState) {
           plan.modules.find(({ id }) => id === event.module)?.name ?? '—',
         ]),
       ) +
-      table(
+      evidenceTable(
         '高频重复路径',
         ['路径摘要', '次数'],
         plan.paths.map(({ signature, count }) => [signature, count]),
       ) +
+      '</details>' +
       '</section>'
     );
   };
@@ -1654,7 +1661,7 @@ function explorationSummary(state: MonkeyState) {
   return state.explorationPlan ? section(state.explorationPlan) : '';
 }
 
-async function report(
+export async function writeMonkeyReport(
   dir: string,
   state: MonkeyState,
   issues: Issue[],
@@ -1663,23 +1670,16 @@ async function report(
   segmentBatches: DebugBatchReport[] = [],
 ) {
   const title = 'Monkey 探索';
-  const detail = issues
-    .map(
-      (item) =>
-        '<li><a href="issue-' +
-        item.id +
-        '.html">' +
-        escaped(item.kind) +
-        '</a> · ' +
-        item.count +
-        ' 次 · ' +
-        (item.segment ? '运行段 ' + item.segment + ' · ' : '') +
-        escaped(item.severity) +
-        ' · 第 ' +
-        item.firstStep +
-        ' 步</li>',
-    )
-    .join('');
+  const traceFiles = !state.steps
+    ? []
+    : state.sourceRunId
+      ? state.replayAttempt
+        ? [replayFile(state.replayAttempt)]
+        : []
+      : state.segments
+        ? state.segments.filter(({ steps }) => steps).map(({ number }) => segmentTrace(number))
+        : [segmentTrace()];
+  const receipts = await stepEvidence(traceFiles.map((file) => join(dir, file)));
   const header =
     '<header><p>Flutter Pilot · Monkey</p><h1>' +
     title +
@@ -1894,7 +1894,31 @@ async function report(
       '</ol>'
     : '';
   const links =
-    '<div class="row metrics"><span>步数 <b>' +
+    monkeyOverview(state, issues, receipts) +
+    (state.plan
+      ? '<section class="report-panel"><h2>提交的探索计划</h2><ul>' +
+        explorationReview(
+          {
+            mode: state.mode,
+            limits: state.plan.limits,
+            planning: state.plan.effective?.planning,
+            strategy: state.plan.effective?.strategy,
+            runnerTimeoutSeconds: state.plan.effective?.runnerTimeoutSeconds,
+          },
+          submittedBudget(
+            { mode: state.mode, limits: state.plan.limits, planning: state.plan.effective?.planning },
+            state.plan.actions,
+            state.plan.effective?.deferredTargetCount,
+          ),
+          state.plan.mockSceneIds?.length,
+        )
+          .map((line) => '<li>' + escaped(line) + '</li>')
+          .join('') +
+        '</ul></section>'
+      : '') +
+    explorationSummary(state) +
+    '<details><summary>运行配置与诊断数据</summary>' +
+    '<div class="row metrics"><span>尝试步数 <b>' +
     state.steps +
     '</b></span><span>页面状态 <b>' +
     state.states +
@@ -1953,8 +1977,6 @@ async function report(
           : '') +
         '</p>'
       : '') +
-    explorationSummary(state) +
-    (detail ? '<h2>异常</h2><ul>' + detail + '</ul>' : '') +
     segmentSummary +
     graphSummary +
     pathsSummary +
@@ -1976,36 +1998,32 @@ async function report(
     (state.replayAttempt && state.steps
       ? '<a href="' + replayFile(state.replayAttempt) + '">复现轨迹</a>'
       : '') +
-    (state.reason === 'RUNNER_HEARTBEAT_LOST'
-      ? '<span>运行已中断，只显示最后持久化的状态和证据。</span>'
-      : '') +
     (state.truncated ? '<span>部分状态或控件未采集</span>' : '') +
     (state.omittedIssues ? '<span>未保留的异常事件：' + state.omittedIssues + '</span>' : '') +
     (batch && !state.live ? '<a href="attempts/' + batch.id + '/report.html">启动与清理报告</a>' : '') +
-    '</nav>';
+    '</nav></details>';
   const batches = segmentBatches.length ? segmentBatches : batch ? [batch] : [];
+  let caseNumber = 0;
   const cases = batches.flatMap((receipt, segmentIndex) =>
-    receipt.cases
-      .filter((item) => item.run || item.status !== 'skipped')
-      .map((item, index) => {
-        const related = issues.filter((issue) => !state.segments || issue.segment === segmentIndex + 1);
-        return {
-          segment: state.segments ? segmentIndex + 1 : undefined,
-          item: {
-            ...item,
-            screenshotCount: related.filter((issue) => issue.screenshot).length,
-            status:
-              item.status === 'passed' &&
-              related.some((issue) => issue.severity === 'critical' || issue.severity === 'error')
-                ? ('failed' as const)
-                : item.status,
-          },
-          number: segmentIndex + index + 1,
-          fileNumber: index + 1,
-          directory: 'attempts/' + receipt.id + '/',
-          durationMs: item.run?.durationMs,
-        };
-      }),
+    receipt.cases.map((item, index) => {
+      const related = issues.filter((issue) => !state.segments || issue.segment === segmentIndex + 1);
+      return {
+        segment: state.segments ? segmentIndex + 1 : undefined,
+        item: {
+          ...item,
+          screenshotCount: related.filter((issue) => issue.screenshot).length,
+          status:
+            item.status === 'passed' &&
+            related.some((issue) => issue.severity === 'critical' || issue.severity === 'error')
+              ? ('failed' as const)
+              : item.status,
+        },
+        number: ++caseNumber,
+        fileNumber: index + 1,
+        directory: 'attempts/' + receipt.id + '/',
+        durationMs: item.run?.durationMs,
+      };
+    }),
   );
   if (issues.length) {
     await mkdir(join(dir, 'issues'), { recursive: true, mode: 0o700 });
@@ -2017,28 +2035,19 @@ async function report(
       item: { ...selected.item, screenshotCount: issue.screenshot ? 1 : 0 },
     };
     await save(join(dir, 'issues', issue.id + '.json'), json(issue));
-    const supplementalHtml =
-      '<h3>检测证据</h3><p>' +
-      escaped([issue.kind, issue.summary, issue.source, issue.severity].filter(Boolean).join(' · ')) +
-      '</p>' +
-      (issue.frames?.length ? '<h4>调用栈摘要</h4><pre>' + escaped(issue.frames.join('\n')) + '</pre>' : '') +
-      '<details><summary>脱敏时间线与运行证据</summary><pre>' +
-      escaped(JSON.stringify(issue, null, 2)) +
-      '</pre></details>' +
-      (issue.screenshot
-        ? '<img alt="异常时截图" style="max-width:100%" src="' + escaped(issue.screenshot) + '">'
-        : '');
+    const supplementalHtml = issueEvidence(issue, graph?.nodes);
     await save(
       join(dir, 'issue-' + issue.id + '.html'),
       renderReportPage({
-        title: escaped(issue.kind),
+        title: escaped(issueTitle(issue)),
+        summaryMetrics: [],
         header,
         links:
           '<nav><a href="report.html">返回探索报告</a> · <a href="issues/' +
           issue.id +
           '.json">脱敏异常 JSON</a></nav>' +
-          (!selected ? '<section>' + supplementalHtml + '</section>' : ''),
-        cases: selectedIssue ? [{ ...selectedIssue, supplementalHtml }] : [],
+          supplementalHtml,
+        cases: selectedIssue ? [selectedIssue] : [],
         focus: selectedIssue?.item,
         web: state.runtime === 'web',
       }),
@@ -2051,6 +2060,17 @@ async function report(
       header,
       links,
       cases,
+      summaryMetrics: [
+        { label: '异常分组', value: String(state.issues) },
+        {
+          label: '已执行 / 本轮尝试步骤',
+          value:
+            receipts.complete || receipts.counts.executed
+              ? receipts.counts.executed + ' / ' + state.steps
+              : '— / ' + state.steps,
+        },
+        { label: '已覆盖 / 已发现动作', value: state.exercised + ' / ' + state.discovered },
+      ],
       web: state.runtime === 'web',
       coldStarts: batches.reduce((total, item) => total + (item.coldStarts ?? 0), 0) || undefined,
     }),
@@ -2075,7 +2095,7 @@ export async function getMonkeyRun(workspace: string, runId: string) {
     }
     if (!live) {
       state.finishedAt = Date.now();
-      await report(dir, state, await issuesOf(dir));
+      await writeMonkeyReport(dir, state, await issuesOf(dir));
       state.report = 'report.html';
       await save(join(dir, attachedEntry), json(state));
     }

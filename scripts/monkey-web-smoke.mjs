@@ -564,12 +564,14 @@ async function verifyReportPages(runs) {
     await centerPage.locator('#monkey-runner-timeout').fill('60');
     await centerPage.getByRole('button', { name: '检查环境' }).click();
     await centerPage.getByText('隔离与起点将在启动时验证。').waitFor();
+    await centerPage.getByText(/模式 planned.*3 步/).waitFor();
     const dispatched = centerPage.waitForResponse(
       (response) => response.url().endsWith('/monkey/run') && response.request().method() === 'POST',
     );
     await centerPage.getByRole('button', { name: '开始探索' }).click();
     const response = await dispatched;
     assert.ok(response.ok(), await response.text());
+    assert.match(response.request().postDataJSON().confirmedPlanHash, /^[a-f0-9]{64}$/);
     const { runId } = await response.json();
     const direct = await waitUntil(runId, (state) => state.status === 'completed');
     assert.equal(direct.steps, 3);
@@ -623,6 +625,7 @@ async function verifyReportPages(runs) {
         await page.getByRole('columnheader', { name: '未完成原因' }).waitFor();
       }
       if (trends?.length) {
+        await page.getByText('运行配置与诊断数据', { exact: true }).click();
         const details = page.getByText('状态、网络和内存采样', { exact: false });
         await details.click();
         const rows = details.locator('..').locator('tbody tr');
@@ -648,8 +651,8 @@ async function verifyReportPages(runs) {
         assert.equal(await detail.text(), await readFile(join(project, 'reports', runId, linked), 'utf8'));
         if (screenshotIssue) {
           await page.getByRole('link', { name: screenshotIssue, exact: true }).click();
-          await page.getByRole('heading', { name: '检测证据' }).waitFor();
-          const screenshot = page.getByRole('img', { name: '异常时截图' });
+          await page.getByRole('heading', { name: '异常现场' }).waitFor();
+          const screenshot = page.getByRole('img', { name: '异常现场截图' });
           await screenshot.waitFor();
           assert.equal(
             await screenshot.evaluate(async (image) => {
@@ -737,20 +740,25 @@ try {
     });
     await writeFile(launchFile, launch);
     const before = await readFile(join(project, 'scenes', 'index.json'), 'utf8');
-    const plan = cli('plan', '--steps', '2');
+    const plan = cli('plan', '--steps', '2', '--seed', '0');
     assert.equal(plan.runtime, 'web');
     assert.equal(plan.start, 'observe');
     assert.equal(plan.mockSceneId, 'ui');
     assert.equal(plan.limits.maxSteps, 2);
+    await assert.rejects(
+      api.quickRunMonkey({ ...host, confirmedPlanHash: plan.definitionHash }, { maxSteps: 2, seed: 1 }),
+      { code: 'EDIT_CONFLICT' },
+    );
     assert.deepEqual((await api.listMonkeyRuns(root)).runs, []);
     const request = join(root, 'quick.json');
     await writeFile(request, JSON.stringify(opener ? {} : { openReport: false }));
     browserApp = 'quick';
-    const launched = cli('quick', '--steps', '2', '--file', request);
+    const launched = cli('quick', '--steps', '2', '--seed', '0', '--file', request);
     const passed = await waitUntil(launched.runId, ({ finishedAt }) => finishedAt);
     assert.equal(passed.status, 'completed', JSON.stringify(passed));
     await expectOpened(passed.report);
     assert.equal(passed.steps, 2);
+    assert.equal(passed.seed, 0);
     assert.ok(passed.startObservations[1].samples >= 3);
     assert.equal(passed.analysis.findings.length, 0);
     assert.equal(passed.analysis.coverage.states, passed.states);

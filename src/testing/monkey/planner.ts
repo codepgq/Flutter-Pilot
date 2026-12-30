@@ -326,7 +326,7 @@ export class ExplorationPlanner {
     );
     const time = budget.time?.explore;
     const steps = budget.steps?.explore;
-    return modules.map(({ id, name, count, focus, used, depth, weight, status }) => {
+    return modules.map(({ id, name, count, focus, used, depth, weight, status }, index) => {
       const active = eligible.some((item) => item.id === id);
       const share = !active || !totalWeight ? 0 : (0.9 * weight) / totalWeight + 0.1 / eligible.length;
       return {
@@ -334,6 +334,9 @@ export class ExplorationPlanner {
         name,
         state: status,
         pages: count?.pages.size ?? 0,
+        ...(focus && ('widgetKey' in focus.entry || 'testId' in focus.entry)
+          ? { entryObserved: this.map.observedFocus.has(index - 1) }
+          : {}),
         discovered: count?.discovered ?? 0,
         covered: count?.covered ?? 0,
         usedMs: used.elapsedMs,
@@ -600,15 +603,19 @@ export class ExplorationPlanner {
       const goal = options[0];
       if (goal?.id === state) {
         const focus = this.config.planning?.focus ?? [];
-        const ordered =
-          this.phase === 'scan' || planned
-            ? [...local].sort(
-                (a, b) =>
-                  (Number(focusForEntry(b, focus) >= 0) - Number(focusForEntry(a, focus) >= 0)) * 2 +
-                  Number(!!b.navigation) -
-                  Number(!!a.navigation),
-              )
-            : local;
+        const ordered = planned
+          ? [...local].sort((a, b) => {
+              const priority = (item: Candidate) => {
+                const entry = focusForEntry(item, focus);
+                if (entry < 0) return Number(!!item.navigation);
+                const row = allotted.find(({ id }) => id === focusId(entry));
+                if (row?.pages) return 2;
+                const remaining = row?.budgetMs ?? row?.budgetSteps ?? 0;
+                return 3 + Math.log1p(remaining);
+              };
+              return priority(b) - priority(a);
+            })
+          : local;
         this.target = '未覆盖动作';
         const candidate = ordered[0];
         const variants = inputVariants(candidate);

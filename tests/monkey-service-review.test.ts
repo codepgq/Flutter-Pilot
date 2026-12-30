@@ -25,6 +25,7 @@ import {
   runMonkeyWorker,
   startMonkey,
 } from '../src/testing/monkey/service';
+import { formatDuration } from '../src/testing/quick-modes';
 
 const verify = { sceneId: 'ui', actionId: 'verify' };
 const screen: Observation = {
@@ -252,6 +253,7 @@ describe('Monkey worker terminal states and replay receipts', () => {
   let stopAt: number;
   let outcome: runner.DebugBatchReport['status'];
   let issueAt: number;
+  let focusExecute: Parameters<typeof focusScene>[2] | undefined;
   const host = () => ({ workspace: root, node: 'unused', entry: 'unused' });
   const run = (id: string) => runMonkeyWorker(root, id, 'unused', AbortSignal.timeout(10000));
   const queue = (options: Parameters<typeof startMonkey>[1] = {}) =>
@@ -283,11 +285,18 @@ describe('Monkey worker terminal states and replay receipts', () => {
           id,
           name: id,
           targets: { submit: { source: 'web', testId: 'submit' } },
-          actions: ['visible', 'absent'].map((state) => ({
-            id: state === 'visible' ? 'verify' : 'negative',
-            name: state,
-            steps: [{ id: 'check', type: 'wait_for_widget', target: 'submit', state }],
-          })),
+          actions: [
+            ...(['visible', 'absent'] as const).map((state) => ({
+              id: state === 'visible' ? 'verify' : 'negative',
+              name: state,
+              steps: [{ id: 'check', type: 'wait_for_widget' as const, target: 'submit', state }],
+            })),
+            {
+              id: 'enter',
+              name: 'Enter',
+              steps: ['open', 'continue'].map((id) => ({ id, type: 'tap', target: 'submit' })),
+            },
+          ],
           httpRules: [],
           wsRules: [],
         })),
@@ -298,6 +307,7 @@ describe('Monkey worker terminal states and replay receipts', () => {
     stopAt = -1;
     outcome = 'uncertain';
     issueAt = 2;
+    focusExecute = undefined;
     vi.spyOn(client, 'launchDebugProcess').mockResolvedValue(new ChildProcess());
     vi.spyOn(runner, 'runDebugSuite').mockImplementation(async (options) => {
       const batch: runner.DebugBatchReport = {
@@ -316,7 +326,14 @@ describe('Monkey worker terminal states and replay receipts', () => {
         return batch;
       }
       let taps = 0;
+      const monkey = options.monkey!;
+      const snapshot = {
+        version: 1 as const,
+        activeSceneId: null,
+        scenes: focusExecute ? (await store.exportPackage()).scenes : [],
+      };
       const adapter = fixture({
+        focus: focusExecute && focusScene(monkey.config, snapshot, focusExecute),
         perform: async () => {
           taps++;
           return { ok: true };
@@ -324,12 +341,7 @@ describe('Monkey worker terminal states and replay receipts', () => {
         diagnostics: () =>
           taps >= issueAt ? [{ kind: 'WEB_PAGE_ERROR', severity: 'error', fingerprint: 'fixture' }] : [],
       });
-      await options.monkey!.run(
-        adapter,
-        { version: 1, activeSceneId: null, scenes: [] },
-        batch,
-        options.signal,
-      );
+      await monkey.run(adapter, snapshot, batch, options.signal);
       return batch;
     });
   });
@@ -345,6 +357,77 @@ describe('Monkey worker terminal states and replay receipts', () => {
       code: 'WRONG_MONKEY_RUNTIME',
     });
     expect(client.launchDebugProcess).not.toHaveBeenCalled();
+  });
+  it('rejects a changed budget or seed before launching and preserves the replay configuration hash', async () => {
+    const request = {
+      profileId: 'fixture',
+      mode: 'planned' as const,
+      maxSteps: 15,
+      planning: { focus: [{ name: '帮助', entry: { route: '/help' }, weight: 3 }] },
+    };
+    const unseeded = await preflightMonkey(root, request);
+    const { definitionHash, review } = await preflightMonkey(root, { ...request, seed: 0 });
+    expect(review.join(' ')).toMatch(/15 步.*深度探索 80%.*帮助 · 路由 \/help · 权重 3/);
+    expect(definitionHash).not.toBe(unseeded.definitionHash);
+    const confirmed = { ...host(), confirmedPlanHash: definitionHash };
+    await expect(startMonkey(confirmed, { ...request, seed: 0, maxSteps: 16 })).rejects.toMatchObject({
+      code: 'EDIT_CONFLICT',
+    });
+    await expect(startMonkey(confirmed, { ...request, seed: 1 })).rejects.toMatchObject({
+      code: 'EDIT_CONFLICT',
+    });
+    await expect(startMonkey(confirmed, request)).rejects.toMatchObject({ code: 'EDIT_CONFLICT' });
+    expect(client.launchDebugProcess).not.toHaveBeenCalled();
+    const queued = await startMonkey(confirmed, { ...request, seed: 0 });
+    await expect(getMonkeyRun(root, queued.runId)).resolves.toMatchObject({
+      seed: 0,
+      configHash: unseeded.definitionHash,
+    });
+  });
+  it('uses the reviewed external phase budget in the final report for visibility cycling', async () => {
+    const request = {
+      profileId: 'fixture',
+      mode: 'planned' as const,
+      headless: false,
+      webCycleVisibility: true,
+      maxSteps: 100,
+    };
+    const { definitionHash, review } = await preflightMonkey(root, request);
+    expect(review).toContain('最终外跳 1% · 1 步');
+    const { runId } = await startMonkey({ ...host(), confirmedPlanHash: definitionHash }, request);
+    stopAt = 1;
+    outcome = 'error';
+    await run(runId);
+    const html = await readFile(path(runId, 'report.html'), 'utf8');
+    expect(html).toContain(
+      '<h2>提交的探索计划</h2><ul>' + review.map((line) => '<li>' + line + '</li>').join(''),
+    );
+  });
+  it('shows the steps and duration of a Scene focus whose end verification failed', async () => {
+    let taps = 0;
+    focusExecute = async (tool) => {
+      if (tool === 'tap') {
+        taps++;
+        return { ok: true };
+      }
+      return taps ? { ok: false, code: 'WAIT_TIMEOUT' } : { ok: true };
+    };
+    const { runId } = await queue({
+      maxSteps: 2,
+      mode: 'planned',
+      planning: {
+        scanPercent: 0,
+        focus: [
+          { name: 'Detail', entry: { action: { ...verify, actionId: 'enter' }, start: verify, verify } },
+        ],
+      },
+    });
+    const state = await run(runId);
+    const focus = state.explorationPlan!.modules.find(({ name }) => name === 'Detail')!;
+    expect(focus).toMatchObject({ state: 'blocked', pages: 0, usedSteps: 2 });
+    const html = await readFile(path(runId, 'report.html'), 'utf8');
+    expect(html).toContain('<td>' + formatDuration(focus.usedMs) + ' / 2 步</td>');
+    expect(html).toContain('<td>入口不可用或未通过验证</td>');
   });
   it('records a pre-navigation launcher redirect as environment evidence at step zero', async () => {
     vi.mocked(runner.runDebugSuite).mockImplementationOnce(async (options) => ({
@@ -371,8 +454,30 @@ describe('Monkey worker terminal states and replay receipts', () => {
     expect((await monkeyEvidence(root, runId, 'issues')).issues).toMatchObject([
       { kind: 'WEB_REDIRECT_UNSUPPORTED', severity: 'environment', firstStep: 0, segment: 1 },
     ]);
-    expect(await readFile(path(runId, 'report.html'), 'utf8')).toContain('WEB_REDIRECT_UNSUPPORTED');
+    const html = await readFile(path(runId, 'report.html'), 'utf8');
+    expect(html).toContain('WEB_REDIRECT_UNSUPPORTED');
+    expect(html).toContain('运行失败');
+    expect(html).toContain('首次第 0 步');
+    expect(html).not.toContain('用例通过');
     expect(launches).toBe(0);
+  });
+  it('reports executed receipts, missing focus coverage and a clean run separately from case assertions', async () => {
+    issueAt = Infinity;
+    const { runId } = await queue({
+      maxSteps: 1,
+      mode: 'planned',
+      planning: { focus: [{ name: '<Help>', entry: { testId: 'help' }, weight: 4 }] },
+    });
+    const state = await run(runId);
+    expect(state.status).toBe('completed');
+    const html = await readFile(path(runId, 'report.html'), 'utf8');
+    expect(html).toContain('本轮未观察到异常');
+    expect(html).toContain('没有验证到重点入口');
+    expect(html).toContain('没观察到可唯一点击的入口');
+    expect(html).toContain('&lt;Help&gt;');
+    expect(html).toContain('权重 4');
+    expect(html).toContain('步已执行');
+    expect(html).not.toContain('用例通过');
   });
   it('stops multi-Mock on uncertainty but releases a confirmed browser lease', async () => {
     stopAt = 2;

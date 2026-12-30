@@ -469,6 +469,8 @@ Flutter 依据挂载控件和中心命中测试，Web 扫描主文档可见 DOM�
 
 ## Monkey 智能探索
 
+规划或定向测试先用 `plan_quick_monkey`（高级入口用 `preflight_monkey`）查看生效预算、阶段分配和重点入口。Agent 启动前展示时长或步数、重点及权重或目标时长。用户尚未约定时先让用户确认或调整，再用原参数派发，并可传 `confirmedPlanHash` 核对预检返回的 `definitionHash`。指定了 `seed` 时，修改或移除它后须重新预检才能使用计划确认。工作台和测试中心的预检会展示同一份计划。最终 HTML 先列异常、已执行与跳过步数、未确认的重点及计划与实际对照，异常详情包含已采集的时间线、现场截图和网络记录。
+
 对「跑一下 Monkey 测试」，用 `list_sessions` 找到宿主后调用 `quick_run_monkey({sessionId})`。可以传步数或时长，环境检查使用只读的 `plan_quick_monkey`。终态用 `get_monkey_run` 读取异常分组、覆盖范围、清理结果及自动打开的 HTML 路径。高级配置使用 `list_monkey_profiles → preflight_monkey → run_monkey`。多个 Mock 用 `mockSceneIds`，预检检查全部所选 Scene；Replay 按异常所在运行段恢复 Mock。Flutter 预检必须明确登记额外出网通道；只有显式启用 `flutterDeviceLifecycle` 才检查准备好的私有 Appium，并在启动后确认 App 所属进程。Web 可选 `webCycleVisibility: true` 需同时传入 `headless: false`；`runnerTimeoutSeconds` 可单独限制整个运行器时间。离线发现 `monkey_testing`、`monkey_replay`、`monkey_issue_analysis`，详见 [Monkey 指南](monkey.md)。 仅分析既有任务使用只读查询；复现和缩减是独立任务，用返回的新 runId 查询。草稿导出仍使用原 runId 与 issueId，且要求已确认的实际复现轨迹。
 
 在 Flutter Pilot 顶部「Monkey 配置」管理项目默认值、Profile、接入限制、忽略控件与单次运行。项目设置保存到 `.flutter-pilot/monkey.json`，项目忽略名单保存到 `.flutter-pilot/monkey-ignore.json`。两个文件都可直接编辑，下一次 Monkey 运行会读取。 [配置示例](monkey.md#忽略指定控件)。

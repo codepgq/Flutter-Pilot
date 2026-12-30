@@ -885,17 +885,18 @@ async function main() {
             if (body.length > 65536) return json(res, 413, { error: 'Monkey 参数过大。' });
           }
           try {
-            const { vmUri, ...input } = JSON.parse(body || '{}');
+            const { vmUri, confirmedPlanHash, ...input } = JSON.parse(body || '{}');
+            if (confirmedPlanHash !== undefined && !/^[a-f0-9]{64}$/.test(confirmedPlanHash))
+              return json(res, 400, { error: 'Monkey 计划校验值无效。' });
+            const host = { ...monkeyHost(vmUri), confirmedPlanHash };
             if (vmUri !== undefined && (typeof vmUri !== 'string' || vmUri.length > 2048))
               return json(res, 400, { error: 'VM 地址无效。' });
             if (route === 'monkey/quick-plan')
               return json(res, 200, await api().planQuickMonkey(workspace, input));
-            if (route === 'monkey/quick-run')
-              return json(res, 202, await api().quickRunMonkey(monkeyHost(vmUri), input));
+            if (route === 'monkey/quick-run') return json(res, 202, await api().quickRunMonkey(host, input));
             if (route === 'monkey/preflight')
               return json(res, 200, await api().preflightMonkey(workspace, input));
-            if (route === 'monkey/run')
-              return json(res, 202, await api().startMonkey(monkeyHost(vmUri), input));
+            if (route === 'monkey/run') return json(res, 202, await api().startMonkey(host, input));
             const operation = /^monkey\/([a-f0-9-]{36})\/(pause|resume|cancel|replay|minimize|export)$/.exec(
               route,
             );

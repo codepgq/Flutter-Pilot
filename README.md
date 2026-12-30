@@ -2,7 +2,7 @@
 
 项目和全局适配共用本机桥接。安装脚本、受信任的本地插件激活及 MCP 开启、检查或适配时会校验并同步随包版本，不改客户端配置。已有进程需重连；如 list_sessions 返回 versionMismatchCount，请更新并重载对应 IDE 窗口，再重连 MCP。
 
-**0.0.59 · WebSocket 本地历史与 MCP 网络排查**　托管 Chromium 开启 WS 采集后会按工作区保存消息，可在页面关闭后通过 MCP 查阅原文、Mock 后正文和命中规则。HTTP 历史也可按 Mock 命中筛选。[网络排查步骤](docs/mcp.md#读取网络正文和-mock-命中)
+**0.0.60 · Flutter 与 Web Monkey 探索**　从测试中心、CLI 或 MCP 预检并运行规划式探索，查看页面关系、覆盖及异常报告。一键测试可按用例选择，Flutter 严格 Mock 可使用显式配置的隔离宿主。[Monkey 指南](docs/monkey.md) · [测试指南](docs/testing.md)
 
 **0.0.58 · Flutter 业务测试支持两种方式**　日常流程和逻辑回归用 [Mock Scene](resources/testing/docs/example/tests/cases/help_mocked.json)（默认 `mock_scene`），上线前验证真实链路用 [Real API](resources/testing/docs/example/help-real.json)（`real_api`）。宿主按用例选择，复用同一套操作。需要手工登录时设置 `requiresLogin: true`，登录后点击继续或通知 Agent。[宿主手册](resources/testing/docs/README.md#flutter-业务测试怎么选) · [运行与登录](docs/testing.md#真实-api-与人工登录)
 
@@ -31,7 +31,7 @@ Flutter Pilot 用于 **Flutter 和 Web 的本地调试、网络 Mock 与业务�
 - 想确认当前能测到哪里：[支持与验收 checklist](#支持与验收-checklist)。
 - 当前仓库文档索引：[docs/README.md](docs/README.md)。
 
-> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.59`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。侧栏项目名右侧的刷新图标和工作台「刷新全部」均可重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.55` 对应的源码。
+> Flutter Pilot 插件和内置 MCP 共用版本 `0.0.60`。Flutter Debug 支持[内部路由导航](docs/scene.md#flutter-debug-内部路由)，严格 Mock 套件可[保留页面和登录态](docs/testing.md#严格-mock-下保留页面和登录态)。在测试中心、CLI、IDE 或 MCP 启动[Web 自动化批次](docs/testing.md#web-业务测试批次)，每批启动一次 Chromium，按用例查看页面截图和 HTTP、WS 断言。侧栏项目名右侧的刷新图标和工作台「刷新全部」均可重新读取项目设置、启动配置、场景、测试用例与套件。在 Mock 场景页点击「刷新场景」即可重新读取磁盘目录并同步当前激活的 Mock，无需重启 Cursor。搜索框独占一行，支持一键清空。独立 Runner 将稳定 Key 等待与真实点击合并到 Flutter VM。离线批次可通过经验证的 UI 恢复复用运行环境，严格 Mock 批次可使用宿主声明的隔离能力。使用下文的 npm 命令运行示例套件时，请检出 `v0.0.60` 对应的源码。
 
 调试时如果 Flutter 快照或截图失败，Agent 可通过 `list_sessions` 的 `recentIssues` 回看异常，继续核对网络等独立项目。MCP 独立批次默认在可恢复错误且清理完成后继续下一例。[查看调试策略](docs/mcp.md)。
 
@@ -114,8 +114,8 @@ Flutter Pilot is a debugging and automation toolkit for Flutter and Web apps. It
 有安装包时，在 Cursor / VS Code 的扩展面板选择 **Install from VSIX… / 从 VSIX 安装…**。也可以在 Flutter Pilot 仓库根目录运行下列命令之一：
 
 ```sh
-cursor --install-extension artifacts/flutter-pilot-0.0.59.vsix --force
-# 或：code --install-extension artifacts/flutter-pilot-0.0.59.vsix --force
+cursor --install-extension artifacts/flutter-pilot-0.0.60.vsix --force
+# 或：code --install-extension artifacts/flutter-pilot-0.0.60.vsix --force
 ```
 
 安装后，按 IDE 提示在方便时重新加载窗口。打开受信任的宿主项目，通过活动栏 **Flutter Pilot**、状态栏或命令面板 **Flutter Pilot: 打开工作台** 进入。扩展 ID 是 `flutter-pilot.flutter-pilot`。打开工作台不会静默安装代理引擎或浏览器依赖。
@@ -130,7 +130,7 @@ npm run typecheck
 npm run package
 ```
 
-产物为 `artifacts/flutter-pilot-0.0.59.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
+产物为 `artifacts/flutter-pilot-0.0.60.vsix`。`package` 会构建扩展，但不会发布。安装包不包含本机 CA、宿主业务夹具或原生设备构建结果。
 
 ### 构建独立运行器
 
@@ -394,6 +394,8 @@ npm run test:proxy
 本仓库采用 [MIT License](LICENSE)。第三方组件声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## Monkey 一句话测试（One-Prompt Monkey）
+
+规划或定向测试先用 `plan_quick_monkey`（高级入口用 `preflight_monkey`）查看生效预算、阶段分配和重点入口。Agent 启动前展示时长或步数、重点及权重或目标时长。用户尚未约定时先让用户确认或调整，再用原参数派发，并可传 `confirmedPlanHash` 核对预检返回的 `definitionHash`。指定了 `seed` 时，修改或移除它后须重新预检才能使用计划确认。工作台和测试中心的预检会展示同一份计划。最终 HTML 先列异常、已执行与跳过步数、未确认的重点及计划与实际对照，异常详情包含已采集的时间线、现场截图和网络记录。
 
 在已隔离的 Flutter / Web 宿主中说「跑一下 Monkey 测试」，或在测试中心选「自动选择」。使用已有测试资源，运行结束自动打开 HTML。[Monkey 智能探索](docs/monkey.md) 支持限时或限步、独立超时保护、多个 Mock 串行探索、页面状态图、异常证据、显式复现、路径缩减与回归草稿。当前真实设备验收范围见 [验收清单](docs/monkey-acceptance.md)。
 

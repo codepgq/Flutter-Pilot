@@ -496,6 +496,7 @@ export interface ExplorationModule {
   covered: number;
   budgetMs?: number;
   budgetSteps?: number;
+  entryObserved?: boolean;
   usedMs: number;
   usedSteps: number;
   issues: number;

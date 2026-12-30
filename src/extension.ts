@@ -583,6 +583,7 @@ class Workbench {
   private monkeyIgnore?: MonkeyIgnoreEditorState;
   private monkeySettings?: MonkeySettingsEditor;
   private monkeyRunMessage?: string;
+  private monkeyPreview?: { request: string; hash: string };
   private localBrowserMock?: Awaited<ReturnType<typeof startLocalMock>>;
   private localBrowserMockBusy = false;
   private mcpServer?: McpSessionServer;
@@ -2670,7 +2671,7 @@ class Workbench {
     if (!vscode.workspace.isTrusted || vscode.env.remoteName)
       throw new McpToolError('DEBUG_LOCAL_ONLY', 'Monkey 只支持受信任的本机项目。');
     const workspace = this.folder.uri.fsPath;
-    const { sessionId: _session, runId, issueId, limit, offset, ...input } = args;
+    const { sessionId: _session, runId, issueId, limit, offset, confirmedPlanHash, ...input } = args;
     const id = runId as string,
       issue = issueId as string;
     // A live session attaches to the App connected in this window. Its device is known here.
@@ -2724,6 +2725,7 @@ class Workbench {
       node,
       entry: join(this.context.extensionPath, 'dist', 'pilot-debug.mjs'),
       vmUri: connected ? this.vm.client.address : undefined,
+      confirmedPlanHash: typeof confirmedPlanHash === 'string' ? confirmedPlanHash : undefined,
     };
     if (tool === 'quick_run_monkey')
       return quickRunMonkey(
@@ -4036,9 +4038,19 @@ class Workbench {
               : payload.quick === true
                 ? 'quick_run_monkey'
                 : 'run_monkey';
+          const request = JSON.stringify([payload.quick === true, payload.request]);
+          const confirmedPlanHash =
+            action === 'monkey.run' && this.monkeyPreview?.request === request
+              ? this.monkeyPreview.hash
+              : undefined;
+          this.monkeyPreview = undefined;
           const result = await this.executeMonkeyTool(
             method,
-            parseTool(method, { ...(payload.request as object), sessionId: this.mcpSessionId }),
+            parseTool(method, {
+              ...(payload.request as object),
+              sessionId: this.mcpSessionId,
+              ...(confirmedPlanHash ? { confirmedPlanHash } : {}),
+            }),
             AbortSignal.timeout(55000),
           );
           if (result && typeof result === 'object') {
@@ -4049,7 +4061,12 @@ class Workbench {
               const runtime = 'runtime' in profile ? profile.runtime : '';
               const mode = 'mode' in profile ? profile.mode : '';
               const device = 'device' in result ? result.device : '';
-              this.monkeyRunMessage = ['检查完成', runtime, mode, device].filter(Boolean).join(' · ');
+              if ('definitionHash' in result) this.monkeyPreview = { request, hash: result.definitionHash };
+              const review = 'review' in result ? result.review : [];
+              this.monkeyRunMessage = [
+                ['检查完成', runtime, mode, device].filter(Boolean).join(' · '),
+                ...review,
+              ].join('\n');
             }
           }
           break;

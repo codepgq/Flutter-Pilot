@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.60 — Flutter 与 Web Monkey 探索（2026-12-30）
+
+- Flutter Debug 与托管 Chromium 可通过测试中心、CLI 或 MCP 启动 Monkey。默认 `planned`，支持只读计划、固定 seed、重点入口、控件忽略、暂停继续及取消。工作台「Monkey 配置」管理项目默认值与 Profile。
+- 统一 HTML 报告展示覆盖、异常、暂停和清理状态。对已确认的轨迹可显式回放、缩减异常路径并生成回归草稿。计划确认含显式 seed，失败的重点入口会保留实际步骤与耗时。
+- 一键测试支持从套件中选择部分用例。Flutter 严格 Mock 可通过 `launch.isolatedHost` 为每批准备临时宿主副本。
+- 现有 Scene 和用例无需迁移。更新后在受信任的宿主工作区重载扩展并重连 MCP，查看同步后的手册和示例。
+
 ## 0.0.59 — WebSocket 本地历史与 MCP 网络排查（2026-12-23）
 
 - 托管 Chromium 开启 WS 采集后，按项目和工作区保存消息、原文、生效正文及 Mock 命中。关闭页面或重启 IDE 后可继续查询已保存的记录。
